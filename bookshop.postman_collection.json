@@ -1,0 +1,265 @@
+{
+  "info": {
+    "name": "Bookshop API",
+    "description": "REST API for the Bookshop Django project. Provides full CRUD on Authors and Books under /api/. Set the `base_url` collection variable to your running server (default http://127.0.0.1:8000).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://127.0.0.1:8000",
+      "type": "string"
+    },
+    {
+      "key": "author_id",
+      "value": "1",
+      "type": "string"
+    },
+    {
+      "key": "book_id",
+      "value": "1",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Authors",
+      "item": [
+        {
+          "name": "List authors",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/authors/?page=1",
+              "host": ["{{base_url}}"],
+              "path": ["api", "authors", ""],
+              "query": [
+                { "key": "page", "value": "1" }
+              ]
+            },
+            "description": "Paginated list of authors (PAGE_SIZE = 20)."
+          },
+          "response": []
+        },
+        {
+          "name": "Create author",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "    pm.collectionVariables.set('author_id', pm.response.json().id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"George Orwell\",\n  \"bio\": \"English novelist and essayist.\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/authors/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "authors", ""]
+            },
+            "description": "Create an author. On success, stores the new id in the `author_id` collection variable."
+          },
+          "response": []
+        },
+        {
+          "name": "Retrieve author",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/authors/{{author_id}}/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "authors", "{{author_id}}", ""]
+            },
+            "description": "Retrieve a single author, including their nested books."
+          },
+          "response": []
+        },
+        {
+          "name": "Update author (full)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"George Orwell\",\n  \"bio\": \"Author of 1984 and Animal Farm.\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/authors/{{author_id}}/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "authors", "{{author_id}}", ""]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update author (partial)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"bio\": \"Updated biography.\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/authors/{{author_id}}/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "authors", "{{author_id}}", ""]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete author",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/authors/{{author_id}}/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "authors", "{{author_id}}", ""]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Books",
+      "item": [
+        {
+          "name": "List books",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/books/?page=1",
+              "host": ["{{base_url}}"],
+              "path": ["api", "books", ""],
+              "query": [
+                { "key": "page", "value": "1" }
+              ]
+            },
+            "description": "Paginated list of books (PAGE_SIZE = 20)."
+          },
+          "response": []
+        },
+        {
+          "name": "Create book",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 201) {",
+                  "    pm.collectionVariables.set('book_id', pm.response.json().id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Nineteen Eighty-Four\",\n  \"price\": \"19.99\",\n  \"published\": \"1949-06-08\",\n  \"in_stock\": true,\n  \"author\": {{author_id}}\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/books/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "books", ""]
+            },
+            "description": "Create a book. `author` is the id of an existing author. On success, stores the new id in the `book_id` collection variable."
+          },
+          "response": []
+        },
+        {
+          "name": "Retrieve book",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/books/{{book_id}}/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "books", "{{book_id}}", ""]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update book (full)",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Nineteen Eighty-Four\",\n  \"price\": \"21.50\",\n  \"published\": \"1949-06-08\",\n  \"in_stock\": false,\n  \"author\": {{author_id}}\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/books/{{book_id}}/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "books", "{{book_id}}", ""]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Update book (partial)",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"price\": \"15.00\",\n  \"in_stock\": true\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/books/{{book_id}}/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "books", "{{book_id}}", ""]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delete book",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/books/{{book_id}}/",
+              "host": ["{{base_url}}"],
+              "path": ["api", "books", "{{book_id}}", ""]
+            }
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}
