@@ -1,0 +1,47 @@
+"use client";
+
+import Link from "next/link";
+import type { Book } from "@/lib/types";
+import BookCover from "./BookCover";
+import RatingStars from "./RatingStars";
+
+/** A single book card for the home-page shelves (Spotify-style tile). */
+export default function ShelfCard({ book }: { book: Book }) {
+  return (
+    <Link
+      href={`/books/${book.id}`}
+      className="group relative w-40 shrink-0 snap-start sm:w-44"
+    >
+      <div className="relative overflow-hidden rounded-xl shadow-lg ring-1 ring-white/10 transition-transform duration-200 group-hover:-translate-y-1 group-hover:shadow-2xl">
+        <BookCover
+          src={book.cover_image}
+          title={book.title}
+          className="aspect-[3/4] w-full"
+        />
+        {/* Hover overlay with a play/read affordance */}
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent opacity-0 transition-opacity duration-200 group-hover:opacity-100" />
+        <div className="absolute bottom-2 right-2 flex h-10 w-10 translate-y-2 items-center justify-center rounded-full bg-emerald-500 text-lg text-white opacity-0 shadow-lg transition-all duration-200 group-hover:translate-y-0 group-hover:opacity-100">
+          {book.is_owned ? "▶" : "＋"}
+        </div>
+        {book.is_owned && (
+          <span className="absolute left-2 top-2 rounded-full bg-emerald-500 px-2 py-0.5 text-[10px] font-semibold text-white">
+            Owned
+          </span>
+        )}
+      </div>
+      <div className="mt-2 px-0.5">
+        <p className="truncate text-sm font-semibold text-white">{book.title}</p>
+        <p className="truncate text-xs text-zinc-400">{book.author_name}</p>
+        <div className="mt-1 flex items-center justify-between">
+          <RatingStars value={book.average_rating} size="sm" />
+          <span className="text-xs font-medium text-zinc-300">${book.price}</span>
+        </div>
+        <div className="mt-0.5 flex gap-1 text-xs">
+          {book.has_pdf && <span title="PDF">📖</span>}
+          {book.has_audio && <span title="Audiobook">🎧</span>}
+          {book.has_video && <span title="Video">🎬</span>}
+        </div>
+      </div>
+    </Link>
+  );
+}

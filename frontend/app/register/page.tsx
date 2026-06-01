@@ -1,0 +1,114 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useAuth } from "@/lib/auth";
+import { ApiError } from "@/lib/api";
+import Container from "@/components/Container";
+import { Alert, btnPrimary, card, input, label, Spinner } from "@/components/ui";
+
+export default function RegisterPage() {
+  const { register } = useAuth();
+  const router = useRouter();
+
+  const [form, setForm] = useState({ username: "", email: "", password: "" });
+  const [errors, setErrors] = useState<Record<string, string[]>>({});
+  const [formError, setFormError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  function set(key: keyof typeof form, value: string) {
+    setForm((f) => ({ ...f, [key]: value }));
+  }
+
+  async function onSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setFormError(null);
+    setErrors({});
+    setBusy(true);
+    try {
+      await register(form.username, form.email, form.password);
+      router.push("/library");
+      router.refresh();
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setErrors(err.fieldErrors);
+        if (!Object.keys(err.fieldErrors).length) setFormError(err.message);
+      } else {
+        setFormError("Something went wrong.");
+      }
+      setBusy(false);
+    }
+  }
+
+  const fieldError = (k: string) => errors[k]?.[0];
+
+  return (
+    <Container>
+      <div className="mx-auto max-w-sm">
+        <h1 className="mb-6 text-center text-2xl font-bold text-zinc-900">
+          Create your account
+        </h1>
+      <form onSubmit={onSubmit} className={`${card} space-y-4 p-6`}>
+        {formError && <Alert>{formError}</Alert>}
+        <div>
+          <label className={label} htmlFor="username">
+            Username
+          </label>
+          <input
+            id="username"
+            className={input}
+            value={form.username}
+            onChange={(e) => set("username", e.target.value)}
+            autoComplete="username"
+          />
+          {fieldError("username") && (
+            <p className="mt-1 text-sm text-red-600">{fieldError("username")}</p>
+          )}
+        </div>
+        <div>
+          <label className={label} htmlFor="email">
+            Email
+          </label>
+          <input
+            id="email"
+            type="email"
+            className={input}
+            value={form.email}
+            onChange={(e) => set("email", e.target.value)}
+            autoComplete="email"
+          />
+          {fieldError("email") && (
+            <p className="mt-1 text-sm text-red-600">{fieldError("email")}</p>
+          )}
+        </div>
+        <div>
+          <label className={label} htmlFor="password">
+            Password
+          </label>
+          <input
+            id="password"
+            type="password"
+            className={input}
+            value={form.password}
+            onChange={(e) => set("password", e.target.value)}
+            autoComplete="new-password"
+          />
+          {fieldError("password") && (
+            <p className="mt-1 text-sm text-red-600">{fieldError("password")}</p>
+          )}
+        </div>
+        <button type="submit" className={`${btnPrimary} w-full`} disabled={busy}>
+          {busy ? <Spinner /> : "Sign up"}
+        </button>
+      </form>
+      <p className="mt-4 text-center text-sm text-zinc-500">
+        Already have an account?{" "}
+        <Link href="/login" className="font-medium text-zinc-900 underline">
+          Log in
+        </Link>
+        </p>
+      </div>
+    </Container>
+  );
+}

@@ -1,0 +1,145 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { useParams } from "next/navigation";
+import Link from "next/link";
+import { getBook } from "@/lib/api";
+import type { Book } from "@/lib/types";
+import BookCover from "@/components/BookCover";
+import BuyButton from "@/components/BuyButton";
+import RatingStars from "@/components/RatingStars";
+import ReviewSection from "@/components/ReviewSection";
+import InlineVideo from "@/components/InlineVideo";
+import Container from "@/components/Container";
+import { Alert, Badge, btnPrimary, btnSecondary, card, Spinner } from "@/components/ui";
+
+export default function BookDetailPage() {
+  const params = useParams<{ id: string }>();
+  const id = Number(params.id);
+
+  const [book, setBook] = useState<Book | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(() => {
+    getBook(id)
+      .then(setBook)
+      .catch((err) => setError(err.message))
+      .finally(() => setLoading(false));
+  }, [id]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  if (loading)
+    return (
+      <Container>
+        <div className="flex items-center gap-2 py-12 text-zinc-500">
+          <Spinner /> Loading…
+        </div>
+      </Container>
+    );
+
+  if (error || !book)
+    return (
+      <Container className="space-y-4">
+        <Alert>{error ?? "Book not found."}</Alert>
+        <Link href="/books" className={btnSecondary}>
+          ← Back to store
+        </Link>
+      </Container>
+    );
+
+  return (
+    <Container className="space-y-8">
+      <Link href="/books" className="text-sm text-zinc-500 hover:underline">
+        ← Back to store
+      </Link>
+
+      <div className="grid gap-6 sm:grid-cols-[200px_1fr]">
+        <BookCover
+          src={book.cover_image}
+          title={book.title}
+          className="aspect-[3/4] w-full rounded-lg shadow-sm"
+        />
+
+        <div>
+          <h1 className="text-2xl font-bold text-zinc-900">{book.title}</h1>
+          <p className="mt-1 text-zinc-500">by {book.author_name}</p>
+
+          <div className="mt-2 flex items-center gap-3">
+            <RatingStars value={book.average_rating} />
+            {book.average_rating != null && (
+              <span className="text-sm text-zinc-500">{book.average_rating} / 5</span>
+            )}
+          </div>
+
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            {book.has_pdf && <Badge>📖 PDF</Badge>}
+            {book.has_audio && <Badge>🎧 Audiobook</Badge>}
+            {book.has_video && <Badge>🎬 Video</Badge>}
+            {book.is_owned && <Badge tone="green">In your library</Badge>}
+          </div>
+
+          {book.description && (
+            <p className="mt-4 whitespace-pre-line text-zinc-600">
+              {book.description}
+            </p>
+          )}
+
+          <div className="mt-6">
+            {book.is_owned ? (
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center gap-2">
+                  {book.has_pdf && (
+                    <Link href={`/read/${book.id}`} className={btnPrimary}>
+                      📖 Read
+                    </Link>
+                  )}
+                  {book.has_audio && (
+                    <Link href={`/listen/${book.id}`} className={btnSecondary}>
+                      🎧 Listen
+                    </Link>
+                  )}
+                  {book.has_video && (
+                    <Link href={`/watch/${book.id}`} className={btnSecondary}>
+                      🎬 Watch fullscreen
+                    </Link>
+                  )}
+                  {!book.has_pdf && !book.has_audio && !book.has_video && (
+                    <p className="text-sm text-zinc-500">
+                      You own this, but no readable files have been uploaded yet.
+                    </p>
+                  )}
+                </div>
+                {book.has_video && (
+                  <InlineVideo
+                    bookId={book.id}
+                    externalUrl={book.video_url}
+                    poster={book.cover_image}
+                  />
+                )}
+              </div>
+            ) : (
+              <div>
+                <p className="mb-2 text-2xl font-bold text-zinc-900">
+                  ${book.price}
+                </p>
+                <BuyButton
+                  bookId={book.id}
+                  price={book.price}
+                  onPurchased={load}
+                />
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className={`${card} p-6`}>
+        <ReviewSection bookId={book.id} canReview={book.is_owned} />
+      </div>
+    </Container>
+  );
+}

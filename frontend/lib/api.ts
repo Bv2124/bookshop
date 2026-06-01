@@ -1,0 +1,249 @@
+import type {
+  Annotation,
+  Author,
+  Book,
+  Bookmark,
+  LibraryEntry,
+  Paginated,
+  Progress,
+  Review,
+  User,
+} from "./types";
+
+// All requests go to the same Next.js origin under /api and are proxied to
+// Django by the rewrite in next.config.mjs — so no CORS handling is needed.
+const API_BASE = "/api";
+
+// Must match REST_FRAMEWORK["PAGE_SIZE"] in bookshop/settings.py.
+export const PAGE_SIZE = 20;
+
+const TOKEN_KEY = "bookshop_token";
+
+// ---- Token storage (localStorage; guarded for SSR) ------------------------
+
+export function getToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.localStorage.getItem(TOKEN_KEY);
+}
+
+export function setToken(token: string): void {
+  if (typeof window !== "undefined") window.localStorage.setItem(TOKEN_KEY, token);
+}
+
+export function clearToken(): void {
+  if (typeof window !== "undefined") window.localStorage.removeItem(TOKEN_KEY);
+}
+
+/** Field-aware error so forms can show per-field messages from DRF. */
+export class ApiError extends Error {
+  status: number;
+  fieldErrors: Record<string, string[]>;
+
+  constructor(
+    status: number,
+    message: string,
+    fieldErrors: Record<string, string[]> = {}
+  ) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.fieldErrors = fieldErrors;
+  }
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = getToken();
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      ...init,
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        ...(token ? { Authorization: `Token ${token}` } : {}),
+        ...init?.headers,
+      },
+      cache: "no-store",
+    });
+  } catch {
+    throw new ApiError(
+      0,
+      "Could not reach the server. Is the Django backend running on port 8000?"
+    );
+  }
+
+  if (res.status === 401) {
+    // Token is missing/invalid — drop it so the UI can send the user to login.
+    clearToken();
+  }
+
+  if (res.status === 204) return undefined as T;
+
+  const text = await res.text();
+  const body = text ? JSON.parse(text) : null;
+
+  if (!res.ok) {
+    const fieldErrors: Record<string, string[]> = {};
+    let message = `Request failed (${res.status})`;
+    if (body && typeof body === "object") {
+      for (const [key, value] of Object.entries(body)) {
+        fieldErrors[key] = Array.isArray(value) ? value.map(String) : [String(value)];
+      }
+      if (fieldErrors.detail) message = fieldErrors.detail[0];
+      else if (fieldErrors.non_field_errors) message = fieldErrors.non_field_errors[0];
+    }
+    throw new ApiError(res.status, message, fieldErrors);
+  }
+  return body as T;
+}
+
+function buildQuery(params: Record<string, string | number | undefined>): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== "") search.set(key, String(value));
+  }
+  const qs = search.toString();
+  return qs ? `?${qs}` : "";
+}
+
+// ---- Auth -----------------------------------------------------------------
+
+export function register(data: {
+  username: string;
+  email: string;
+  password: string;
+}): Promise<{ token: string; user: User }> {
+  return request("/auth/register/", { method: "POST", body: JSON.stringify(data) });
+}
+
+export function login(data: {
+  username: string;
+  password: string;
+}): Promise<{ token: string; user: User }> {
+  return request("/auth/login/", { method: "POST", body: JSON.stringify(data) });
+}
+
+export function getMe(): Promise<User> {
+  return request("/auth/me/");
+}
+
+export function logout(): Promise<void> {
+  return request("/auth/logout/", { method: "POST" });
+}
+
+// ---- Catalogue ------------------------------------------------------------
+
+export function listBooks(
+  opts: { page?: number; search?: string; ordering?: string } = {}
+): Promise<Paginated<Book>> {
+  return request(
+    `/books/${buildQuery({ page: opts.page, search: opts.search, ordering: opts.ordering })}`
+  );
+}
+
+export function getBook(id: number): Promise<Book> {
+  return request(`/books/${id}/`);
+}
+
+export function listAuthors(
+  opts: { page?: number; search?: string } = {}
+): Promise<Paginated<Author>> {
+  return request(`/authors/${buildQuery({ page: opts.page, search: opts.search, ordering: "name" })}`);
+}
+
+export function getAuthor(id: number): Promise<Author> {
+  return request(`/authors/${id}/`);
+}
+
+// ---- Commerce -------------------------------------------------------------
+
+export function purchaseBook(id: number): Promise<unknown> {
+  return request(`/books/${id}/purchase/`, { method: "POST" });
+}
+
+export function getLibrary(): Promise<LibraryEntry[]> {
+  return request("/library/");
+}
+
+// ---- Reading progress -----------------------------------------------------
+
+export function getProgress(bookId: number): Promise<Progress> {
+  return request(`/books/${bookId}/progress/`);
+}
+
+export function saveProgress(
+  bookId: number,
+  data: Partial<
+    Pick<Progress, "last_page" | "audio_position" | "video_position" | "percent">
+  >
+): Promise<Progress> {
+  return request(`/books/${bookId}/progress/`, {
+    method: "PUT",
+    body: JSON.stringify(data),
+  });
+}
+
+// ---- Bookmarks ------------------------------------------------------------
+
+export function listBookmarks(bookId: number): Promise<Bookmark[]> {
+  return request(`/bookmarks/${buildQuery({ book: bookId })}`);
+}
+
+export function createBookmark(data: {
+  book: number;
+  page: number;
+  label?: string;
+}): Promise<Bookmark> {
+  return request("/bookmarks/", { method: "POST", body: JSON.stringify(data) });
+}
+
+export function deleteBookmark(id: number): Promise<void> {
+  return request(`/bookmarks/${id}/`, { method: "DELETE" });
+}
+
+// ---- Annotations ----------------------------------------------------------
+
+export function listAnnotations(bookId: number): Promise<Annotation[]> {
+  return request(`/annotations/${buildQuery({ book: bookId })}`);
+}
+
+export function createAnnotation(data: {
+  book: number;
+  page: number;
+  quoted_text?: string;
+  note?: string;
+  color?: string;
+}): Promise<Annotation> {
+  return request("/annotations/", { method: "POST", body: JSON.stringify(data) });
+}
+
+export function deleteAnnotation(id: number): Promise<void> {
+  return request(`/annotations/${id}/`, { method: "DELETE" });
+}
+
+// ---- Reviews --------------------------------------------------------------
+
+export function listReviews(bookId: number): Promise<Review[]> {
+  return request(`/reviews/${buildQuery({ book: bookId })}`);
+}
+
+export function createReview(data: {
+  book: number;
+  rating: number;
+  comment?: string;
+}): Promise<Review> {
+  return request("/reviews/", { method: "POST", body: JSON.stringify(data) });
+}
+
+// ---- Protected media URLs -------------------------------------------------
+
+/**
+ * Build a URL for a protected file, carrying the auth token as a query param
+ * (HTML <audio> and the PDF worker can't send an Authorization header).
+ */
+export function mediaUrl(bookId: number, kind: "pdf" | "audio" | "video"): string {
+  const endpoint = kind === "pdf" ? "file" : kind; // "audio" | "video"
+  const token = getToken();
+  const query = token ? `?token=${token}` : "";
+  return `${API_BASE}/books/${bookId}/${endpoint}/${query}`;
+}
