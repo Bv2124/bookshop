@@ -1,13 +1,18 @@
 import type {
+  AdminStats,
+  AdminUser,
   Annotation,
   Author,
   Book,
   Bookmark,
+  BulkResult,
+  Collection,
   LibraryEntry,
   Paginated,
   Progress,
   Review,
   User,
+  YouTubeInfo,
 } from "./types";
 
 // All requests go to the same Next.js origin under /api and are proxied to
@@ -53,12 +58,15 @@ export class ApiError extends Error {
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const token = getToken();
+  // For file uploads we send FormData and must let the browser set the
+  // multipart Content-Type (with its boundary) — so we omit it here.
+  const isForm = init?.body instanceof FormData;
   let res: Response;
   try {
     res = await fetch(`${API_BASE}${path}`, {
       ...init,
       headers: {
-        "Content-Type": "application/json",
+        ...(isForm ? {} : { "Content-Type": "application/json" }),
         Accept: "application/json",
         ...(token ? { Authorization: `Token ${token}` } : {}),
         ...init?.headers,
@@ -165,6 +173,50 @@ export function getLibrary(): Promise<LibraryEntry[]> {
   return request("/library/");
 }
 
+// ---- Collections ----------------------------------------------------------
+
+export function listCollections(
+  opts: { page?: number; search?: string } = {}
+): Promise<Paginated<Collection>> {
+  return request(
+    `/collections/${buildQuery({ page: opts.page, search: opts.search })}`
+  );
+}
+
+export function getCollection(slug: string): Promise<Collection> {
+  return request(`/collections/${slug}/`);
+}
+
+export function getFeaturedCollections(): Promise<Collection[]> {
+  return request("/collections/featured/");
+}
+
+/** Collections the current user has purchased. */
+export function getMyCollections(): Promise<Collection[]> {
+  return request("/collections/mine/");
+}
+
+export function purchaseCollection(slug: string): Promise<unknown> {
+  return request(`/collections/${slug}/purchase/`, { method: "POST" });
+}
+
+// Admin
+export function createCollection(data: FormData): Promise<Collection> {
+  return request("/collections/", { method: "POST", body: data });
+}
+
+export function updateCollection(
+  slug: string,
+  data: FormData | Record<string, unknown>
+): Promise<Collection> {
+  const body = data instanceof FormData ? data : JSON.stringify(data);
+  return request(`/collections/${slug}/`, { method: "PATCH", body });
+}
+
+export function deleteCollection(slug: string): Promise<void> {
+  return request(`/collections/${slug}/`, { method: "DELETE" });
+}
+
 // ---- Reading progress -----------------------------------------------------
 
 export function getProgress(bookId: number): Promise<Progress> {
@@ -246,4 +298,88 @@ export function mediaUrl(bookId: number, kind: "pdf" | "audio" | "video"): strin
   const token = getToken();
   const query = token ? `?token=${token}` : "";
   return `${API_BASE}/books/${bookId}/${endpoint}/${query}`;
+}
+
+// ===========================================================================
+// Admin console (staff only — the backend enforces it)
+// ===========================================================================
+
+export function getAdminStats(): Promise<AdminStats> {
+  return request("/admin/stats/");
+}
+
+// ---- Catalogue management -------------------------------------------------
+
+/** Create a book. Pass FormData when uploading cover/PDF/audio/video files. */
+export function createBook(data: FormData): Promise<Book> {
+  return request("/books/", { method: "POST", body: data });
+}
+
+/** Update a book (partial). FormData for media, or a plain object for quick
+ *  field edits like toggling publish. */
+export function updateBook(
+  id: number,
+  data: FormData | Record<string, unknown>
+): Promise<Book> {
+  const body = data instanceof FormData ? data : JSON.stringify(data);
+  return request(`/books/${id}/`, { method: "PATCH", body });
+}
+
+export function deleteBook(id: number): Promise<void> {
+  return request(`/books/${id}/`, { method: "DELETE" });
+}
+
+/** Create many books from metadata rows (no file uploads). */
+export function bulkCreateBooks(
+  books: Record<string, unknown>[]
+): Promise<BulkResult> {
+  return request("/books/bulk/", {
+    method: "POST",
+    body: JSON.stringify({ books }),
+  });
+}
+
+// ---- YouTube import -------------------------------------------------------
+
+export function getYouTubeInfo(url: string): Promise<YouTubeInfo> {
+  return request(`/admin/youtube-info/${buildQuery({ url })}`);
+}
+
+export function importYouTube(
+  urls: string[],
+  price: string,
+  is_published: boolean
+): Promise<BulkResult> {
+  return request("/admin/import-youtube/", {
+    method: "POST",
+    body: JSON.stringify({ urls, price, is_published }),
+  });
+}
+
+// ---- User management ------------------------------------------------------
+
+export function listAdminUsers(
+  opts: { page?: number; search?: string; ordering?: string } = {}
+): Promise<Paginated<AdminUser>> {
+  return request(
+    `/admin/users/${buildQuery({
+      page: opts.page,
+      search: opts.search,
+      ordering: opts.ordering,
+    })}`
+  );
+}
+
+export function updateAdminUser(
+  id: number,
+  data: Partial<Pick<AdminUser, "is_staff" | "is_active" | "email">>
+): Promise<AdminUser> {
+  return request(`/admin/users/${id}/`, {
+    method: "PATCH",
+    body: JSON.stringify(data),
+  });
+}
+
+export function deleteAdminUser(id: number): Promise<void> {
+  return request(`/admin/users/${id}/`, { method: "DELETE" });
 }

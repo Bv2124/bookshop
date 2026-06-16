@@ -1,8 +1,11 @@
 import mimetypes
 import re
+from datetime import date
 
 from django.contrib.auth import get_user_model
+from django.core.files.base import ContentFile
 from django.db import IntegrityError
+from django.db.models import Count, Q, Sum
 from django.http import (
     FileResponse,
     Http404,
@@ -14,24 +17,35 @@ from rest_framework import filters, permissions, status, viewsets
 from rest_framework.authtoken.models import Token
 from rest_framework.authtoken.views import ObtainAuthToken
 from rest_framework.decorators import action, api_view, permission_classes
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from .access import user_can_read
 from .models import (
     Annotation,
     Author,
     Book,
     Bookmark,
+    Collection,
+    CollectionItem,
+    CollectionPurchase,
     Purchase,
     ReadingProgress,
     Review,
 )
 from .serializers import (
+    AdminUserSerializer,
     AnnotationSerializer,
     AuthorSerializer,
     BookDetailSerializer,
     BookListSerializer,
+    BookWriteSerializer,
     BookmarkSerializer,
+    CollectionDetailSerializer,
+    CollectionListSerializer,
+    CollectionPurchaseSerializer,
+    CollectionWriteSerializer,
     LibraryEntrySerializer,
     PurchaseSerializer,
     ReadingProgressSerializer,
@@ -39,19 +53,16 @@ from .serializers import (
     ReviewSerializer,
     UserSerializer,
 )
+from .youtube import download_bytes, fetch_oembed
 
 User = get_user_model()
 
 
 # ---- Helpers --------------------------------------------------------------
 
-def user_owns_book(user, book) -> bool:
-    """Staff implicitly own everything (so admins can preview); others must buy."""
-    if not user or not user.is_authenticated:
-        return False
-    if user.is_staff:
-        return True
-    return Purchase.objects.filter(user=user, book=book).exists()
+# Books are readable via direct purchase, a purchased collection, or a free
+# (open) collection — see store/access.py.
+user_owns_book = user_can_read
 
 
 def resolve_media_user(request):
@@ -206,7 +217,39 @@ class BookViewSet(viewsets.ModelViewSet):
         return qs.order_by("title")
 
     def get_serializer_class(self):
-        return BookDetailSerializer if self.action == "retrieve" else BookListSerializer
+        if self.action in ("create", "update", "partial_update", "bulk"):
+            return BookWriteSerializer
+        if self.action == "retrieve":
+            return BookDetailSerializer
+        return BookListSerializer
+
+    # -- Bulk add (admin) --------------------------------------------------
+
+    @action(detail=False, methods=["post"], permission_classes=[permissions.IsAdminUser])
+    def bulk(self, request):
+        """Create many books at once from a list of metadata rows.
+
+        Body: {"books": [{"title", "author_name"|"author", "price", ...}, ...]}
+        Files aren't accepted here — add media afterwards by editing a book.
+        Returns the created books plus a per-row error list (partial success).
+        """
+        items = request.data.get("books") or []
+        created, errors = [], []
+        for index, item in enumerate(items):
+            row = dict(item)
+            row.setdefault("published", str(date.today()))
+            serializer = BookWriteSerializer(
+                data=row, context=self.get_serializer_context()
+            )
+            if serializer.is_valid():
+                serializer.save()
+                created.append(serializer.data)
+            else:
+                errors.append({"index": index, "errors": serializer.errors})
+        return Response(
+            {"created": created, "errors": errors},
+            status=status.HTTP_201_CREATED if created else status.HTTP_400_BAD_REQUEST,
+        )
 
     # -- Commerce ----------------------------------------------------------
 
@@ -289,22 +332,35 @@ class LibraryView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     def get(self, request):
-        purchases = (
-            Purchase.objects.filter(user=request.user)
-            .select_related("book", "book__author")
-        )
+        user = request.user
+        # book_id -> (book, earliest acquisition date). A book can be acquired
+        # directly OR by buying a collection that contains it.
+        acquired = {}
+        for p in Purchase.objects.filter(user=user).select_related(
+            "book", "book__author"
+        ):
+            acquired[p.book_id] = (p.book, p.purchased_at)
+
+        for cp in CollectionPurchase.objects.filter(user=user).prefetch_related(
+            "collection__items__book__author"
+        ):
+            for item in cp.collection.items.all():
+                current = acquired.get(item.book_id)
+                if current is None or cp.purchased_at < current[1]:
+                    acquired[item.book_id] = (item.book, cp.purchased_at)
+
         progress_by_book = {
-            p.book_id: p
-            for p in ReadingProgress.objects.filter(user=request.user)
+            p.book_id: p for p in ReadingProgress.objects.filter(user=user)
         }
         entries = [
             {
-                "book": p.book,
-                "progress": progress_by_book.get(p.book_id),
-                "purchased_at": p.purchased_at,
+                "book": book,
+                "progress": progress_by_book.get(book_id),
+                "purchased_at": acquired_at,
             }
-            for p in purchases
+            for book_id, (book, acquired_at) in acquired.items()
         ]
+        entries.sort(key=lambda e: e["purchased_at"], reverse=True)
         serializer = LibraryEntrySerializer(
             entries, many=True, context={"request": request}
         )
@@ -371,7 +427,261 @@ class ReviewViewSet(viewsets.ModelViewSet):
     def perform_update(self, serializer):
         # A user may only edit their own review.
         if serializer.instance.user != self.request.user:
-            from rest_framework.exceptions import PermissionDenied
-
             raise PermissionDenied("You can only edit your own review.")
         serializer.save()
+
+
+# ---- Collections ----------------------------------------------------------
+
+class CollectionViewSet(viewsets.ModelViewSet):
+    """Public, openly-browsable collections. Anyone can list/read them; only
+    staff can create/edit (IsAdminOrReadOnly). Buying a collection grants every
+    book inside it (see store/access.py)."""
+
+    permission_classes = [IsAdminOrReadOnly]
+    lookup_field = "slug"
+    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
+    search_fields = ["title", "description", "tagline"]
+    ordering_fields = ["title", "price", "created_at", "id"]
+    ordering = ["-created_at"]
+
+    def get_queryset(self):
+        qs = Collection.objects.prefetch_related("items__book").all()
+        # Non-staff never see draft (unpublished) collections.
+        if not (self.request.user and self.request.user.is_staff):
+            qs = qs.filter(is_published=True)
+        return qs
+
+    def get_serializer_class(self):
+        if self.action in ("create", "update", "partial_update"):
+            return CollectionWriteSerializer
+        if self.action == "retrieve":
+            return CollectionDetailSerializer
+        return CollectionListSerializer
+
+    @action(detail=False, methods=["get"], permission_classes=[permissions.AllowAny])
+    def featured(self, request):
+        """Collections to advertise in the home-screen brochure."""
+        qs = Collection.objects.filter(
+            is_published=True, is_featured=True
+        ).prefetch_related("items__book")
+        data = CollectionListSerializer(
+            qs, many=True, context={"request": request}
+        ).data
+        return Response(data)
+
+    @action(detail=False, methods=["get"], permission_classes=[permissions.IsAuthenticated])
+    def mine(self, request):
+        """Collections the current user has purchased, with a reading roll-up."""
+        owned_ids = CollectionPurchase.objects.filter(
+            user=request.user
+        ).values_list("collection_id", flat=True)
+        qs = Collection.objects.filter(id__in=owned_ids).prefetch_related(
+            "items__book"
+        )
+        # One query for the user's progress, shared across all collections.
+        progress = dict(
+            ReadingProgress.objects.filter(user=request.user).values_list(
+                "book_id", "percent"
+            )
+        )
+        data = CollectionListSerializer(
+            qs,
+            many=True,
+            context={
+                "request": request,
+                "include_progress": True,
+                "progress_by_book": progress,
+            },
+        ).data
+        return Response(data)
+
+    @action(detail=True, methods=["post"], permission_classes=[permissions.IsAuthenticated])
+    def purchase(self, request, slug=None):
+        """Buy the whole collection — grants read access to all its books."""
+        collection = self.get_object()
+        if collection.is_open:
+            return Response(
+                {"detail": "This collection is free — no purchase needed."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if collection.price <= 0:
+            return Response(
+                {"detail": "This collection isn't sold as a bundle."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            purchase = CollectionPurchase.objects.create(
+                user=request.user, collection=collection, price_paid=collection.price
+            )
+        except IntegrityError:
+            return Response(
+                {"detail": "You already own this collection."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response(
+            CollectionPurchaseSerializer(purchase).data,
+            status=status.HTTP_201_CREATED,
+        )
+
+
+# ---- Admin console --------------------------------------------------------
+
+class AdminUserViewSet(viewsets.ModelViewSet):
+    """Staff-only user management: list/search, promote/demote, (de)activate,
+    and delete. Several guards prevent an admin from locking themselves out."""
+
+    serializer_class = AdminUserSerializer
+    permission_classes = [permissions.IsAdminUser]
+    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
+    search_fields = ["username", "email"]
+    ordering_fields = ["username", "date_joined", "id"]
+    ordering = ["-date_joined"]
+
+    def get_queryset(self):
+        return User.objects.annotate(purchase_count=Count("purchases"))
+
+    def perform_update(self, serializer):
+        target = serializer.instance
+        # Don't let admins strip their OWN admin/active status (lock-out guard).
+        if target == self.request.user:
+            will_be_staff = serializer.validated_data.get("is_staff", target.is_staff)
+            will_be_active = serializer.validated_data.get("is_active", target.is_active)
+            if not (will_be_staff and will_be_active):
+                raise PermissionDenied(
+                    "You can't remove your own admin access or deactivate yourself."
+                )
+        serializer.save()
+
+    def destroy(self, request, *args, **kwargs):
+        target = self.get_object()
+        if target == request.user:
+            return Response(
+                {"detail": "You can't delete your own account."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if target.is_superuser:
+            return Response(
+                {"detail": "Superusers can't be deleted from the admin console."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return super().destroy(request, *args, **kwargs)
+
+
+class AdminStatsView(APIView):
+    """Dashboard numbers for the admin home page."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def get(self, request):
+        recent = (
+            Purchase.objects.select_related("user", "book")
+            .order_by("-purchased_at")[:8]
+        )
+        book_revenue = Purchase.objects.aggregate(s=Sum("price_paid"))["s"] or 0
+        collection_revenue = (
+            CollectionPurchase.objects.aggregate(s=Sum("price_paid"))["s"] or 0
+        )
+        return Response(
+            {
+                "books": Book.objects.count(),
+                "published_books": Book.objects.filter(is_published=True).count(),
+                "draft_books": Book.objects.filter(is_published=False).count(),
+                "collections": Collection.objects.count(),
+                "users": User.objects.count(),
+                "staff": User.objects.filter(is_staff=True).count(),
+                "purchases": Purchase.objects.count()
+                + CollectionPurchase.objects.count(),
+                "revenue": book_revenue + collection_revenue,
+                "with_pdf": Book.objects.exclude(pdf_file="").count(),
+                "with_audio": Book.objects.exclude(audio_file="").count(),
+                "with_video": Book.objects.exclude(
+                    Q(video_file="") & Q(video_url="")
+                ).count(),
+                "recent_purchases": [
+                    {
+                        "username": p.user.username,
+                        "book_title": p.book.title,
+                        "price_paid": str(p.price_paid),
+                        "purchased_at": p.purchased_at,
+                    }
+                    for p in recent
+                ],
+            }
+        )
+
+
+class YouTubeInfoView(APIView):
+    """GET ?url=... -> {title, author_name, thumbnail_url, ...} for one video.
+    Used to preview a link before importing it."""
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def get(self, request):
+        url = request.query_params.get("url", "")
+        try:
+            return Response(fetch_oembed(url))
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception:
+            return Response(
+                {"detail": "Couldn't reach YouTube for that link."},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+
+
+class YouTubeImportView(APIView):
+    """POST {urls: [...], price, is_published} -> create a video book per URL.
+
+    We store the YouTube link on ``video_url`` (the player embeds it) and try to
+    grab the thumbnail as the cover. Partial success: returns created + errors.
+    """
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def post(self, request):
+        urls = request.data.get("urls") or []
+        price = request.data.get("price", "0") or "0"
+        is_published = bool(request.data.get("is_published", True))
+        created, errors = [], []
+
+        for raw in urls:
+            url = (raw or "").strip()
+            if not url:
+                continue
+            try:
+                info = fetch_oembed(url)
+            except ValueError as exc:
+                errors.append({"url": url, "error": str(exc)})
+                continue
+            except Exception:
+                errors.append({"url": url, "error": "Couldn't reach YouTube."})
+                continue
+
+            author, _ = Author.objects.get_or_create(name=info["author_name"])
+            book = Book(
+                title=info["title"],
+                author=author,
+                price=price,
+                published=date.today(),
+                video_url=info["watch_url"],
+                is_published=is_published,
+                description=f"Video from {info['author_name']} on YouTube.",
+            )
+            # Best-effort: use the YouTube thumbnail as the cover image.
+            try:
+                data = download_bytes(info["thumbnail_url"])
+                book.cover_image.save(
+                    f"yt_{info['video_id']}.jpg", ContentFile(data), save=False
+                )
+            except Exception:
+                pass
+            book.save()
+            created.append(
+                BookListSerializer(book, context={"request": request}).data
+            )
+
+        return Response(
+            {"created": created, "errors": errors},
+            status=status.HTTP_201_CREATED if created else status.HTTP_400_BAD_REQUEST,
+        )

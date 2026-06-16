@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { getBook, getProgress, mediaUrl, saveProgress } from "@/lib/api";
 import type { Book } from "@/lib/types";
+import { youtubeEmbedUrl } from "@/lib/youtube";
 import { Spinner } from "./ui";
 
 export default function VideoPlayer({ bookId }: { bookId: number }) {
@@ -17,8 +18,9 @@ export default function VideoPlayer({ bookId }: { bookId: number }) {
   const resumeAt = useRef(0);
   const seekedToResume = useRef(false);
 
-  // External (CDN) videos are played directly to avoid redirect quirks in the
-  // <video> element; uploaded/private videos stream through the token endpoint.
+  // YouTube links play in an embedded iframe; external (CDN) videos play
+  // directly; uploaded/private videos stream through the token endpoint.
+  const ytEmbed = youtubeEmbedUrl(book?.video_url);
   const src = book?.video_url ? book.video_url : mediaUrl(bookId, "video");
 
   useEffect(() => {
@@ -65,6 +67,14 @@ export default function VideoPlayer({ bookId }: { bookId: number }) {
           <div className="flex justify-center py-32 text-zinc-400">
             <Spinner />
           </div>
+        ) : ytEmbed ? (
+          <iframe
+            src={ytEmbed}
+            title={book?.title ?? "Video"}
+            className="aspect-video w-full"
+            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+            allowFullScreen
+          />
         ) : (
           <video
             ref={videoRef}

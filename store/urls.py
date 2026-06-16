@@ -2,13 +2,18 @@ from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
 from .views import (
+    AdminStatsView,
+    AdminUserViewSet,
     AnnotationViewSet,
     AuthorViewSet,
     BookmarkViewSet,
     BookViewSet,
+    CollectionViewSet,
     LibraryView,
     LoginView,
     ReviewViewSet,
+    YouTubeImportView,
+    YouTubeInfoView,
     logout,
     me,
     register,
@@ -17,9 +22,11 @@ from .views import (
 router = DefaultRouter()
 router.register(r"authors", AuthorViewSet, basename="author")
 router.register(r"books", BookViewSet, basename="book")
+router.register(r"collections", CollectionViewSet, basename="collection")
 router.register(r"bookmarks", BookmarkViewSet, basename="bookmark")
 router.register(r"annotations", AnnotationViewSet, basename="annotation")
 router.register(r"reviews", ReviewViewSet, basename="review")
+router.register(r"admin/users", AdminUserViewSet, basename="admin-user")
 
 urlpatterns = [
     # Auth
@@ -29,6 +36,10 @@ urlpatterns = [
     path("auth/logout/", logout, name="logout"),
     # Library
     path("library/", LibraryView.as_view(), name="library"),
+    # Admin console
+    path("admin/stats/", AdminStatsView.as_view(), name="admin-stats"),
+    path("admin/youtube-info/", YouTubeInfoView.as_view(), name="admin-youtube-info"),
+    path("admin/import-youtube/", YouTubeImportView.as_view(), name="admin-import-youtube"),
     # Catalogue + reading aids (router):
     #   /books/, /books/{id}/, and custom actions:
     #     /books/{id}/purchase/  /books/{id}/progress/

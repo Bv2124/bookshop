@@ -1,0 +1,188 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import { deleteBook, listBooks, updateBook } from "@/lib/api";
+import type { Book } from "@/lib/types";
+import { youtubeThumb } from "@/lib/youtube";
+import Pagination from "@/components/Pagination";
+import { Alert, Badge, btnPrimary, card, input, Spinner } from "@/components/ui";
+
+function MediaTags({ book }: { book: Book }) {
+  return (
+    <div className="flex flex-wrap gap-1">
+      {book.has_pdf && <Badge tone="zinc">PDF</Badge>}
+      {book.has_audio && <Badge tone="zinc">Audio</Badge>}
+      {book.has_video && <Badge tone="zinc">Video</Badge>}
+      {!book.has_pdf && !book.has_audio && !book.has_video && (
+        <span className="text-xs text-zinc-400">— none —</span>
+      )}
+    </div>
+  );
+}
+
+export default function AdminBooksPage() {
+  const [books, setBooks] = useState<Book[]>([]);
+  const [count, setCount] = useState(0);
+  const [page, setPage] = useState(1);
+  const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<number | null>(null);
+
+  const load = useCallback(() => {
+    setLoading(true);
+    listBooks({ page, search, ordering: "title" })
+      .then((res) => {
+        setBooks(res.results);
+        setCount(res.count);
+        setError(null);
+      })
+      .catch(() => setError("Couldn't load books."))
+      .finally(() => setLoading(false));
+  }, [page, search]);
+
+  useEffect(() => {
+    const t = setTimeout(load, search ? 300 : 0);
+    return () => clearTimeout(t);
+  }, [load, search]);
+
+  async function togglePublished(book: Book) {
+    setBusyId(book.id);
+    try {
+      await updateBook(book.id, { is_published: !book.is_published });
+      setBooks((prev) =>
+        prev.map((b) => (b.id === book.id ? { ...b, is_published: !b.is_published } : b))
+      );
+    } catch {
+      setError("Couldn't update that book.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function remove(book: Book) {
+    if (!window.confirm(`Delete “${book.title}”? This can't be undone.`)) return;
+    setBusyId(book.id);
+    try {
+      await deleteBook(book.id);
+      load();
+    } catch {
+      setError("Couldn't delete that book.");
+      setBusyId(null);
+    }
+  }
+
+  return (
+    <div>
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-zinc-900">Books</h1>
+          <p className="text-sm text-zinc-500">{count} in the catalogue</p>
+        </div>
+        <Link href="/admin/books/new" className={btnPrimary}>➕ Add books</Link>
+      </div>
+
+      <input
+        className={`${input} mb-4 max-w-sm`}
+        placeholder="Search by title or author…"
+        value={search}
+        onChange={(e) => {
+          setPage(1);
+          setSearch(e.target.value);
+        }}
+      />
+
+      {error && <div className="mb-4"><Alert>{error}</Alert></div>}
+
+      <div className={`${card} overflow-hidden`}>
+        {loading ? (
+          <div className="flex justify-center py-16 text-zinc-400"><Spinner /></div>
+        ) : books.length === 0 ? (
+          <p className="py-16 text-center text-sm text-zinc-400">No books found.</p>
+        ) : (
+          <table className="w-full text-sm">
+            <thead className="border-b border-zinc-200 bg-zinc-50 text-left text-xs uppercase tracking-wide text-zinc-500">
+              <tr>
+                <th className="px-4 py-3 font-medium">Book</th>
+                <th className="px-4 py-3 font-medium">Price</th>
+                <th className="px-4 py-3 font-medium">Media</th>
+                <th className="px-4 py-3 font-medium">Status</th>
+                <th className="px-4 py-3 text-right font-medium">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-zinc-100">
+              {books.map((book) => {
+                const thumb = book.cover_image || youtubeThumb(book.video_url);
+                return (
+                  <tr key={book.id} className="hover:bg-zinc-50/60">
+                    <td className="px-4 py-3">
+                      <div className="flex items-center gap-3">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={thumb || "/file.svg"}
+                          alt=""
+                          className="h-12 w-9 shrink-0 rounded bg-zinc-100 object-cover"
+                        />
+                        <div className="min-w-0">
+                          <p className="truncate font-medium text-zinc-900">{book.title}</p>
+                          <p className="truncate text-xs text-zinc-500">{book.author_name}</p>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 text-zinc-700">${book.price}</td>
+                    <td className="px-4 py-3"><MediaTags book={book} /></td>
+                    <td className="px-4 py-3">
+                      {book.is_published ? (
+                        <Badge tone="green">Published</Badge>
+                      ) : (
+                        <Badge tone="red">Draft</Badge>
+                      )}
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="flex items-center justify-end gap-2 text-xs">
+                        <Link
+                          href={`/books/${book.id}`}
+                          target="_blank"
+                          className="font-medium text-zinc-700 hover:text-zinc-900"
+                          title="Open the public page"
+                        >
+                          View
+                        </Link>
+                        <span className="text-zinc-300">·</span>
+                        <Link
+                          href={`/admin/books/${book.id}/edit`}
+                          className="font-medium text-zinc-700 hover:text-zinc-900"
+                        >
+                          Edit
+                        </Link>
+                        <span className="text-zinc-300">·</span>
+                        <button
+                          disabled={busyId === book.id}
+                          onClick={() => togglePublished(book)}
+                          className="font-medium text-zinc-700 hover:text-zinc-900 disabled:opacity-50"
+                        >
+                          {book.is_published ? "Unpublish" : "Publish"}
+                        </button>
+                        <span className="text-zinc-300">·</span>
+                        <button
+                          disabled={busyId === book.id}
+                          onClick={() => remove(book)}
+                          className="font-medium text-red-600 hover:text-red-500 disabled:opacity-50"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      <Pagination count={count} page={page} onPageChange={setPage} />
+    </div>
+  );
+}

@@ -5,10 +5,36 @@ from .models import (
     Author,
     Book,
     Bookmark,
+    Collection,
+    CollectionItem,
+    CollectionPurchase,
     Purchase,
     ReadingProgress,
     Review,
 )
+
+
+class CollectionItemInline(admin.TabularInline):
+    model = CollectionItem
+    extra = 1
+    autocomplete_fields = ["book"]
+
+
+@admin.register(Collection)
+class CollectionAdmin(admin.ModelAdmin):
+    list_display = ["title", "price", "is_open", "is_published", "is_featured"]
+    list_filter = ["is_open", "is_published", "is_featured"]
+    list_editable = ["is_open", "is_published", "is_featured"]
+    search_fields = ["title", "description", "tagline"]
+    prepopulated_fields = {"slug": ("title",)}
+    inlines = [CollectionItemInline]
+
+
+@admin.register(CollectionPurchase)
+class CollectionPurchaseAdmin(admin.ModelAdmin):
+    list_display = ["user", "collection", "price_paid", "purchased_at"]
+    search_fields = ["user__username", "collection__title"]
+    autocomplete_fields = ["user", "collection"]
 
 
 @admin.register(Author)

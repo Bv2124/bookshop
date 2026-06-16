@@ -9,6 +9,9 @@ from .models import (
     Author,
     Book,
     Bookmark,
+    Collection,
+    CollectionItem,
+    CollectionPurchase,
     Purchase,
     ReadingProgress,
     Review,
@@ -95,10 +98,67 @@ class BookListSerializer(serializers.ModelSerializer):
         return round(agg["avg"], 1) if agg["avg"] is not None else None
 
     def get_is_owned(self, obj) -> bool:
+        """True when the user can read the book — bought directly, via a
+        purchased collection, or it's in a free (open) collection."""
+        from .access import user_can_read
+
         request = self.context.get("request")
-        if not request or not request.user.is_authenticated:
-            return False
-        return Purchase.objects.filter(user=request.user, book=obj).exists()
+        user = getattr(request, "user", None)
+        return user_can_read(user, obj)
+
+
+class BookWriteSerializer(serializers.ModelSerializer):
+    """Used by admins to create/update books, including media uploads.
+
+    The protected file fields are write_only: they accept uploads but are never
+    serialized back (their storage has no public URL, and we never expose paid
+    file paths anyway — reading happens through the streaming endpoints).
+    """
+
+    # Admins can pick an existing author by id OR just type a name; an unknown
+    # name auto-creates the author. One of the two must be present on create.
+    author = serializers.PrimaryKeyRelatedField(
+        queryset=Author.objects.all(), required=False
+    )
+    author_name = serializers.CharField(write_only=True, required=False, allow_blank=True)
+
+    pdf_file = serializers.FileField(write_only=True, required=False, allow_null=True)
+    audio_file = serializers.FileField(write_only=True, required=False, allow_null=True)
+    video_file = serializers.FileField(write_only=True, required=False, allow_null=True)
+
+    class Meta:
+        model = Book
+        fields = [
+            "id",
+            "title",
+            "author",
+            "author_name",
+            "price",
+            "published",
+            "in_stock",
+            "description",
+            "cover_image",
+            "pdf_file",
+            "audio_file",
+            "video_file",
+            "video_url",
+            "audio_duration",
+            "video_duration",
+            "page_count",
+            "is_published",
+        ]
+
+    def validate(self, attrs):
+        # Resolve author-by-name into a real Author (creating it if needed).
+        name = (attrs.pop("author_name", "") or "").strip()
+        if name and not attrs.get("author"):
+            attrs["author"], _ = Author.objects.get_or_create(name=name)
+        # An author is mandatory only when creating.
+        if self.instance is None and not attrs.get("author"):
+            raise serializers.ValidationError(
+                {"author": "Choose an author or type an author name."}
+            )
+        return attrs
 
 
 class BookDetailSerializer(BookListSerializer):
@@ -200,3 +260,192 @@ class AuthorSerializer(serializers.ModelSerializer):
     class Meta:
         model = Author
         fields = ["id", "name", "bio", "books"]
+
+
+# ---- Collections ----------------------------------------------------------
+
+class CollectionListSerializer(serializers.ModelSerializer):
+    """Card-level view of a collection for listings and the home brochure."""
+
+    book_count = serializers.SerializerMethodField()
+    preview_covers = serializers.SerializerMethodField()
+    is_owned = serializers.SerializerMethodField()
+    # Per-user reading roll-up. Only populated when the view asks for it
+    # (context["include_progress"]); null everywhere else.
+    my_progress = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Collection
+        fields = [
+            "id",
+            "title",
+            "slug",
+            "description",
+            "tagline",
+            "price",
+            "is_open",
+            "is_published",
+            "is_featured",
+            "cover_image",
+            "promo_image",
+            "promo_video_url",
+            "promo_audio",
+            "book_count",
+            "preview_covers",
+            "is_owned",
+            "my_progress",
+            "created_at",
+        ]
+
+    def get_book_count(self, obj) -> int:
+        # len() of the prefetched items avoids an extra COUNT query when the
+        # queryset used prefetch_related("items"...).
+        return len(obj.items.all())
+
+    def get_my_progress(self, obj):
+        """{total, started, finished, percent} for the requesting user, or None
+        when the view didn't request it (public/featured listings)."""
+        if not self.context.get("include_progress"):
+            return None
+        progress = self.context.get("progress_by_book", {})
+        percents = [float(progress.get(item.book_id, 0)) for item in obj.items.all()]
+        total = len(percents)
+        if total == 0:
+            return {"total": 0, "started": 0, "finished": 0, "percent": 0}
+        return {
+            "total": total,
+            "started": sum(1 for p in percents if p > 0),
+            "finished": sum(1 for p in percents if p >= 100),
+            "percent": round(sum(percents) / total, 1),
+        }
+
+    def get_preview_covers(self, obj) -> list:
+        request = self.context.get("request")
+        covers = []
+        # Iterate the prefetched items (no per-row query); stop after 5 covers.
+        for item in obj.items.all():
+            img = item.book.cover_image
+            if img:
+                url = img.url
+                covers.append(request.build_absolute_uri(url) if request else url)
+                if len(covers) >= 5:
+                    break
+        return covers
+
+    def get_is_owned(self, obj) -> bool:
+        """Owned = free (open) OR purchased the bundle OR staff."""
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if not user or not user.is_authenticated:
+            return False
+        if user.is_staff or obj.is_open:
+            return True
+        return CollectionPurchase.objects.filter(user=user, collection=obj).exists()
+
+
+class CollectionDetailSerializer(CollectionListSerializer):
+    """Adds the ordered list of books for the collection page."""
+
+    books = serializers.SerializerMethodField()
+
+    class Meta(CollectionListSerializer.Meta):
+        fields = CollectionListSerializer.Meta.fields + ["books"]
+
+    def get_books(self, obj):
+        items = obj.items.select_related("book", "book__author")
+        books = [item.book for item in items]
+        return BookListSerializer(books, many=True, context=self.context).data
+
+
+class CollectionWriteSerializer(serializers.ModelSerializer):
+    """Admin create/update, including the ordered set of books via book_ids."""
+
+    book_ids = serializers.ListField(
+        child=serializers.IntegerField(), write_only=True, required=False
+    )
+
+    class Meta:
+        model = Collection
+        fields = [
+            "id",
+            "title",
+            "slug",
+            "description",
+            "tagline",
+            "price",
+            "is_open",
+            "is_published",
+            "is_featured",
+            "cover_image",
+            "promo_image",
+            "promo_video_url",
+            "promo_audio",
+            "book_ids",
+        ]
+        # slug is auto-generated from the title when left blank.
+        extra_kwargs = {"slug": {"required": False}}
+
+    def _set_books(self, collection, book_ids):
+        # Preserve the given order, silently dropping ids that don't exist.
+        valid = set(
+            Book.objects.filter(id__in=book_ids).values_list("id", flat=True)
+        )
+        ordered = [bid for bid in book_ids if bid in valid]
+        collection.items.all().delete()
+        CollectionItem.objects.bulk_create(
+            [
+                CollectionItem(collection=collection, book_id=bid, position=i)
+                for i, bid in enumerate(ordered)
+            ]
+        )
+
+    def create(self, validated_data):
+        book_ids = validated_data.pop("book_ids", [])
+        collection = super().create(validated_data)
+        self._set_books(collection, book_ids)
+        return collection
+
+    def update(self, instance, validated_data):
+        book_ids = validated_data.pop("book_ids", None)
+        collection = super().update(instance, validated_data)
+        if book_ids is not None:
+            self._set_books(collection, book_ids)
+        return collection
+
+
+class CollectionPurchaseSerializer(serializers.ModelSerializer):
+    collection_title = serializers.CharField(source="collection.title", read_only=True)
+
+    class Meta:
+        model = CollectionPurchase
+        fields = ["id", "collection", "collection_title", "price_paid", "purchased_at"]
+        read_only_fields = ["price_paid", "purchased_at"]
+
+
+# ---- Admin: user management -----------------------------------------------
+
+class AdminUserSerializer(serializers.ModelSerializer):
+    """Full user view for the admin console. ``purchase_count`` is annotated on
+    the queryset in the viewset."""
+
+    purchase_count = serializers.IntegerField(read_only=True, default=0)
+
+    class Meta:
+        model = User
+        fields = [
+            "id",
+            "username",
+            "email",
+            "is_staff",
+            "is_active",
+            "is_superuser",
+            "date_joined",
+            "last_login",
+            "purchase_count",
+        ]
+        read_only_fields = [
+            "date_joined",
+            "last_login",
+            "is_superuser",
+            "purchase_count",
+        ]

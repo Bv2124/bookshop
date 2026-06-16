@@ -1,0 +1,185 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { deleteAdminUser, listAdminUsers, updateAdminUser } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import type { AdminUser } from "@/lib/types";
+import Pagination from "@/components/Pagination";
+import { Alert, Badge, card, input, Spinner } from "@/components/ui";
+
+function fmtDate(iso: string | null): string {
+  if (!iso) return "—";
+  return new Date(iso).toLocaleDateString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
+}
+
+export default function AdminUsersPage() {
+  const { user: me } = useAuth();
+  const [users, setUsers] = useState<AdminUser[]>([]);
+  const [count, setCount] = useState(0);
+  const [page, setPage] = useState(1);
+  const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<number | null>(null);
+
+  const load = useCallback(() => {
+    setLoading(true);
+    listAdminUsers({ page, search })
+      .then((res) => {
+        setUsers(res.results);
+        setCount(res.count);
+        setError(null);
+      })
+      .catch(() => setError("Couldn't load users."))
+      .finally(() => setLoading(false));
+  }, [page, search]);
+
+  useEffect(() => {
+    const t = setTimeout(load, search ? 300 : 0);
+    return () => clearTimeout(t);
+  }, [load, search]);
+
+  async function patch(u: AdminUser, data: Partial<AdminUser>) {
+    setBusyId(u.id);
+    setError(null);
+    try {
+      const updated = await updateAdminUser(u.id, data);
+      setUsers((prev) => prev.map((x) => (x.id === u.id ? updated : x)));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Update failed.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function remove(u: AdminUser) {
+    if (!window.confirm(`Delete user “${u.username}”? This can't be undone.`)) return;
+    setBusyId(u.id);
+    setError(null);
+    try {
+      await deleteAdminUser(u.id);
+      load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Delete failed.");
+      setBusyId(null);
+    }
+  }
+
+  return (
+    <div>
+      <div className="mb-5">
+        <h1 className="text-2xl font-bold text-zinc-900">Users</h1>
+        <p className="text-sm text-zinc-500">{count} registered</p>
+      </div>
+
+      <input
+        className={`${input} mb-4 max-w-sm`}
+        placeholder="Search by username or email…"
+        value={search}
+        onChange={(e) => {
+          setPage(1);
+          setSearch(e.target.value);
+        }}
+      />
+
+      {error && <div className="mb-4"><Alert>{error}</Alert></div>}
+
+      <div className={`${card} overflow-x-auto`}>
+        {loading ? (
+          <div className="flex justify-center py-16 text-zinc-400"><Spinner /></div>
+        ) : users.length === 0 ? (
+          <p className="py-16 text-center text-sm text-zinc-400">No users found.</p>
+        ) : (
+          <table className="w-full text-sm">
+            <thead className="border-b border-zinc-200 bg-zinc-50 text-left text-xs uppercase tracking-wide text-zinc-500">
+              <tr>
+                <th className="px-4 py-3 font-medium">User</th>
+                <th className="px-4 py-3 font-medium">Joined</th>
+                <th className="px-4 py-3 font-medium">Books</th>
+                <th className="px-4 py-3 font-medium">Role</th>
+                <th className="px-4 py-3 font-medium">Active</th>
+                <th className="px-4 py-3 text-right font-medium">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-zinc-100">
+              {users.map((u) => {
+                const isMe = me?.id === u.id;
+                const busy = busyId === u.id;
+                return (
+                  <tr key={u.id} className="hover:bg-zinc-50/60">
+                    <td className="px-4 py-3">
+                      <div className="flex items-center gap-3">
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-900 text-xs font-semibold text-white">
+                          {u.username.slice(0, 2).toUpperCase()}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="truncate font-medium text-zinc-900">
+                            {u.username}
+                            {isMe && <span className="ml-1 text-xs text-zinc-400">(you)</span>}
+                          </p>
+                          <p className="truncate text-xs text-zinc-500">{u.email || "—"}</p>
+                        </div>
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 text-zinc-600">{fmtDate(u.date_joined)}</td>
+                    <td className="px-4 py-3 text-zinc-700">{u.purchase_count}</td>
+                    <td className="px-4 py-3">
+                      {u.is_superuser ? (
+                        <Badge tone="green">Superuser</Badge>
+                      ) : u.is_staff ? (
+                        <Badge tone="green">Admin</Badge>
+                      ) : (
+                        <Badge tone="zinc">Member</Badge>
+                      )}
+                    </td>
+                    <td className="px-4 py-3">
+                      {u.is_active ? (
+                        <Badge tone="green">Active</Badge>
+                      ) : (
+                        <Badge tone="red">Disabled</Badge>
+                      )}
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="flex items-center justify-end gap-2 text-xs">
+                        <button
+                          disabled={busy || isMe || u.is_superuser}
+                          onClick={() => patch(u, { is_staff: !u.is_staff })}
+                          className="font-medium text-zinc-700 hover:text-zinc-900 disabled:opacity-40"
+                          title={isMe ? "You can't change your own role" : ""}
+                        >
+                          {u.is_staff ? "Revoke admin" : "Make admin"}
+                        </button>
+                        <span className="text-zinc-300">·</span>
+                        <button
+                          disabled={busy || isMe}
+                          onClick={() => patch(u, { is_active: !u.is_active })}
+                          className="font-medium text-zinc-700 hover:text-zinc-900 disabled:opacity-40"
+                        >
+                          {u.is_active ? "Disable" : "Enable"}
+                        </button>
+                        <span className="text-zinc-300">·</span>
+                        <button
+                          disabled={busy || isMe || u.is_superuser}
+                          onClick={() => remove(u)}
+                          className="font-medium text-red-600 hover:text-red-500 disabled:opacity-40"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      <Pagination count={count} page={page} onPageChange={setPage} />
+    </div>
+  );
+}

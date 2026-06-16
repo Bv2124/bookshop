@@ -37,6 +37,40 @@ export interface Author {
   books?: Book[];
 }
 
+export interface Collection {
+  id: number;
+  title: string;
+  slug: string;
+  description: string;
+  tagline: string;
+  /** Bundle price (string, DRF decimal). "0.00" when not sold as a bundle. */
+  price: string;
+  /** Free to read for any signed-in user. */
+  is_open: boolean;
+  is_published: boolean;
+  /** Surfaced in the home-screen brochure carousel. */
+  is_featured: boolean;
+  cover_image: string | null;
+  promo_image: string | null;
+  promo_video_url: string;
+  promo_audio: string | null;
+  book_count: number;
+  /** Up to 5 cover URLs for the card collage. */
+  preview_covers: string[];
+  /** True when the user can read everything inside (free, bought bundle, staff). */
+  is_owned: boolean;
+  /** Per-user reading roll-up. Only present on the "my collections" endpoint. */
+  my_progress?: {
+    total: number;
+    started: number;
+    finished: number;
+    percent: number;
+  } | null;
+  created_at: string;
+  /** Only present on the detail endpoint — the ordered books. */
+  books?: Book[];
+}
+
 export interface User {
   id: number;
   username: string;
@@ -93,4 +127,53 @@ export interface Paginated<T> {
   next: string | null;
   previous: string | null;
   results: T[];
+}
+
+// ---- Admin console --------------------------------------------------------
+
+export interface AdminUser {
+  id: number;
+  username: string;
+  email: string;
+  is_staff: boolean;
+  is_active: boolean;
+  is_superuser: boolean;
+  date_joined: string;
+  last_login: string | null;
+  purchase_count: number;
+}
+
+export interface AdminStats {
+  books: number;
+  published_books: number;
+  draft_books: number;
+  collections: number;
+  users: number;
+  staff: number;
+  purchases: number;
+  revenue: number;
+  with_pdf: number;
+  with_audio: number;
+  with_video: number;
+  recent_purchases: {
+    username: string;
+    book_title: string;
+    price_paid: string;
+    purchased_at: string;
+  }[];
+}
+
+export interface YouTubeInfo {
+  video_id: string;
+  title: string;
+  author_name: string;
+  thumbnail_url: string;
+  embed_url: string;
+  watch_url: string;
+}
+
+/** Result of a bulk/import operation: some rows may succeed, some fail. */
+export interface BulkResult {
+  created: Book[];
+  errors: { index?: number; url?: string; error?: string; errors?: unknown }[];
 }

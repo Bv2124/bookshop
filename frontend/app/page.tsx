@@ -7,6 +7,7 @@ import { useAuth } from "@/lib/auth";
 import type { Book, LibraryEntry } from "@/lib/types";
 import BookShelf from "@/components/BookShelf";
 import BookCover from "@/components/BookCover";
+import CollectionBrochure from "@/components/CollectionBrochure";
 import RatingStars from "@/components/RatingStars";
 import { Spinner } from "@/components/ui";
 
@@ -167,6 +168,9 @@ export default function Home() {
 
       {/* ===== Body ===== */}
       <div className="mx-auto max-w-6xl space-y-12 px-4 pb-24">
+        {/* Featured-collection brochure (auto-rotating, renders nothing if none) */}
+        <CollectionBrochure />
+
         {loading ? (
           <div className="flex items-center justify-center gap-2 py-20 text-zinc-400">
             <Spinner /> Loading the shelves…

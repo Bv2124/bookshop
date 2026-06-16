@@ -1,0 +1,81 @@
+"use client";
+
+import Link from "next/link";
+import type { Collection } from "@/lib/types";
+import ProgressBar from "./ProgressBar";
+
+/* eslint-disable @next/next/no-img-element */
+
+function CoverStack({ collection }: { collection: Collection }) {
+  const covers = collection.preview_covers.slice(0, 3);
+  if (covers.length === 0) {
+    return (
+      <div className="flex aspect-[16/10] items-center justify-center bg-gradient-to-br from-zinc-100 to-zinc-200 text-3xl">
+        📚
+      </div>
+    );
+  }
+  return (
+    <div className="flex aspect-[16/10] items-end justify-center gap-2 overflow-hidden bg-gradient-to-br from-zinc-50 to-zinc-200 px-4 pt-5">
+      {covers.map((src, i) => (
+        <img
+          key={i}
+          src={src}
+          alt=""
+          className="h-[88%] w-1/4 rounded-t-md object-cover shadow-md ring-1 ring-black/5"
+          style={{ transform: `translateY(${i === 1 ? "-8px" : "0"})` }}
+        />
+      ))}
+    </div>
+  );
+}
+
+/** Minimalist collection card for the /collections grid. */
+export default function CollectionCard({ collection }: { collection: Collection }) {
+  const access = collection.is_open
+    ? { label: "Free", cls: "bg-emerald-100 text-emerald-700" }
+    : collection.is_owned
+      ? { label: "Owned", cls: "bg-emerald-100 text-emerald-700" }
+      : Number(collection.price) > 0
+        ? { label: `$${collection.price}`, cls: "bg-zinc-900 text-white" }
+        : { label: "Browse", cls: "bg-zinc-100 text-zinc-600" };
+
+  return (
+    <Link
+      href={`/collections/${collection.slug}`}
+      className="group block overflow-hidden rounded-2xl border border-zinc-200 bg-white transition-all hover:-translate-y-0.5 hover:shadow-lg"
+    >
+      <div className="relative">
+        <CoverStack collection={collection} />
+        <span className={`absolute right-3 top-3 rounded-full px-2.5 py-1 text-xs font-semibold ${access.cls}`}>
+          {access.label}
+        </span>
+        {!collection.is_published && (
+          <span className="absolute left-3 top-3 rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-700">
+            Draft
+          </span>
+        )}
+      </div>
+      <div className="p-4">
+        <h3 className="font-semibold text-zinc-900 group-hover:underline">{collection.title}</h3>
+        <p className="mt-0.5 line-clamp-2 text-sm text-zinc-500">
+          {collection.tagline || collection.description || "A curated reading collection."}
+        </p>
+        <p className="mt-2 text-xs font-medium text-zinc-400">
+          {collection.book_count} book{collection.book_count === 1 ? "" : "s"}
+        </p>
+
+        {collection.my_progress && collection.my_progress.total > 0 && (
+          <div className="mt-3">
+            <ProgressBar percent={collection.my_progress.percent} />
+            <p className="mt-1 text-xs text-zinc-500">
+              {collection.my_progress.started} of {collection.my_progress.total} started
+              {collection.my_progress.finished > 0 &&
+                ` · ${collection.my_progress.finished} finished`}
+            </p>
+          </div>
+        )}
+      </div>
+    </Link>
+  );
+}

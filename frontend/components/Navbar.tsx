@@ -15,6 +15,7 @@ export default function Navbar() {
 
   const links = [
     { href: "/books", label: "Store" },
+    { href: "/collections", label: "Collections" },
     ...(user ? [{ href: "/library", label: "My Library" }] : []),
   ];
 
@@ -28,6 +29,10 @@ export default function Navbar() {
     : "border-zinc-200 bg-white/90 text-zinc-900 backdrop-blur";
 
   const mutedLink = dark ? "text-zinc-300 hover:text-white" : "text-zinc-600 hover:text-zinc-900";
+  const activeChip = dark ? "bg-white text-zinc-900" : "bg-zinc-900 text-white";
+  const adminCls = pathname.startsWith("/admin")
+    ? activeChip
+    : `${mutedLink} hover:bg-white/10`;
 
   return (
     <header className={`sticky top-0 z-50 border-b ${headerCls}`}>
@@ -38,15 +43,12 @@ export default function Navbar() {
         <div className="flex items-center gap-1">
           {links.map((link) => {
             const active = pathname.startsWith(link.href);
-            const activeCls = dark
-              ? "bg-white text-zinc-900"
-              : "bg-zinc-900 text-white";
             return (
               <Link
                 key={link.href}
                 href={link.href}
                 className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
-                  active ? activeCls : `${mutedLink} hover:bg-white/10`
+                  active ? activeChip : `${mutedLink} hover:bg-white/10`
                 }`}
               >
                 {link.label}
@@ -59,14 +61,12 @@ export default function Navbar() {
           {loading ? null : user ? (
             <>
               {user.is_staff && (
-                <a
-                  href="http://127.0.0.1:8000/admin/"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className={mutedLink}
+                <Link
+                  href="/admin"
+                  className={`rounded-md px-3 py-1.5 font-medium ${adminCls}`}
                 >
-                  Admin
-                </a>
+                  ⚙ Admin
+                </Link>
               )}
               <span className={dark ? "text-zinc-300" : "text-zinc-500"}>
                 Hi,{" "}
