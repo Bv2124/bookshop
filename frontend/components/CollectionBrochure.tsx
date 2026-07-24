@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { getFeaturedCollections } from "@/lib/api";
 import type { Collection } from "@/lib/types";
+import { formatPrice } from "@/lib/format";
 import { isYouTube, youtubeId } from "@/lib/youtube";
 
 /* eslint-disable @next/next/no-img-element */
@@ -113,7 +114,7 @@ export default function CollectionBrochure() {
               {active.is_open
                 ? " · Free"
                 : Number(active.price) > 0
-                  ? ` · $${active.price}`
+                  ? ` · ${formatPrice(active.price)}`
                   : ""}
             </span>
             {audioSrc && (

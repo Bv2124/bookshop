@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { deleteCollection, listCollections } from "@/lib/api";
 import type { Collection } from "@/lib/types";
+import { formatPrice } from "@/lib/format";
 import Pagination from "@/components/Pagination";
 import { Alert, Badge, btnPrimary, card, input, Spinner } from "@/components/ui";
 
@@ -95,7 +96,7 @@ export default function AdminCollectionsPage() {
                     {c.is_open ? (
                       <Badge tone="green">Free</Badge>
                     ) : Number(c.price) > 0 ? (
-                      <Badge tone="zinc">${c.price} bundle</Badge>
+                      <Badge tone="zinc">{formatPrice(c.price)} bundle</Badge>
                     ) : (
                       <Badge tone="zinc">Individual</Badge>
                     )}

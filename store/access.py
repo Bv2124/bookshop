@@ -30,3 +30,38 @@ def user_can_read(user, book) -> bool:
     ).exists():
         return True
     return False
+
+
+def owned_book_ids(user, book_ids) -> set:
+    """Bulk equivalent of ``user_can_read`` for many books at once.
+
+    Returns the subset of ``book_ids`` the user may read, using a handful of
+    queries total instead of ~3 per book — used when serializing a list of
+    books (e.g. a collection's contents) to avoid an N+1.
+    """
+    ids = set(book_ids)
+    if not ids or not user or not user.is_authenticated:
+        return set()
+    if user.is_staff:
+        return ids
+
+    from .models import CollectionItem, Purchase
+
+    owned = set(
+        Purchase.objects.filter(user=user, book_id__in=ids).values_list(
+            "book_id", flat=True
+        )
+    )
+    # Books reachable through a collection the user purchased.
+    owned |= set(
+        CollectionItem.objects.filter(
+            book_id__in=ids, collection__purchases__user=user
+        ).values_list("book_id", flat=True)
+    )
+    # Books in any published, free (open) collection.
+    owned |= set(
+        CollectionItem.objects.filter(
+            book_id__in=ids, collection__is_open=True, collection__is_published=True
+        ).values_list("book_id", flat=True)
+    )
+    return owned

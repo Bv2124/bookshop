@@ -152,9 +152,9 @@ export default function BookForm({
         </div>
 
         <div>
-          <label className={label} htmlFor="price">Price (USD) *</label>
+          <label className={label} htmlFor="price">Price (₹ INR) *</label>
           <input id="price" className={input} value={price} required inputMode="decimal"
-            placeholder="9.99" onChange={(e) => setPrice(e.target.value)} />
+            placeholder="199" onChange={(e) => setPrice(e.target.value)} />
           {err("price")}
         </div>
 

@@ -1,11 +1,13 @@
+import json
+import logging
 import mimetypes
 import re
 from datetime import date
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
-from django.db import IntegrityError
-from django.db.models import Count, Q, Sum
+from django.db.models import Avg, Count, Q, Sum
 from django.http import (
     FileResponse,
     Http404,
@@ -16,12 +18,20 @@ from django.shortcuts import get_object_or_404
 from rest_framework import filters, permissions, status, viewsets
 from rest_framework.authtoken.models import Token
 from rest_framework.authtoken.views import ObtainAuthToken
-from rest_framework.decorators import action, api_view, permission_classes
+from rest_framework.decorators import (
+    action,
+    api_view,
+    permission_classes,
+    throttle_classes,
+)
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
+from rest_framework.throttling import AnonRateThrottle, ScopedRateThrottle
 from rest_framework.views import APIView
 
-from .access import user_can_read
+from . import commerce, payments
+from .access import owned_book_ids, user_can_read
+from .commerce import CheckoutError
 from .models import (
     Annotation,
     Author,
@@ -30,6 +40,7 @@ from .models import (
     Collection,
     CollectionItem,
     CollectionPurchase,
+    Payment,
     Purchase,
     ReadingProgress,
     Review,
@@ -44,10 +55,9 @@ from .serializers import (
     BookmarkSerializer,
     CollectionDetailSerializer,
     CollectionListSerializer,
-    CollectionPurchaseSerializer,
     CollectionWriteSerializer,
     LibraryEntrySerializer,
-    PurchaseSerializer,
+    PaymentSerializer,
     ReadingProgressSerializer,
     RegisterSerializer,
     ReviewSerializer,
@@ -56,6 +66,12 @@ from .serializers import (
 from .youtube import download_bytes, fetch_oembed
 
 User = get_user_model()
+logger = logging.getLogger("store.payments")
+
+# Upper bounds on batch/admin endpoints so a single request can't tie up a
+# worker with unbounded work (see audit M3). Generous enough for real bulk use.
+MAX_BULK_BOOKS = 500
+MAX_YOUTUBE_IMPORT_URLS = 50
 
 
 # ---- Helpers --------------------------------------------------------------
@@ -84,6 +100,17 @@ RANGE_RE = re.compile(r"bytes=(\d*)-(\d*)")
 CHUNK = 8192
 
 
+def _harden_media_headers(resp):
+    """Reduce leakage of the token-in-URL that authenticates media requests
+    (see audit H1/H2): keep responses out of shared caches, strip the referrer
+    so the URL isn't forwarded, and forbid MIME sniffing. A full fix (short-TTL
+    scoped media URLs) is tracked separately."""
+    resp["Cache-Control"] = "private, no-store"
+    resp["Referrer-Policy"] = "no-referrer"
+    resp["X-Content-Type-Options"] = "nosniff"
+    return resp
+
+
 def stream_protected_file(request, file_field, download_name):
     """Stream a protected file with HTTP Range support (so audio can seek).
 
@@ -100,11 +127,13 @@ def stream_protected_file(request, file_field, download_name):
         )
         resp["Accept-Ranges"] = "bytes"
         resp["Content-Length"] = str(size)
-        return resp
+        return _harden_media_headers(resp)
 
     match = RANGE_RE.match(range_header)
     if not match:
-        return FileResponse(file_field.open("rb"), content_type=content_type)
+        return _harden_media_headers(
+            FileResponse(file_field.open("rb"), content_type=content_type)
+        )
 
     start_s, end_s = match.groups()
     start = int(start_s) if start_s else 0
@@ -134,13 +163,21 @@ def stream_protected_file(request, file_field, download_name):
     resp["Content-Range"] = f"bytes {start}-{end}/{size}"
     resp["Accept-Ranges"] = "bytes"
     resp["Content-Length"] = str(length)
-    return resp
+    return _harden_media_headers(resp)
 
 
 # ---- Auth -----------------------------------------------------------------
 
+class AuthRateThrottle(AnonRateThrottle):
+    """Tighter, dedicated limit for login/registration (brute-force defence).
+    Rate comes from DEFAULT_THROTTLE_RATES['auth'] in settings."""
+
+    scope = "auth"
+
+
 @api_view(["POST"])
 @permission_classes([permissions.AllowAny])
+@throttle_classes([AuthRateThrottle])
 def register(request):
     serializer = RegisterSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
@@ -156,6 +193,7 @@ class LoginView(ObtainAuthToken):
     """Username + password -> {token, user}. Built on DRF's ObtainAuthToken."""
 
     permission_classes = [permissions.AllowAny]
+    throttle_classes = [AuthRateThrottle]
 
     def post(self, request, *args, **kwargs):
         serializer = self.serializer_class(
@@ -223,6 +261,34 @@ class BookViewSet(viewsets.ModelViewSet):
             return BookDetailSerializer
         return BookListSerializer
 
+    def list(self, request, *args, **kwargs):
+        """Catalogue listing with ratings + ownership resolved in bulk.
+
+        Without this, BookListSerializer would run an average-rating aggregate
+        AND up to three ownership queries *per book* (~N+1 on the busiest
+        endpoint). We precompute both for the whole page in a couple of queries
+        and pass them via context — the same technique the collection views use.
+        (Audit H3.)
+        """
+        queryset = self.filter_queryset(self.get_queryset())
+        page = self.paginate_queryset(queryset)
+        objects = list(page) if page is not None else list(queryset)
+
+        book_ids = [book.id for book in objects]
+        ctx = self.get_serializer_context()
+        ctx["ratings_by_book"] = {
+            row["book_id"]: round(row["avg"], 1)
+            for row in Review.objects.filter(book_id__in=book_ids)
+            .values("book_id")
+            .annotate(avg=Avg("rating"))
+        }
+        ctx["owned_book_ids"] = owned_book_ids(request.user, book_ids)
+
+        serializer = BookListSerializer(objects, many=True, context=ctx)
+        if page is not None:
+            return self.get_paginated_response(serializer.data)
+        return Response(serializer.data)
+
     # -- Bulk add (admin) --------------------------------------------------
 
     @action(detail=False, methods=["post"], permission_classes=[permissions.IsAdminUser])
@@ -234,6 +300,11 @@ class BookViewSet(viewsets.ModelViewSet):
         Returns the created books plus a per-row error list (partial success).
         """
         items = request.data.get("books") or []
+        if len(items) > MAX_BULK_BOOKS:
+            return Response(
+                {"detail": f"Too many books in one request (max {MAX_BULK_BOOKS})."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         created, errors = [], []
         for index, item in enumerate(items):
             row = dict(item)
@@ -252,23 +323,10 @@ class BookViewSet(viewsets.ModelViewSet):
         )
 
     # -- Commerce ----------------------------------------------------------
-
-    @action(detail=True, methods=["post"], permission_classes=[permissions.IsAuthenticated])
-    def purchase(self, request, pk=None):
-        """Simulated purchase: instantly grants ownership, records the price."""
-        book = self.get_object()
-        try:
-            purchase = Purchase.objects.create(
-                user=request.user, book=book, price_paid=book.price
-            )
-        except IntegrityError:
-            return Response(
-                {"detail": "You already own this book."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        return Response(
-            PurchaseSerializer(purchase).data, status=status.HTTP_201_CREATED
-        )
+    # Buying a book is handled by the real payment flow in the Payments section
+    # below (POST /api/payments/checkout/ then /api/payments/verify/). The old
+    # one-click "simulated purchase" action was removed so the only way to gain
+    # ownership is through a verified payment (or its dev-mode equivalent).
 
     # -- Reading position --------------------------------------------------
 
@@ -446,11 +504,26 @@ class CollectionViewSet(viewsets.ModelViewSet):
     ordering = ["-created_at"]
 
     def get_queryset(self):
-        qs = Collection.objects.prefetch_related("items__book").all()
+        # items__book__author so the detail page's get_books can read author
+        # names straight from the prefetch cache (no per-book query).
+        qs = Collection.objects.prefetch_related("items__book__author").all()
         # Non-staff never see draft (unpublished) collections.
         if not (self.request.user and self.request.user.is_staff):
             qs = qs.filter(is_published=True)
         return qs
+
+    def get_serializer_context(self):
+        ctx = super().get_serializer_context()
+        # Resolve the user's purchased-collection ids once so the serializer's
+        # is_owned doesn't run a query per collection in listings.
+        user = getattr(self.request, "user", None)
+        if user and user.is_authenticated and not user.is_staff:
+            ctx["owned_collection_ids"] = set(
+                CollectionPurchase.objects.filter(user=user).values_list(
+                    "collection_id", flat=True
+                )
+            )
+        return ctx
 
     def get_serializer_class(self):
         if self.action in ("create", "update", "partial_update"):
@@ -465,10 +538,10 @@ class CollectionViewSet(viewsets.ModelViewSet):
         qs = Collection.objects.filter(
             is_published=True, is_featured=True
         ).prefetch_related("items__book")
-        data = CollectionListSerializer(
-            qs, many=True, context={"request": request}
-        ).data
-        return Response(data)
+        serializer = CollectionListSerializer(
+            qs, many=True, context=self.get_serializer_context()
+        )
+        return Response(serializer.data)
 
     @action(detail=False, methods=["get"], permission_classes=[permissions.IsAuthenticated])
     def mine(self, request):
@@ -485,44 +558,256 @@ class CollectionViewSet(viewsets.ModelViewSet):
                 "book_id", "percent"
             )
         )
-        data = CollectionListSerializer(
-            qs,
-            many=True,
-            context={
-                "request": request,
-                "include_progress": True,
-                "progress_by_book": progress,
-            },
-        ).data
-        return Response(data)
+        ctx = self.get_serializer_context()
+        ctx["include_progress"] = True
+        ctx["progress_by_book"] = progress
+        serializer = CollectionListSerializer(qs, many=True, context=ctx)
+        return Response(serializer.data)
 
-    @action(detail=True, methods=["post"], permission_classes=[permissions.IsAuthenticated])
-    def purchase(self, request, slug=None):
-        """Buy the whole collection — grants read access to all its books."""
-        collection = self.get_object()
-        if collection.is_open:
-            return Response(
-                {"detail": "This collection is free — no purchase needed."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        if collection.price <= 0:
-            return Response(
-                {"detail": "This collection isn't sold as a bundle."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+    # Buying a whole collection goes through the real payment flow — see the
+    # Payments section (POST /api/payments/checkout/ with item_type=collection).
+    # Free (``is_open``) collections need no purchase at all.
+
+
+# ---- Payments (Razorpay) --------------------------------------------------
+# End-to-end flow:
+#   1. POST /api/payments/checkout/  -> creates a gateway order + Payment row,
+#      returns everything the browser needs to open Razorpay Checkout.
+#   2. Browser pays; Razorpay returns order_id/payment_id/signature.
+#   3. POST /api/payments/verify/    -> verifies the signature and grants access.
+#   4. POST /api/payments/webhook/razorpay/ -> server-to-server confirmation
+#      (the authoritative settlement signal; also grants access, idempotently).
+# See store/payments.py (gateway) and store/commerce.py (ownership rules).
+
+
+class CheckoutView(APIView):
+    """Begin a purchase. Body:
+
+        {"item_type": "book", "book_id": 123}
+        {"item_type": "collection", "collection_slug": "1-year-mba"}
+
+    Returns the gateway config for the browser. When real Razorpay keys are set
+    the response ``provider`` is ``"razorpay"`` (open Razorpay Checkout with the
+    given ``order_id``/``key_id``); otherwise it's ``"dev"`` (the developer flow,
+    completed without a real charge — never available once live keys exist).
+    """
+
+    permission_classes = [permissions.IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "payments"
+
+    def post(self, request):
+        item_type = request.data.get("item_type")
         try:
-            purchase = CollectionPurchase.objects.create(
-                user=request.user, collection=collection, price_paid=collection.price
+            if item_type == "book":
+                book = get_object_or_404(Book, pk=request.data.get("book_id"))
+                payment = commerce.start_book_checkout(request.user, book)
+            elif item_type == "collection":
+                collection = get_object_or_404(
+                    Collection, slug=request.data.get("collection_slug")
+                )
+                payment = commerce.start_collection_checkout(request.user, collection)
+            else:
+                return Response(
+                    {"detail": "item_type must be 'book' or 'collection'."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        except CheckoutError as exc:
+            code = (
+                status.HTTP_503_SERVICE_UNAVAILABLE
+                if exc.code == "unavailable"
+                else status.HTTP_400_BAD_REQUEST
             )
-        except IntegrityError:
+            return Response({"detail": exc.message, "code": exc.code}, status=code)
+        except payments.PaymentError as exc:
+            logger.error("Checkout failed to create order: %s", exc)
             return Response(
-                {"detail": "You already own this collection."},
-                status=status.HTTP_400_BAD_REQUEST,
+                {"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY
             )
-        return Response(
-            CollectionPurchaseSerializer(purchase).data,
-            status=status.HTTP_201_CREATED,
+
+        return Response(self._checkout_payload(request, payment), status=status.HTTP_201_CREATED)
+
+    @staticmethod
+    def _checkout_payload(request, payment: Payment) -> dict:
+        """Shape the response for the browser. ``amount`` is in the smallest
+        unit (paise) because that's what Razorpay Checkout expects;
+        ``amount_display`` is the human rupee string for our own UI."""
+        common = {
+            "payment_id": payment.id,
+            "order_id": payment.gateway_order_id,
+            "amount": payments.to_paise(payment.amount),
+            "amount_display": str(payment.amount),
+            "currency": payment.currency,
+            "description": payment.description,
+        }
+        if payment.gateway == Payment.Gateway.RAZORPAY:
+            return {
+                **common,
+                "provider": "razorpay",
+                "key_id": payments.key_id(),
+                "name": getattr(settings, "PAYMENTS_BUSINESS_NAME", "Bookshop"),
+                "prefill": {
+                    "name": request.user.get_full_name() or request.user.username,
+                    "email": request.user.email or "",
+                },
+            }
+        return {**common, "provider": "dev"}
+
+
+class VerifyPaymentView(APIView):
+    """Confirm a payment and grant access. Body for the live flow:
+
+        {"razorpay_order_id": "...", "razorpay_payment_id": "...",
+         "razorpay_signature": "..."}
+
+    For the developer flow (no real gateway):
+
+        {"order_id": "order_dev...", "dev": true}
+
+    A user may only verify their OWN payment. Idempotent: re-verifying an
+    already-paid payment simply returns success.
+    """
+
+    permission_classes = [permissions.IsAuthenticated]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "payments"
+
+    def post(self, request):
+        data = request.data
+        order_id = data.get("razorpay_order_id") or data.get("order_id")
+        if not order_id:
+            return Response(
+                {"detail": "Missing order id."}, status=status.HTTP_400_BAD_REQUEST
+            )
+        # Scope to the requesting user so one user can't confirm another's order.
+        payment = get_object_or_404(
+            Payment, gateway_order_id=order_id, user=request.user
         )
+
+        if payment.is_paid:  # idempotent
+            return Response({"detail": "Payment already confirmed.",
+                             "payment": PaymentSerializer(payment).data})
+
+        if payment.gateway == Payment.Gateway.RAZORPAY:
+            payment_id = data.get("razorpay_payment_id", "")
+            signature = data.get("razorpay_signature", "")
+            if not payments.verify_payment_signature(order_id, payment_id, signature):
+                commerce.mark_failed(payment, "Signature verification failed.")
+                return Response(
+                    {"detail": "Payment verification failed."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            payment = commerce.complete_payment(
+                payment, gateway_payment_id=payment_id, signature=signature
+            )
+        else:  # developer flow
+            if not (data.get("dev") and payments.dev_checkout_allowed()):
+                return Response(
+                    {"detail": "Developer checkout is not allowed."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+            payment = commerce.complete_payment(
+                payment, gateway_payment_id=f"pay_dev_{payment.id}"
+            )
+
+        return Response(
+            {"detail": "Payment successful.", "payment": PaymentSerializer(payment).data}
+        )
+
+
+class RazorpayWebhookView(APIView):
+    """Razorpay -> server settlement notifications.
+
+    This is the AUTHORITATIVE confirmation: it grants access even if the buyer
+    closed the tab before the verify call. It authenticates the request by
+    HMAC-verifying the raw body against the webhook secret (NOT by user login),
+    so it runs unauthenticated and CSRF-exempt. Configure the endpoint URL and
+    secret in the Razorpay dashboard and set ``RAZORPAY_WEBHOOK_SECRET``.
+    """
+
+    authentication_classes = []  # no SessionAuth -> DRF applies no CSRF check
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = []  # Razorpay must never be throttled
+
+    def post(self, request):
+        signature = request.headers.get("X-Razorpay-Signature", "")
+        if not payments.verify_webhook_signature(request.body, signature):
+            logger.warning("Rejected Razorpay webhook with bad/missing signature.")
+            return Response(status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            event = json.loads(request.body.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return Response(status=status.HTTP_400_BAD_REQUEST)
+
+        event_type = event.get("event", "")
+        order_id, payment_id = self._extract_ids(event)
+
+        if event_type in ("payment.captured", "order.paid") and order_id:
+            payment = Payment.objects.filter(gateway_order_id=order_id).first()
+            if payment:
+                # Defense in depth (audit M4): the amount/currency the gateway
+                # reports must match what we recorded when the order was created.
+                # Razorpay already enforces the order amount, but a mismatch here
+                # means something is wrong — refuse to grant rather than trust it.
+                amount_paise, cur = self._extract_amount(event)
+                expected = payments.to_paise(payment.amount)
+                if amount_paise is not None and amount_paise != expected:
+                    logger.error(
+                        "Webhook amount mismatch for order %s: got %s, expected %s",
+                        order_id, amount_paise, expected,
+                    )
+                    commerce.mark_failed(payment, "Webhook amount mismatch.")
+                elif cur and cur.upper() != payment.currency.upper():
+                    logger.error(
+                        "Webhook currency mismatch for order %s: got %s, expected %s",
+                        order_id, cur, payment.currency,
+                    )
+                    commerce.mark_failed(payment, "Webhook currency mismatch.")
+                else:
+                    commerce.complete_payment(payment, gateway_payment_id=payment_id)
+            else:
+                # Unknown order — ack with 200 so Razorpay stops retrying.
+                logger.warning("Webhook for unknown order %s", order_id)
+
+        # Always 200 for a validly-signed event so Razorpay doesn't keep retrying.
+        return Response({"status": "ok"})
+
+    @staticmethod
+    def _extract_ids(event: dict) -> tuple[str, str]:
+        payload = event.get("payload", {})
+        pay_entity = payload.get("payment", {}).get("entity", {})
+        order_entity = payload.get("order", {}).get("entity", {})
+        order_id = pay_entity.get("order_id") or order_entity.get("id") or ""
+        payment_id = pay_entity.get("id", "")
+        return order_id, payment_id
+
+    @staticmethod
+    def _extract_amount(event: dict) -> tuple[int | None, str]:
+        """Pull the charged amount (in the smallest unit, e.g. paise) and
+        currency out of a webhook event, or (None, "") if not present."""
+        payload = event.get("payload", {})
+        pay_entity = payload.get("payment", {}).get("entity", {})
+        order_entity = payload.get("order", {}).get("entity", {})
+        raw = pay_entity.get("amount")
+        if raw is None:
+            raw = order_entity.get("amount")
+        currency = pay_entity.get("currency") or order_entity.get("currency") or ""
+        try:
+            amount = int(raw) if raw is not None else None
+        except (TypeError, ValueError):
+            amount = None
+        return amount, currency
+
+
+class PaymentHistoryView(APIView):
+    """The current user's order history (most recent first)."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        qs = Payment.objects.filter(user=request.user)
+        return Response(PaymentSerializer(qs, many=True).data)
 
 
 # ---- Admin console --------------------------------------------------------
@@ -578,9 +863,15 @@ class AdminStatsView(APIView):
             Purchase.objects.select_related("user", "book")
             .order_by("-purchased_at")[:8]
         )
-        book_revenue = Purchase.objects.aggregate(s=Sum("price_paid"))["s"] or 0
-        collection_revenue = (
-            CollectionPurchase.objects.aggregate(s=Sum("price_paid"))["s"] or 0
+        # Revenue is the authoritative money record: PAID payments through a
+        # real gateway (exclude the no-charge developer checkout). Reading it
+        # from Payment (not Purchase.price_paid) keeps dev/free grants out of the
+        # figure and reflects refunds once that status is used. (Audit L2.)
+        revenue = (
+            Payment.objects.filter(status=Payment.Status.PAID)
+            .exclude(gateway=Payment.Gateway.DEV)
+            .aggregate(s=Sum("amount"))["s"]
+            or 0
         )
         return Response(
             {
@@ -592,7 +883,7 @@ class AdminStatsView(APIView):
                 "staff": User.objects.filter(is_staff=True).count(),
                 "purchases": Purchase.objects.count()
                 + CollectionPurchase.objects.count(),
-                "revenue": book_revenue + collection_revenue,
+                "revenue": revenue,
                 "with_pdf": Book.objects.exclude(pdf_file="").count(),
                 "with_audio": Book.objects.exclude(audio_file="").count(),
                 "with_video": Book.objects.exclude(
@@ -641,6 +932,11 @@ class YouTubeImportView(APIView):
 
     def post(self, request):
         urls = request.data.get("urls") or []
+        if len(urls) > MAX_YOUTUBE_IMPORT_URLS:
+            return Response(
+                {"detail": f"Too many URLs in one request (max {MAX_YOUTUBE_IMPORT_URLS})."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         price = request.data.get("price", "0") or "0"
         is_published = bool(request.data.get("is_published", True))
         created, errors = [], []

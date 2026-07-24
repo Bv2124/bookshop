@@ -12,6 +12,7 @@ from .models import (
     Collection,
     CollectionItem,
     CollectionPurchase,
+    Payment,
     Purchase,
     ReadingProgress,
     Review,
@@ -94,12 +95,23 @@ class BookListSerializer(serializers.ModelSerializer):
         ]
 
     def get_average_rating(self, obj) -> float | None:
+        # When serializing many books, the view can pass a precomputed
+        # {book_id: avg} map to avoid an aggregate query per book.
+        ratings = self.context.get("ratings_by_book")
+        if ratings is not None:
+            return ratings.get(obj.id)
         agg = obj.reviews.aggregate(avg=Avg("rating"))
         return round(agg["avg"], 1) if agg["avg"] is not None else None
 
     def get_is_owned(self, obj) -> bool:
         """True when the user can read the book — bought directly, via a
         purchased collection, or it's in a free (open) collection."""
+        # When serializing many books, the view can pass a precomputed set of
+        # readable book ids to avoid the per-book ownership queries.
+        owned = self.context.get("owned_book_ids")
+        if owned is not None:
+            return obj.id in owned
+
         from .access import user_can_read
 
         request = self.context.get("request")
@@ -340,6 +352,11 @@ class CollectionListSerializer(serializers.ModelSerializer):
             return False
         if user.is_staff or obj.is_open:
             return True
+        # The view passes the user's purchased collection ids once (avoids an
+        # ownership query per collection in listings); fall back to a query.
+        owned_ids = self.context.get("owned_collection_ids")
+        if owned_ids is not None:
+            return obj.id in owned_ids
         return CollectionPurchase.objects.filter(user=user, collection=obj).exists()
 
 
@@ -352,9 +369,27 @@ class CollectionDetailSerializer(CollectionListSerializer):
         fields = CollectionListSerializer.Meta.fields + ["books"]
 
     def get_books(self, obj):
-        items = obj.items.select_related("book", "book__author")
-        books = [item.book for item in items]
-        return BookListSerializer(books, many=True, context=self.context).data
+        # Reuse the prefetched, ordered items (the retrieve queryset prefetches
+        # items__book__author) instead of issuing a second query.
+        books = [item.book for item in obj.items.all()]
+        book_ids = [b.id for b in books]
+
+        # Resolve ratings and ownership for all books in bulk (a few queries
+        # total) rather than per book inside BookListSerializer.
+        ratings = {
+            row["book_id"]: round(row["avg"], 1)
+            for row in Review.objects.filter(book_id__in=book_ids)
+            .values("book_id")
+            .annotate(avg=Avg("rating"))
+        }
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        from .access import owned_book_ids
+
+        ctx = dict(self.context)
+        ctx["ratings_by_book"] = ratings
+        ctx["owned_book_ids"] = owned_book_ids(user, book_ids)
+        return BookListSerializer(books, many=True, context=ctx).data
 
 
 class CollectionWriteSerializer(serializers.ModelSerializer):
@@ -420,6 +455,32 @@ class CollectionPurchaseSerializer(serializers.ModelSerializer):
         model = CollectionPurchase
         fields = ["id", "collection", "collection_title", "price_paid", "purchased_at"]
         read_only_fields = ["price_paid", "purchased_at"]
+
+
+class PaymentSerializer(serializers.ModelSerializer):
+    """Read-only view of a payment, returned by the checkout/verify endpoints
+    and listed in the user's order history. Secrets (key secret, signature) are
+    never exposed; ``description`` is the friendly line-item label."""
+
+    description = serializers.CharField(read_only=True)
+
+    class Meta:
+        model = Payment
+        fields = [
+            "id",
+            "kind",
+            "description",
+            "book",
+            "collection",
+            "amount",
+            "currency",
+            "gateway",
+            "gateway_order_id",
+            "gateway_payment_id",
+            "status",
+            "created_at",
+        ]
+        read_only_fields = fields
 
 
 # ---- Admin: user management -----------------------------------------------

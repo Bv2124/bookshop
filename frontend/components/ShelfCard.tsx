@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import type { Book } from "@/lib/types";
+import { formatPrice } from "@/lib/format";
 import BookCover from "./BookCover";
 import RatingStars from "./RatingStars";
 
@@ -34,7 +35,7 @@ export default function ShelfCard({ book }: { book: Book }) {
         <p className="truncate text-xs text-zinc-400">{book.author_name}</p>
         <div className="mt-1 flex items-center justify-between">
           <RatingStars value={book.average_rating} size="sm" />
-          <span className="text-xs font-medium text-zinc-300">${book.price}</span>
+          <span className="text-xs font-medium text-zinc-300">{formatPrice(book.price)}</span>
         </div>
         <div className="mt-0.5 flex gap-1 text-xs">
           {book.has_pdf && <span title="PDF">📖</span>}

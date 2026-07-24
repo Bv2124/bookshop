@@ -8,6 +8,13 @@ from django.utils.text import slugify
 # ownership-checked streaming views.
 protected_storage = FileSystemStorage(location=settings.PROTECTED_MEDIA_ROOT)
 
+# All money columns use this size. 10 digits with 2 decimals stores up to
+# 99,999,999.99 — comfortably more than any single book/bundle price in INR
+# (paise precision), with headroom so we never have to migrate the column again
+# for a premium catalogue. Keep every price/amount field on these constants.
+MONEY_MAX_DIGITS = 10
+MONEY_DECIMAL_PLACES = 2
+
 
 class Author(models.Model):
     name = models.CharField(max_length=120)
@@ -19,7 +26,10 @@ class Author(models.Model):
 
 class Book(models.Model):
     title = models.CharField(max_length=200)
-    price = models.DecimalField(max_digits=8, decimal_places=2)
+    # Price in the store currency (INR by default — see settings.PAYMENTS_CURRENCY).
+    price = models.DecimalField(
+        max_digits=MONEY_MAX_DIGITS, decimal_places=MONEY_DECIMAL_PLACES
+    )
     published = models.DateField()
     in_stock = models.BooleanField(default=True)
     author = models.ForeignKey(
@@ -79,7 +89,9 @@ class Purchase(models.Model):
     book = models.ForeignKey(
         Book, on_delete=models.CASCADE, related_name="purchases"
     )
-    price_paid = models.DecimalField(max_digits=8, decimal_places=2)
+    price_paid = models.DecimalField(
+        max_digits=MONEY_MAX_DIGITS, decimal_places=MONEY_DECIMAL_PLACES
+    )
     purchased_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -186,7 +198,9 @@ class Collection(models.Model):
     # Short marketing line shown on the home-screen brochure.
     tagline = models.CharField(max_length=240, blank=True, default="")
     # Price to buy the WHOLE collection at once (0 = not sold as a bundle).
-    price = models.DecimalField(max_digits=8, decimal_places=2, default=0)
+    price = models.DecimalField(
+        max_digits=MONEY_MAX_DIGITS, decimal_places=MONEY_DECIMAL_PLACES, default=0
+    )
     # When True, every book in the collection is free to read for signed-in users.
     is_open = models.BooleanField(default=False)
     # When True the collection is hidden from the public listing (draft).
@@ -255,7 +269,9 @@ class CollectionPurchase(models.Model):
     collection = models.ForeignKey(
         Collection, on_delete=models.CASCADE, related_name="purchases"
     )
-    price_paid = models.DecimalField(max_digits=8, decimal_places=2)
+    price_paid = models.DecimalField(
+        max_digits=MONEY_MAX_DIGITS, decimal_places=MONEY_DECIMAL_PLACES
+    )
     purchased_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -285,3 +301,103 @@ class Review(models.Model):
 
     def __str__(self):
         return f"{self.rating}★ by {self.user} on {self.book}"
+
+
+class Payment(models.Model):
+    """A single payment attempt for a book or a collection, with a complete
+    gateway audit trail.
+
+    Lifecycle (see store/commerce.py + store/views.py):
+
+        CREATED  -- checkout started; a gateway order exists, nothing charged yet
+          │
+          ├──▶ PAID      -- signature/webhook verified; ownership granted
+          ├──▶ FAILED    -- gateway reported failure or verification failed
+          └──▶ REFUNDED  -- (manual/ops) money returned
+
+    The ``amount`` is recorded server-side from the catalogue price at checkout
+    time, so it is the authoritative record of what the user was charged even if
+    the catalogue price changes later. Exactly one of ``book``/``collection`` is
+    set, matching ``kind``.
+    """
+
+    class Status(models.TextChoices):
+        CREATED = "created", "Created"
+        PAID = "paid", "Paid"
+        FAILED = "failed", "Failed"
+        REFUNDED = "refunded", "Refunded"
+
+    class Kind(models.TextChoices):
+        BOOK = "book", "Book"
+        COLLECTION = "collection", "Collection"
+
+    class Gateway(models.TextChoices):
+        RAZORPAY = "razorpay", "Razorpay"
+        # "dev" = the no-gateway developer checkout (never used in production;
+        # see payments.dev_checkout_allowed). Kept distinct so reports can
+        # exclude non-real money trivially.
+        DEV = "dev", "Developer (no real charge)"
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="payments",
+    )
+    kind = models.CharField(max_length=20, choices=Kind.choices)
+    book = models.ForeignKey(
+        Book, on_delete=models.SET_NULL, null=True, blank=True, related_name="payments"
+    )
+    collection = models.ForeignKey(
+        Collection,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="payments",
+    )
+
+    amount = models.DecimalField(
+        max_digits=MONEY_MAX_DIGITS, decimal_places=MONEY_DECIMAL_PLACES
+    )
+    currency = models.CharField(max_length=3, default="INR")
+    gateway = models.CharField(
+        max_length=20, choices=Gateway.choices, default=Gateway.RAZORPAY
+    )
+
+    # Gateway identifiers. ``gateway_order_id`` is created up-front and is the
+    # key we look up by during verify/webhook, so it's unique + indexed. The
+    # payment id and signature arrive only after a successful charge.
+    gateway_order_id = models.CharField(max_length=64, unique=True)
+    gateway_payment_id = models.CharField(max_length=64, blank=True, default="")
+    gateway_signature = models.CharField(max_length=256, blank=True, default="")
+
+    status = models.CharField(
+        max_length=20, choices=Status.choices, default=Status.CREATED
+    )
+    error_message = models.CharField(max_length=300, blank=True, default="")
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["user", "status"]),
+            models.Index(fields=["status", "created_at"]),
+        ]
+
+    def __str__(self):
+        target = self.book or self.collection or "?"
+        return f"{self.get_status_display()} · {self.amount} {self.currency} · {target}"
+
+    @property
+    def is_paid(self) -> bool:
+        return self.status == self.Status.PAID
+
+    @property
+    def description(self) -> str:
+        """Human label for the line item (shown on the checkout screen)."""
+        if self.kind == self.Kind.BOOK and self.book:
+            return self.book.title
+        if self.kind == self.Kind.COLLECTION and self.collection:
+            return f"{self.collection.title} (collection)"
+        return "Purchase"

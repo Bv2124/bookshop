@@ -5,6 +5,7 @@ import { useParams } from "next/navigation";
 import Link from "next/link";
 import { getBook } from "@/lib/api";
 import type { Book } from "@/lib/types";
+import { formatPrice } from "@/lib/format";
 import BookCover from "@/components/BookCover";
 import BuyButton from "@/components/BuyButton";
 import RatingStars from "@/components/RatingStars";
@@ -124,13 +125,9 @@ export default function BookDetailPage() {
             ) : (
               <div>
                 <p className="mb-2 text-2xl font-bold text-zinc-900">
-                  ${book.price}
+                  {formatPrice(book.price)}
                 </p>
-                <BuyButton
-                  bookId={book.id}
-                  price={book.price}
-                  onPurchased={load}
-                />
+                <BuyButton bookId={book.id} price={book.price} />
               </div>
             )}
           </div>

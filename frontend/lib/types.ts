@@ -129,6 +129,53 @@ export interface Paginated<T> {
   results: T[];
 }
 
+// ---- Payments (Razorpay) --------------------------------------------------
+
+/** A record of a payment attempt, mirroring store.serializers.PaymentSerializer. */
+export interface Payment {
+  id: number;
+  kind: "book" | "collection";
+  description: string;
+  book: number | null;
+  collection: number | null;
+  /** Decimal string in the store currency, e.g. "199.00". */
+  amount: string;
+  currency: string;
+  gateway: "razorpay" | "dev";
+  gateway_order_id: string;
+  gateway_payment_id: string;
+  status: "created" | "paid" | "failed" | "refunded";
+  created_at: string;
+}
+
+/**
+ * Everything the browser needs to complete a checkout, returned by
+ * POST /payments/checkout/. ``provider`` decides the flow:
+ *   - "razorpay": open Razorpay Checkout with key_id + order_id.
+ *   - "dev":      developer flow (no real charge) — confirm via /payments/verify/.
+ */
+export interface CheckoutSession {
+  payment_id: number;
+  provider: "razorpay" | "dev";
+  order_id: string;
+  /** Amount in the smallest currency unit (paise) — what Razorpay expects. */
+  amount: number;
+  /** Human rupee string for our own UI, e.g. "199.00". */
+  amount_display: string;
+  currency: string;
+  description: string;
+  // Razorpay-only fields:
+  key_id?: string;
+  name?: string;
+  prefill?: { name: string; email: string };
+}
+
+/** Response of POST /payments/verify/. */
+export interface VerifyResult {
+  detail: string;
+  payment: Payment;
+}
+
 // ---- Admin console --------------------------------------------------------
 
 export interface AdminUser {

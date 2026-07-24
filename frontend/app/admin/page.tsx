@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { getAdminStats } from "@/lib/api";
 import type { AdminStats } from "@/lib/types";
+import { formatPriceExact } from "@/lib/format";
 import { Alert, btnPrimary, btnSecondary, card, Spinner } from "@/components/ui";
 
 function StatCard({
@@ -90,8 +91,8 @@ export default function AdminDashboard() {
         />
         <StatCard
           label="Revenue"
-          value={`$${Number(stats.revenue).toFixed(2)}`}
-          hint="Simulated checkout"
+          value={formatPriceExact(stats.revenue)}
+          hint="Verified payments"
           accent="bg-rose-500"
         />
       </div>
@@ -144,7 +145,7 @@ export default function AdminDashboard() {
                     <span className="truncate text-zinc-700">{p.book_title}</span>
                   </span>
                   <span className="ml-3 shrink-0 font-medium text-emerald-600">
-                    ${Number(p.price_paid).toFixed(2)}
+                    {formatPriceExact(p.price_paid)}
                   </span>
                 </li>
               ))}

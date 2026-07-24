@@ -42,6 +42,15 @@ def _env_list(name, default=""):
     return [item.strip() for item in os.environ.get(name, default).split(",") if item.strip()]
 
 
+def _env_optional_bool(name):
+    """Return True/False if the env var is set to a recognised value, else None
+    (so the consumer can fall back to a computed default)."""
+    raw = os.environ.get(name)
+    if raw is None or raw.strip() == "":
+        return None
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = _env_bool("DJANGO_DEBUG", True)
 
@@ -88,6 +97,20 @@ REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": [
         "rest_framework.permissions.IsAuthenticatedOrReadOnly",
     ],
+    # Rate limiting (abuse / brute-force protection). The Anon/User throttles
+    # apply to every endpoint; ScopedRateThrottle adds tighter, per-area limits
+    # where a view opts in via ``throttle_scope`` (auth, payments). All rates are
+    # env-overridable so ops can tune them without a code change.
+    "DEFAULT_THROTTLE_CLASSES": [
+        "rest_framework.throttling.AnonRateThrottle",
+        "rest_framework.throttling.UserRateThrottle",
+    ],
+    "DEFAULT_THROTTLE_RATES": {
+        "anon": os.environ.get("DJANGO_THROTTLE_ANON", "60/min"),
+        "user": os.environ.get("DJANGO_THROTTLE_USER", "1000/hour"),
+        "auth": os.environ.get("DJANGO_THROTTLE_AUTH", "30/min"),
+        "payments": os.environ.get("DJANGO_THROTTLE_PAYMENTS", "20/min"),
+    },
 }
 
 MIDDLEWARE = [
@@ -146,6 +169,28 @@ else:
     }
 
 
+# Cache
+# DRF's rate-limit throttles store their counters in the cache. Without a shared
+# backend they use per-process local memory, so behind multiple workers each
+# process keeps its own counter (limits effectively multiply, and reset on
+# restart). In production set DJANGO_REDIS_URL (e.g. redis://localhost:6379/0)
+# so throttles/sessions are shared across workers; dev falls back to local mem.
+_REDIS_URL = os.environ.get("DJANGO_REDIS_URL", "").strip()
+if _REDIS_URL:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.redis.RedisCache",
+            "LOCATION": _REDIS_URL,
+        }
+    }
+else:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+        }
+    }
+
+
 # Password validation
 # https://docs.djangoproject.com/en/6.0/ref/settings/#auth-password-validators
 
@@ -193,6 +238,69 @@ MEDIA_ROOT = BASE_DIR / 'media'
 PROTECTED_MEDIA_ROOT = BASE_DIR / 'protected_media'
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+
+# --- Payments (Razorpay) ---------------------------------------------------
+# Real charges require BOTH the key id and key secret (get them from the
+# Razorpay dashboard; use the rzp_test_* pair while developing). The webhook
+# secret is set when you create the webhook in the dashboard. See
+# store/payments.py for how these are used and README "Payments (Razorpay)".
+RAZORPAY_KEY_ID = os.environ.get("RAZORPAY_KEY_ID", "")
+RAZORPAY_KEY_SECRET = os.environ.get("RAZORPAY_KEY_SECRET", "")
+RAZORPAY_WEBHOOK_SECRET = os.environ.get("RAZORPAY_WEBHOOK_SECRET", "")
+
+# Currency charged at checkout (ISO-4217). Indian Rupee by default.
+PAYMENTS_CURRENCY = os.environ.get("PAYMENTS_CURRENCY", "INR")
+# Merchant name shown on the Razorpay Checkout modal.
+PAYMENTS_BUSINESS_NAME = os.environ.get("PAYMENTS_BUSINESS_NAME", "Bookshop")
+
+# Developer checkout (grants ownership WITHOUT a real charge) — only for local
+# dev / demos / tests. Leave unset to auto-enable ONLY when no Razorpay keys are
+# configured; it disables itself automatically once real keys exist. Set
+# PAYMENTS_DEV_CHECKOUT=False to force-disable even without keys.
+PAYMENTS_DEV_CHECKOUT = _env_optional_bool("PAYMENTS_DEV_CHECKOUT")
+
+
+# --- Logging ---------------------------------------------------------------
+# Console logging always on; file logging (rotating) is enabled when
+# DJANGO_LOG_DIR points at a writable directory (recommended in production).
+LOG_LEVEL = os.environ.get("DJANGO_LOG_LEVEL", "INFO").upper()
+_LOG_DIR = os.environ.get("DJANGO_LOG_DIR", "").strip()
+
+_log_handlers = ["console"]
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "verbose": {
+            "format": "{asctime} {levelname} {name}: {message}",
+            "style": "{",
+        },
+    },
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "formatter": "verbose",
+        },
+    },
+    "loggers": {
+        "django": {"handlers": _log_handlers, "level": "INFO", "propagate": False},
+        # Our app logger — payment events, etc. (logging.getLogger("store.*")).
+        "store": {"handlers": _log_handlers, "level": LOG_LEVEL, "propagate": False},
+    },
+}
+
+if _LOG_DIR:
+    os.makedirs(_LOG_DIR, exist_ok=True)
+    LOGGING["handlers"]["file"] = {
+        "class": "logging.handlers.RotatingFileHandler",
+        "filename": os.path.join(_LOG_DIR, "bookshop.log"),
+        "maxBytes": 5 * 1024 * 1024,  # 5 MB per file
+        "backupCount": 5,
+        "formatter": "verbose",
+    }
+    LOGGING["loggers"]["django"]["handlers"].append("file")
+    LOGGING["loggers"]["store"]["handlers"].append("file")
 
 
 # Production-only hardening (no-ops in DEBUG so local dev is unaffected).

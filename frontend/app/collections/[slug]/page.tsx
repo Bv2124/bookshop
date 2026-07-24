@@ -3,9 +3,10 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { getCollection, purchaseCollection } from "@/lib/api";
+import { getCollection } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import type { Collection } from "@/lib/types";
+import { formatPrice } from "@/lib/format";
 import Container from "@/components/Container";
 import BookCover from "@/components/BookCover";
 import RatingStars from "@/components/RatingStars";
@@ -21,7 +22,6 @@ export default function CollectionDetailPage() {
 
   const [collection, setCollection] = useState<Collection | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
 
   const load = useCallback(() => {
     getCollection(slug)
@@ -31,21 +31,14 @@ export default function CollectionDetailPage() {
 
   useEffect(load, [load]);
 
-  async function buyBundle() {
+  function buyBundle() {
     if (!user) {
       router.push(`/login?next=/collections/${slug}`);
       return;
     }
-    setBusy(true);
-    setError(null);
-    try {
-      await purchaseCollection(slug);
-      load();
-    } catch {
-      setError("Couldn't complete the purchase.");
-    } finally {
-      setBusy(false);
-    }
+    // Hand off to the checkout screen, which runs the real Razorpay flow and
+    // returns here (or to the library) once the payment is verified.
+    router.push(`/checkout?type=collection&slug=${slug}`);
   }
 
   if (error && !collection) return <Container><Alert>{error}</Alert></Container>;
@@ -108,8 +101,8 @@ export default function CollectionDetailPage() {
                 </span>
               ) : canBuyBundle ? (
                 <>
-                  <button onClick={buyBundle} className={btnPrimary} disabled={busy}>
-                    {busy ? <Spinner /> : `Buy whole collection · $${collection.price}`}
+                  <button onClick={buyBundle} className={btnPrimary}>
+                    {`Buy whole collection · ${formatPrice(collection.price)}`}
                   </button>
                   <span className="text-sm text-zinc-500">
                     or buy books individually below
@@ -150,7 +143,7 @@ export default function CollectionDetailPage() {
               <div className="mt-0.5 flex items-center justify-between">
                 <RatingStars value={book.average_rating} size="sm" />
                 <span className="text-xs font-medium text-zinc-600">
-                  {book.is_owned ? "Included" : `$${book.price}`}
+                  {book.is_owned ? "Included" : formatPrice(book.price)}
                 </span>
               </div>
             </Link>

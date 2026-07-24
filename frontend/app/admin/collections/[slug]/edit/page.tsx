@@ -15,10 +15,15 @@ export default function EditCollectionPage() {
   const [collection, setCollection] = useState<Collection | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  // Bumped on every (re)load so the form remounts and re-seeds from fresh data.
+  const [version, setVersion] = useState(0);
 
   const load = useCallback(() => {
     getCollection(slug)
-      .then(setCollection)
+      .then((c) => {
+        setCollection(c);
+        setVersion((v) => v + 1);
+      })
       .catch(() => setError("Couldn't load that collection."));
   }, [slug]);
 
@@ -53,8 +58,10 @@ export default function EditCollectionPage() {
       )}
 
       <div className={`${card} p-6`}>
-        {/* key on the books length so the picker resets if reloaded */}
+        {/* Remount on each reload so the form re-seeds from the canonical
+            server data (e.g. if the server dropped unknown book ids). */}
         <CollectionForm
+          key={`${slug}:${version}`}
           collection={collection}
           onSaved={() => {
             setSaved(true);

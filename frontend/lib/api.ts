@@ -6,12 +6,15 @@ import type {
   Book,
   Bookmark,
   BulkResult,
+  CheckoutSession,
   Collection,
   LibraryEntry,
   Paginated,
+  Payment,
   Progress,
   Review,
   User,
+  VerifyResult,
   YouTubeInfo,
 } from "./types";
 
@@ -88,7 +91,19 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (res.status === 204) return undefined as T;
 
   const text = await res.text();
-  const body = text ? JSON.parse(text) : null;
+  // Guard JSON.parse: a proxy/HTML 502 or Django debug page is not JSON, and a
+  // raw SyntaxError here would escape the ApiError contract callers rely on.
+  let body: any = null;
+  if (text) {
+    try {
+      body = JSON.parse(text);
+    } catch {
+      if (!res.ok) {
+        throw new ApiError(res.status, `Request failed (${res.status})`);
+      }
+      body = null;
+    }
+  }
 
   if (!res.ok) {
     const fieldErrors: Record<string, string[]> = {};
@@ -163,10 +178,45 @@ export function getAuthor(id: number): Promise<Author> {
   return request(`/authors/${id}/`);
 }
 
-// ---- Commerce -------------------------------------------------------------
+// ---- Commerce / Payments (Razorpay) ---------------------------------------
+//
+// Buying anything is a two-step server flow:
+//   1. startCheckout(...)  -> a gateway order + the config to open Razorpay.
+//   2. verifyPayment(...)  -> server verifies the signature and grants access.
+// See store/views.py "Payments" and frontend/app/checkout/page.tsx.
 
-export function purchaseBook(id: number): Promise<unknown> {
-  return request(`/books/${id}/purchase/`, { method: "POST" });
+/** Begin checkout for a book or a whole collection. */
+export function startCheckout(
+  item:
+    | { item_type: "book"; book_id: number }
+    | { item_type: "collection"; collection_slug: string }
+): Promise<CheckoutSession> {
+  return request("/payments/checkout/", {
+    method: "POST",
+    body: JSON.stringify(item),
+  });
+}
+
+/** Confirm a payment. Pass the Razorpay callback fields for the live flow, or
+ *  ``{ order_id, dev: true }`` for the developer (no-charge) flow. */
+export function verifyPayment(
+  data:
+    | {
+        razorpay_order_id: string;
+        razorpay_payment_id: string;
+        razorpay_signature: string;
+      }
+    | { order_id: string; dev: true }
+): Promise<VerifyResult> {
+  return request("/payments/verify/", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+/** The current user's order history. */
+export function getPayments(): Promise<Payment[]> {
+  return request("/payments/");
 }
 
 export function getLibrary(): Promise<LibraryEntry[]> {
@@ -196,9 +246,8 @@ export function getMyCollections(): Promise<Collection[]> {
   return request("/collections/mine/");
 }
 
-export function purchaseCollection(slug: string): Promise<unknown> {
-  return request(`/collections/${slug}/purchase/`, { method: "POST" });
-}
+// Buying a collection now goes through the payment flow — see startCheckout()
+// with item_type "collection".
 
 // Admin
 export function createCollection(data: FormData): Promise<Collection> {

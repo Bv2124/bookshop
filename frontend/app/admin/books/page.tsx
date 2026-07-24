@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { deleteBook, listBooks, updateBook } from "@/lib/api";
 import type { Book } from "@/lib/types";
+import { formatPrice } from "@/lib/format";
 import { youtubeThumb } from "@/lib/youtube";
 import Pagination from "@/components/Pagination";
 import { Alert, Badge, btnPrimary, card, input, Spinner } from "@/components/ui";
@@ -130,7 +131,7 @@ export default function AdminBooksPage() {
                         </div>
                       </div>
                     </td>
-                    <td className="px-4 py-3 text-zinc-700">${book.price}</td>
+                    <td className="px-4 py-3 text-zinc-700">{formatPrice(book.price)}</td>
                     <td className="px-4 py-3"><MediaTags book={book} /></td>
                     <td className="px-4 py-3">
                       {book.is_published ? (

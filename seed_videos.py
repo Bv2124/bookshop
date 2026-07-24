@@ -3,12 +3,9 @@
 Run:  python manage.py shell -c "exec(open('seed_videos.py').read())"
 Idempotent: matches on title.
 """
-import io
 import re
 
-from django.core.files.base import ContentFile
-from PIL import Image, ImageDraw, ImageFont
-
+from store.covers import render_book_cover
 from store.models import Author, Book
 
 BASE = "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/"
@@ -35,32 +32,10 @@ def titleize(filename):
     return re.sub(r"(?<!^)(?=[A-Z])", " ", name).strip()
 
 
-def make_cover(title, color):
-    img = Image.new("RGB", (600, 800), color)
-    d = ImageDraw.Draw(img)
-    d.rectangle([0, 600, 600, 800], fill=tuple(max(0, c - 40) for c in color))
-    # Play glyph
-    d.polygon([(255, 320), (255, 440), (360, 380)], fill="white")
-    font = ImageFont.load_default(size=40)
-    words, lines, line = title.split(), [], ""
-    for w in words:
-        test = (line + " " + w).strip()
-        if d.textlength(test, font=font) > 520:
-            lines.append(line)
-            line = w
-        else:
-            line = test
-    lines.append(line)
-    y = 640
-    for ln in lines[:3]:
-        d.text((40, y), ln, fill="white", font=font)
-        y += 48
-    buf = io.BytesIO()
-    img.save(buf, format="PNG")
-    return ContentFile(buf.getvalue(), name="cover.png")
-
-
 from datetime import date
+
+# Covers use the shared "Duskbind" renderer (store/covers.py). No play glyph is
+# baked in — the storefront already overlays a play affordance on video cards.
 
 created = 0
 for filename, (author_name, price, color) in VIDEOS.items():
@@ -79,7 +54,7 @@ for filename, (author_name, price, color) in VIDEOS.items():
     )
     if was_created:
         created += 1
-        book.cover_image.save("cover.png", make_cover(title, color), save=False)
+        book.cover_image.save("cover.webp", render_book_cover(title, author_name), save=False)
         book.save()
     elif not book.video_url:
         book.video_url = f"{BASE}{filename}"

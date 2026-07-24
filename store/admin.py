@@ -8,6 +8,7 @@ from .models import (
     Collection,
     CollectionItem,
     CollectionPurchase,
+    Payment,
     Purchase,
     ReadingProgress,
     Review,
@@ -98,6 +99,33 @@ class PurchaseAdmin(admin.ModelAdmin):
     list_filter = ["purchased_at"]
     search_fields = ["user__username", "book__title"]
     autocomplete_fields = ["user", "book"]
+
+
+@admin.register(Payment)
+class PaymentAdmin(admin.ModelAdmin):
+    """Payments are an immutable audit trail — they're created/updated by the
+    payment flow, never typed in by hand. Everything is read-only here so ops
+    can investigate without risk of corrupting the record."""
+
+    list_display = [
+        "id", "user", "kind", "amount", "currency",
+        "status", "gateway", "created_at",
+    ]
+    list_filter = ["status", "gateway", "kind", "currency", "created_at"]
+    search_fields = [
+        "user__username", "gateway_order_id", "gateway_payment_id",
+        "book__title", "collection__title",
+    ]
+    autocomplete_fields = ["user", "book", "collection"]
+    date_hierarchy = "created_at"
+    readonly_fields = [
+        "user", "kind", "book", "collection", "amount", "currency", "gateway",
+        "gateway_order_id", "gateway_payment_id", "gateway_signature",
+        "status", "error_message", "created_at", "updated_at",
+    ]
+
+    def has_add_permission(self, request):
+        return False  # payments only ever originate from the checkout flow
 
 
 @admin.register(ReadingProgress)

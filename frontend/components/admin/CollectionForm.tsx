@@ -56,8 +56,9 @@ export default function CollectionForm({
   const promoImageRef = useRef<HTMLInputElement>(null);
   const promoAudioRef = useRef<HTMLInputElement>(null);
 
-  // Debounced book search (excludes already-selected books). All state writes
-  // happen inside the timeout callback (not synchronously in the effect body).
+  // Debounced book search. Depends on `query` ONLY — reordering or removing
+  // selected books must not refire the network call. Already-selected books are
+  // filtered out at render time (see `visibleResults`) instead.
   useEffect(() => {
     const q = query.trim();
     const t = setTimeout(() => {
@@ -67,15 +68,12 @@ export default function CollectionForm({
       }
       setSearching(true);
       listBooks({ search: q, page: 1 })
-        .then((res) => {
-          const chosen = new Set(selected.map((b) => b.id));
-          setResults(res.results.filter((b) => !chosen.has(b.id)));
-        })
+        .then((res) => setResults(res.results))
         .catch(() => setResults([]))
         .finally(() => setSearching(false));
     }, 300);
     return () => clearTimeout(t);
-  }, [query, selected]);
+  }, [query]);
 
   function add(book: Book) {
     setSelected((prev) => [...prev, book]);
@@ -188,6 +186,11 @@ export default function CollectionForm({
     }
   }
 
+  // Hide already-selected books from the search results (done here rather than
+  // by refetching when `selected` changes).
+  const chosenIds = new Set(selected.map((b) => b.id));
+  const visibleResults = results.filter((b) => !chosenIds.has(b.id));
+
   return (
     <form onSubmit={onSubmit} className="space-y-5">
       {error && <Alert>{error}</Alert>}
@@ -209,7 +212,7 @@ export default function CollectionForm({
             onChange={(e) => setDescription(e.target.value)} />
         </div>
         <div>
-          <label className={label} htmlFor="c-price">Bundle price (USD)</label>
+          <label className={label} htmlFor="c-price">Bundle price (₹ INR)</label>
           <input id="c-price" className={input} value={price} inputMode="decimal"
             placeholder="0 = not sold as a bundle" onChange={(e) => setPrice(e.target.value)} />
         </div>
@@ -291,7 +294,17 @@ export default function CollectionForm({
                 Drag the ⠿ handle to reorder (or use ↑ ↓). Tick rows to move several at once.
               </p>
             )}
-            <ol className="mb-4 space-y-1.5">
+            {/* The <ol> also handles drop so releasing on the insertion line
+                (the gap between rows) still commits the move. */}
+            <ol
+              className="mb-4 space-y-1.5"
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                if (dragIndex !== null && insertAt !== null) applyDrop(insertAt);
+                endDrag();
+              }}
+            >
               {selected.map((b, i) => (
                 <li
                   key={b.id}
@@ -306,6 +319,7 @@ export default function CollectionForm({
                   }}
                   onDrop={(e) => {
                     e.preventDefault();
+                    e.stopPropagation(); // don't double-apply via the <ol> handler
                     applyDrop(insertAt ?? i);
                     endDrag();
                   }}
@@ -327,7 +341,9 @@ export default function CollectionForm({
                     ⠿
                   </span>
                   <span className="w-5 text-center text-xs font-semibold text-zinc-400">{i + 1}</span>
-                  <img src={b.cover_image || "/file.svg"} alt="" className="h-9 w-7 rounded object-cover" />
+                  {/* draggable={false} so grabbing the cover drags the ROW, not the image. */}
+                  <img src={b.cover_image || "/file.svg"} alt="" draggable={false}
+                    className="h-9 w-7 rounded object-cover" />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium text-zinc-900">{b.title}</span>
                     <span className="block truncate text-xs text-zinc-500">{b.author_name}</span>
@@ -349,9 +365,9 @@ export default function CollectionForm({
           placeholder="Search the catalogue by title or author…"
           onChange={(e) => setQuery(e.target.value)} />
         {searching && <p className="mt-2 text-xs text-zinc-400">Searching…</p>}
-        {results.length > 0 && (
+        {visibleResults.length > 0 && (
           <ul className="mt-2 max-h-56 divide-y divide-zinc-100 overflow-y-auto rounded-md border border-zinc-200">
-            {results.map((b) => (
+            {visibleResults.map((b) => (
               <li key={b.id}>
                 <button type="button" onClick={() => add(b)}
                   className="flex w-full items-center gap-3 px-2 py-1.5 text-left hover:bg-zinc-50">

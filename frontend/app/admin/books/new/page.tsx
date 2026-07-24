@@ -244,7 +244,7 @@ function YouTubeTab() {
 
       <div className="mt-3 flex flex-wrap items-end gap-4">
         <div>
-          <label className={label} htmlFor="yt-price">Price for each (USD)</label>
+          <label className={label} htmlFor="yt-price">Price for each (₹ INR)</label>
           <input id="yt-price" className={`${input} w-32`} value={price} inputMode="decimal"
             onChange={(e) => setPrice(e.target.value)} />
         </div>

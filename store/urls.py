@@ -8,10 +8,14 @@ from .views import (
     AuthorViewSet,
     BookmarkViewSet,
     BookViewSet,
+    CheckoutView,
     CollectionViewSet,
     LibraryView,
     LoginView,
+    PaymentHistoryView,
+    RazorpayWebhookView,
     ReviewViewSet,
+    VerifyPaymentView,
     YouTubeImportView,
     YouTubeInfoView,
     logout,
@@ -36,6 +40,15 @@ urlpatterns = [
     path("auth/logout/", logout, name="logout"),
     # Library
     path("library/", LibraryView.as_view(), name="library"),
+    # Payments (Razorpay). See store/views.py "Payments" section.
+    path("payments/", PaymentHistoryView.as_view(), name="payment-history"),
+    path("payments/checkout/", CheckoutView.as_view(), name="payment-checkout"),
+    path("payments/verify/", VerifyPaymentView.as_view(), name="payment-verify"),
+    path(
+        "payments/webhook/razorpay/",
+        RazorpayWebhookView.as_view(),
+        name="payment-webhook-razorpay",
+    ),
     # Admin console
     path("admin/stats/", AdminStatsView.as_view(), name="admin-stats"),
     path("admin/youtube-info/", YouTubeInfoView.as_view(), name="admin-youtube-info"),

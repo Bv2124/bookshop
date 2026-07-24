@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import type { Collection } from "@/lib/types";
+import { formatPrice } from "@/lib/format";
 import ProgressBar from "./ProgressBar";
 
 /* eslint-disable @next/next/no-img-element */
@@ -37,7 +38,7 @@ export default function CollectionCard({ collection }: { collection: Collection 
     : collection.is_owned
       ? { label: "Owned", cls: "bg-emerald-100 text-emerald-700" }
       : Number(collection.price) > 0
-        ? { label: `$${collection.price}`, cls: "bg-zinc-900 text-white" }
+        ? { label: formatPrice(collection.price), cls: "bg-zinc-900 text-white" }
         : { label: "Browse", cls: "bg-zinc-100 text-zinc-600" };
 
   return (

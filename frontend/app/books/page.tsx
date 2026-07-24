@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { listBooks } from "@/lib/api";
 import type { Book } from "@/lib/types";
+import { formatPrice } from "@/lib/format";
 import SearchBar from "@/components/SearchBar";
 import Pagination from "@/components/Pagination";
 import BookCover from "@/components/BookCover";
@@ -108,7 +109,7 @@ export default function StorePage() {
                   </span>
                 </div>
                 <div className="mt-auto flex items-center justify-between pt-2">
-                  <span className="font-semibold text-zinc-900">${book.price}</span>
+                  <span className="font-semibold text-zinc-900">{formatPrice(book.price)}</span>
                   {book.is_owned && <Badge tone="green">Owned</Badge>}
                 </div>
               </div>

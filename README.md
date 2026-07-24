@@ -1,16 +1,23 @@
 # Bookshop — read, listen & watch books online
 
-A full-stack digital bookstore. Users browse a catalogue, "buy" a book (simulated
-checkout), and then **read** the PDF, **listen** to the audiobook, or **watch** the
-video edition in the browser — with reading progress, bookmarks, highlights, and
-reviews. Paid content is never publicly reachable: PDFs, audio, and video are
-streamed only to users who own the book, through ownership-checked endpoints with
-HTTP Range support (so audio/video can seek and resume).
+A full-stack digital bookstore. Users browse a catalogue, **buy** a book or a whole
+collection through a real **Razorpay** checkout (priced in **Indian Rupees, ₹**), and
+then **read** the PDF, **listen** to the audiobook, or **watch** the video edition in
+the browser — with reading progress, bookmarks, highlights, and reviews. Paid content
+is never publicly reachable: PDFs, audio, and video are streamed only to users who own
+the book, through ownership-checked endpoints with HTTP Range support (so audio/video
+can seek and resume).
 
-- **Backend** — Django 6 + Django REST Framework, token authentication, SQLite by
-  default (PostgreSQL optional).
+- **Backend** — Django 6 + Django REST Framework, token authentication, Razorpay
+  payments (server-verified), DRF rate limiting, structured logging, SQLite by default
+  (PostgreSQL optional).
 - **Frontend** — Next.js 16 (App Router) + React 19 + Tailwind CSS 4, with
-  `react-pdf` for in-browser reading.
+  `react-pdf` for in-browser reading and a dedicated Razorpay checkout screen.
+
+> **Currency.** The store sells in **INR (₹)**. Prices are formatted everywhere through
+> [frontend/lib/format.ts](frontend/lib/format.ts) (`formatPrice`), and the charged
+> currency is set by `PAYMENTS_CURRENCY` (default `INR`) on the backend — switching
+> currency is a one-place change on each side.
 
 ---
 
@@ -57,17 +64,21 @@ bookshop/
 │   ├── settings.py       #   .env loader, DRF config, sqlite/postgres switch
 │   └── urls.py           #   /admin/ and /api/ (+ /media/ in DEBUG)
 ├── store/                # The main Django app
-│   ├── models.py         #   Author, Book, Purchase, ReadingProgress,
-│   │                     #   Bookmark, Annotation, Review
-│   ├── views.py          #   Auth, catalogue, commerce, protected streaming
+│   ├── models.py         #   Author, Book, Purchase, Payment, ReadingProgress,
+│   │                     #   Bookmark, Annotation, Review, Collection(+Purchase)
+│   ├── views.py          #   Auth, catalogue, payments, protected streaming
+│   ├── payments.py       #   Razorpay gateway (orders + HMAC signature verify)
+│   ├── commerce.py       #   Checkout rules + atomic, idempotent ownership grants
+│   ├── access.py         #   Single "can this user read this book?" rule
 │   ├── serializers.py    #   DRF serializers (paid file URLs deliberately hidden)
-│   ├── urls.py           #   DRF router + auth/library routes
-│   └── admin.py          #   Admin with media-upload fieldsets
+│   ├── urls.py           #   DRF router + auth/library/payments routes
+│   └── admin.py          #   Admin with media-upload fieldsets + payment audit
 ├── frontend/             # Next.js app (App Router)
-│   ├── app/              #   pages: /, /books, /books/[id], /library,
-│   │                     #   /read/[id], /listen/[id], /watch/[id], /login, /register
-│   ├── components/       #   Navbar, PdfReader, AudioPlayer, VideoPlayer, etc.
-│   ├── lib/              #   api.ts (fetch wrapper), auth.tsx, types.ts
+│   ├── app/              #   pages: /, /books, /books/[id], /collections, /library,
+│   │                     #   /checkout, /read/[id], /listen/[id], /watch/[id], /login
+│   ├── components/       #   Navbar, BuyButton, PdfReader, AudioPlayer, VideoPlayer…
+│   ├── lib/              #   api.ts (fetch wrapper), auth.tsx, types.ts,
+│   │                     #   format.ts (INR formatting), razorpay.ts (checkout loader)
 │   └── next.config.mjs   #   /api/* → Django proxy rewrite
 ├── media/                # Public cover images (gitignored)
 ├── protected_media/      # Private PDFs / audio / video (gitignored)
@@ -123,7 +134,16 @@ python manage.py shell -c "exec(open('seed_videos.py').read())"
 python manage.py runserver        # http://127.0.0.1:8000
 ```
 
-> Bash/macOS/Linux equivalent: `source venv/bin/activate` and `cp .env.example .env`.
+> **Quick start (no activation needed).** Once the venv exists and deps are installed,
+> you can run the backend directly from the repo root with the venv's Python — no need
+> to activate first:
+>
+> ```powershell
+> .\venv\Scripts\python.exe manage.py runserver        # http://127.0.0.1:8000
+> ```
+
+> Bash/macOS/Linux equivalent: `source venv/bin/activate` and `cp .env.example .env`
+> (or run directly with `./venv/bin/python manage.py runserver`).
 
 ### 2. Frontend (Next.js) — port 3000
 
@@ -182,6 +202,7 @@ npm run lint       # eslint
 | Seed video books | `python manage.py shell -c "exec(open('seed_videos.py').read())"` |
 | Seed demo collections | `python manage.py shell -c "exec(open('seed_collections.py').read())"` |
 | Run Django API | `python manage.py runserver` |
+| Run Django API (no venv activation) | `.\venv\Scripts\python.exe manage.py runserver` |
 | Run backend tests | `python manage.py test` |
 | Install frontend deps | `cd frontend && npm install` |
 | Run frontend (dev) | `cd frontend && npm run dev` |
@@ -204,18 +225,25 @@ also accept a `?token=<key>` query parameter.
 | `POST` | `/api/auth/logout/` | Invalidate the token |
 | `GET`  | `/api/books/` | Catalogue (search, ordering, paginated 20/page) |
 | `GET`  | `/api/books/{id}/` | Book detail + reviews |
-| `POST` | `/api/books/{id}/purchase/` | Simulated purchase → grants ownership |
 | `GET/PUT` | `/api/books/{id}/progress/` | Read/save reading position (owners only) |
 | `GET`  | `/api/books/{id}/file/` | Stream the PDF (owners only) |
 | `GET`  | `/api/books/{id}/audio/` | Stream the audiobook (owners only, Range) |
 | `GET`  | `/api/books/{id}/video/` | Stream/redirect the video (owners only) |
+| `POST` | `/api/payments/checkout/` | Start a purchase → gateway order + checkout config |
+| `POST` | `/api/payments/verify/` | Verify the payment signature → grants ownership |
+| `POST` | `/api/payments/webhook/razorpay/` | Razorpay → server settlement (signed; grants ownership) |
+| `GET`  | `/api/payments/` | The current user's order history |
 | `GET`  | `/api/library/` | Owned books + progress (incl. books from bought collections) |
 | `GET`  | `/api/collections/` | Browse collections (public, paginated) |
 | `GET`  | `/api/collections/{slug}/` | Collection detail + its ordered books |
 | `GET`  | `/api/collections/featured/` | Featured collections for the home brochure |
-| `POST` | `/api/collections/{slug}/purchase/` | Buy the whole collection (grants all books) |
 | `GET`  | `/api/authors/` | Authors (+ their books) |
 | `*`    | `/api/bookmarks/`, `/api/annotations/`, `/api/reviews/` | Per-user reading aids (filter with `?book=<id>`) |
+
+> Buying a book or a collection both go through the same flow:
+> `POST /api/payments/checkout/` with either `{"item_type":"book","book_id":N}` or
+> `{"item_type":"collection","collection_slug":"…"}`, then complete payment and call
+> `/api/payments/verify/`. See **Payments (Razorpay)** below.
 
 **Admin (staff only):**
 
@@ -245,6 +273,67 @@ to try these interactively.
 
 ---
 
+## Payments (Razorpay)
+
+Purchases run through a real, server-verified **Razorpay** flow. The server is always
+authoritative about the amount (it's read from the database, never the browser), and
+ownership is only ever granted after a payment is cryptographically verified.
+
+### Flow
+
+```
+ Browser                         Django                         Razorpay
+   │  POST /payments/checkout/      │                               │
+   │ ─────────────────────────────►│  create order (amount in paise)│
+   │                                │ ─────────────────────────────►│
+   │  { order_id, key_id, amount }  │◄───────────────────────────── │
+   │◄───────────────────────────── │   Payment row: status=created  │
+   │                                                                 │
+   │  open Razorpay Checkout ──────────────────────────────────────►│
+   │  pay by UPI / card / netbanking / wallet                        │
+   │◄──── order_id, payment_id, signature ───────────────────────── │
+   │                                                                 │
+   │  POST /payments/verify/        │                                │
+   │ ─────────────────────────────►│  HMAC-verify signature         │
+   │                                │  → mark PAID + grant ownership  │
+   │◄──── { status: paid } ──────── │  (atomic + idempotent)         │
+   │                                                                 │
+   │                       Razorpay ─── webhook (signed) ───────────►│  also grants
+   │                                │  POST /payments/webhook/razorpay/  (idempotent)
+```
+
+The **webhook** is the authoritative settlement signal: even if the buyer closes the
+tab before the verify call returns, the signed `payment.captured` / `order.paid` event
+still grants access. Both paths funnel through `commerce.complete_payment`, which locks
+the row and no-ops if it's already paid — so granting twice is harmless.
+
+Implementation: [store/payments.py](store/payments.py) (gateway + HMAC verification,
+standard-library HTTP — no SDK required), [store/commerce.py](store/commerce.py)
+(checkout rules + atomic grants), the *Payments* section of
+[store/views.py](store/views.py), and the checkout screen at
+[frontend/app/checkout/page.tsx](frontend/app/checkout/page.tsx).
+
+### Going live (or testing with test keys)
+
+1. Create a Razorpay account → **Settings → API Keys** → generate a key pair. Use the
+   `rzp_test_*` pair for testing; `rzp_live_*` for production.
+2. Set `RAZORPAY_KEY_ID` and `RAZORPAY_KEY_SECRET` in `.env` (backend). The frontend
+   needs **no** key — it receives `key_id` from the checkout response.
+3. **Webhooks** → add `https://<your-backend>/api/payments/webhook/razorpay/`, subscribe
+   to `payment.captured` (and optionally `order.paid`), set a secret, and put that same
+   value in `RAZORPAY_WEBHOOK_SECRET`.
+4. Restart the backend. Real charges are now enabled; the developer flow disables itself.
+
+### Developer checkout (no keys)
+
+With **no** Razorpay keys configured, a clearly-labelled *developer checkout* is active:
+it records a real `Payment` (gateway `dev`) and grants ownership **without a real
+charge**, so you can exercise the whole flow locally and in tests. It auto-disables the
+moment real keys are present (so production can never grant content for free), and can
+be force-disabled with `PAYMENTS_DEV_CHECKOUT=False`.
+
+---
+
 ## Data model
 
 - **Author** — name, bio.
@@ -258,6 +347,11 @@ to try these interactively.
 - **Purchase** / **CollectionPurchase** — a user's ownership of a book, or of a
   whole collection (which grants every book inside it). See `store/access.py` for
   the single "can this user read this book?" rule.
+- **Payment** — a full audit trail for each checkout attempt: kind (book/collection),
+  amount + currency (recorded server-side at checkout time), gateway + order/payment
+  ids, and status (`created → paid/failed/refunded`). A verified payment is what
+  creates the `Purchase`/`CollectionPurchase`. All money columns are
+  `Decimal(10,2)` (up to ₹99,999,999.99).
 - **ReadingProgress** — per-user, per-book position: last page, audio/video position,
   percent complete.
 - **Bookmark** / **Annotation** — per-page bookmarks and highlights/notes.
@@ -279,8 +373,17 @@ set a real `DJANGO_SECRET_KEY` and turn `DJANGO_DEBUG=False`.
 | `DJANGO_DB_ENGINE` | `sqlite` | Set to `postgresql` to use the `DJANGO_DB_*` vars |
 | `DJANGO_DB_NAME/USER/PASSWORD/HOST/PORT` | — | PostgreSQL connection |
 | `DJANGO_SECURE_SSL_REDIRECT`, `DJANGO_HSTS_SECONDS` | on | HTTPS hardening (prod only) |
+| `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` | — | Razorpay API keys; both required for real charges |
+| `RAZORPAY_WEBHOOK_SECRET` | — | Secret for verifying Razorpay webhooks |
+| `PAYMENTS_CURRENCY` | `INR` | ISO-4217 currency charged at checkout |
+| `PAYMENTS_BUSINESS_NAME` | `Bookshop` | Merchant name on the Razorpay modal |
+| `PAYMENTS_DEV_CHECKOUT` | auto | No-charge dev checkout; auto-on only when no keys set. Never `True` in prod |
+| `DJANGO_THROTTLE_ANON/USER/AUTH/PAYMENTS` | `60/min` · `1000/hour` · `30/min` · `20/min` | DRF rate limits |
+| `DJANGO_LOG_LEVEL` | `INFO` | App log verbosity |
+| `DJANGO_LOG_DIR` | — | If set, also writes rotating `bookshop.log` files there |
 
-Frontend: `frontend/.env.local` → `DJANGO_API_URL` (where `/api/*` is proxied).
+Frontend: `frontend/.env.local` → `DJANGO_API_URL` (where `/api/*` is proxied). No
+Razorpay key is needed on the frontend — it comes from the checkout response.
 
 ---
 
@@ -288,9 +391,11 @@ Frontend: `frontend/.env.local` → `DJANGO_API_URL` (where `/api/*` is proxied)
 
 ### Where the project is now (implemented)
 
-- ✅ Token auth: register / login / logout / me.
+- ✅ Token auth: register / login / logout / me (with brute-force rate limiting).
 - ✅ Catalogue with search, ordering, and pagination; admin-managed via Django admin.
-- ✅ Simulated purchase flow granting per-user ownership.
+- ✅ **Real Razorpay payments** in **INR (₹)** — server-created orders, HMAC signature
+  verification, webhook settlement, and an atomic + idempotent ownership grant, with a
+  no-charge developer checkout for local dev. Full order audit trail (`Payment` model).
 - ✅ In-browser **PDF reader**, **audio player**, and **video player**.
 - ✅ Reading progress, bookmarks, highlights/annotations, and reviews.
 - ✅ Secure protected-media streaming with HTTP Range support and token-in-query access.
@@ -300,24 +405,54 @@ Frontend: `frontend/.env.local` → `DJANGO_API_URL` (where `/api/*` is proxied)
   whole bundle to unlock all its books or buy individually; optional free/open
   collections; admin CRUD with an ordered book picker; auto-rotating home-screen
   **brochure carousel** (image / video / audio) advertising featured collections.
-- ✅ Production hardening toggles (HTTPS redirect, HSTS, secure cookies) gated on `DEBUG`.
+- ✅ Production hardening — HTTPS redirect, HSTS, secure cookies (gated on `DEBUG`),
+  DRF rate limiting (anon/user/auth/payments scopes), and structured + rotating logging.
+- ✅ **Automated tests** — 38 API tests covering auth, the full payment flow (dev + live
+  signature verification, idempotency, webhooks), ownership, streaming, and reviews.
 - ✅ Seed scripts and a Postman collection for quick exploration.
 
 ### Suggested roadmap (not yet built)
 
-1. **Real payments** — replace the simulated purchase with Stripe (checkout + webhooks),
-   recording real transactions instead of instantly granting ownership.
-2. **Automated tests** — `store/tests.py` is currently a stub; add API tests for
-   auth, ownership checks, and streaming, plus frontend component/e2e tests.
-3. **Production media** — move protected files to object storage (S3/GCS) with signed
+1. **Production media** — move protected files to object storage (S3/GCS) with signed
    URLs, and serve via a CDN instead of streaming through Django.
-4. **Search & discovery** — categories/tags, "continue reading" and recommendations on
+2. **Refunds & receipts** — admin-initiated refunds (Razorpay refund API + the
+   `refunded` status already modelled) and emailed invoices/receipts.
+3. **Search & discovery** — categories/tags, "continue reading" and recommendations on
    the home page, full-text search.
-5. **Account features** — email verification, password reset, profile, purchase history.
-6. **Deployment** — containerize (Docker), switch to PostgreSQL, run Django under
+4. **Account features** — email verification, password reset, profile (order history is
+   already exposed at `/api/payments/`).
+5. **Deployment** — containerize (Docker), switch to PostgreSQL, run Django under
    gunicorn/uvicorn behind Nginx, and deploy the Next.js app (e.g. Vercel or Node host).
-7. **CI/CD** — lint + test + build pipeline on every push.
-8. **Offline/EPUB** — EPUB support and downloadable-for-offline reading.
+   See **Production deployment** below.
+6. **CI/CD** — lint + test + build pipeline on every push.
+7. **Offline/EPUB** — EPUB support and downloadable-for-offline reading.
+
+---
+
+## Production deployment
+
+A senior-engineer checklist for taking this live. Most of the machinery is already in
+place — this is mostly configuration.
+
+1. **Secrets & debug** — set a strong `DJANGO_SECRET_KEY`, `DJANGO_DEBUG=False`, and
+   `DJANGO_ALLOWED_HOSTS` / `DJANGO_CSRF_TRUSTED_ORIGINS` for your domain(s). With
+   `DEBUG=False` the app refuses to start without a secret key (fail-safe).
+2. **Database** — set `DJANGO_DB_ENGINE=postgresql` and the `DJANGO_DB_*` vars; run
+   `python manage.py migrate`. (Connections are pooled via `CONN_MAX_AGE`.)
+3. **Payments** — add live Razorpay keys + webhook secret (see **Payments (Razorpay)**).
+   Confirm `PAYMENTS_DEV_CHECKOUT` is unset/`False`. Register the webhook URL.
+4. **HTTPS** — the app enables SSL redirect, HSTS, secure cookies, and trusts
+   `X-Forwarded-Proto` automatically when `DEBUG=False`. Terminate TLS at Nginx/your LB.
+5. **Static & media** — run `python manage.py collectstatic`; serve `protected_media/`
+   **only** through the streaming views (never statically). Back media with durable
+   storage (volume or object storage).
+6. **Process model** — run Django under `gunicorn`/`uvicorn` behind Nginx; run the
+   Next.js app with `npm run build && npm run start` (or host it on Vercel) and point
+   `DJANGO_API_URL` at the backend.
+7. **Rate limits & logs** — tune `DJANGO_THROTTLE_*`; set `DJANGO_LOG_DIR` to capture
+   rotating logs (payment events are logged under the `store.payments` logger).
+8. **Verify** — `python manage.py check --deploy` and `python manage.py test` before
+   shipping.
 
 ---
 
@@ -328,5 +463,12 @@ Frontend: `frontend/.env.local` → `DJANGO_API_URL` (where `/api/*` is proxied)
 - **403 on read/listen/watch** → you don't own that book. Purchase it first, or sign in
   as a staff user (staff preview everything).
 - **Empty catalogue** → run the seed scripts above, or add books via `/admin/`.
+- **Checkout shows "Pay" but nothing happens / dev mode** → with no Razorpay keys set,
+  checkout uses the no-charge developer flow (ownership is granted instantly). Add
+  `RAZORPAY_KEY_ID`/`RAZORPAY_KEY_SECRET` to `.env` and restart for the real modal.
+- **"Payment verification failed"** → the signature didn't match (wrong key secret, or a
+  tampered callback). Confirm `RAZORPAY_KEY_SECRET` matches the key id in use.
+- **Webhook 400s** → `RAZORPAY_WEBHOOK_SECRET` must equal the secret set on the Razorpay
+  dashboard webhook; the body must reach Django unmodified (don't let a proxy rewrite it).
 - **Trailing-slash redirect loops** → handled by `skipTrailingSlashRedirect` and the
   rewrite in `next.config.mjs`; keep API paths ending in `/`.
