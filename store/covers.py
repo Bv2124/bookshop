@@ -241,9 +241,13 @@ def _encode(img, fmt):
 _SS = 3  # supersample factor for crisp text only
 
 
-def _compose(title, author, w, h, *, watermark=True, title_font_path=None):
+def _compose(title, author, w, h, *, watermark=True, show_title=True, title_font_path=None):
     """Render the full composition at (w, h). Text is drawn supersampled and
-    downscaled for crisp glyph edges; soft layers stay at final resolution."""
+    downscaled for crisp glyph edges; soft layers stay at final resolution.
+
+    ``show_title=False`` yields a textless branded background (used for the
+    collection brochure banner, whose title is overlaid as HTML by the frontend
+    — baking it in would duplicate it)."""
     c0, c1, accent = theme_colors(title)
     ground = _diagonal_gradient((w, h), c0, c1)
     ground = _paper_tooth(ground, title).convert("RGBA")
@@ -263,28 +267,31 @@ def _compose(title, author, w, h, *, watermark=True, title_font_path=None):
         pass
     ground = Image.alpha_composite(ground, _bottom_scrim((w, h)))
 
-    # Text layer, supersampled.
-    tw, th = w * _SS, h * _SS
-    tl = Image.new("RGBA", (tw, th), (0, 0, 0, 0))
-    td = ImageDraw.Draw(tl)
-    margin = int(w * 0.085) * _SS
-    tf, lines, tsize = _fit_title(
-        td, title, tw - 2 * margin,
-        start=int(w * 0.135) * _SS, min_size=int(w * 0.055) * _SS,
-        override=title_font_path,
-    )
-    line_h = int(tsize * 1.12)
-    y = int(th * 0.82) - line_h * len(lines)
-    for ln in lines:
-        td.text((tw // 2, y), ln, font=tf, fill=(255, 255, 255, 255), anchor="ma")
-        y += line_h
-    if author:
-        rule_y = y + int(th * 0.018)
-        td.line([(tw // 2 - 74 * _SS, rule_y), (tw // 2 + 74 * _SS, rule_y)],
-                fill=accent + (230,), width=3 * _SS)
-        td.text((tw // 2, rule_y + int(th * 0.020)), author.upper(),
-                font=_author_font(int(w * 0.048) * _SS), fill=accent + (255,), anchor="ma")
-    out = Image.alpha_composite(ground, tl.resize((w, h), Image.LANCZOS))
+    if show_title:
+        # Text layer, supersampled for crisp glyph edges.
+        tw, th = w * _SS, h * _SS
+        tl = Image.new("RGBA", (tw, th), (0, 0, 0, 0))
+        td = ImageDraw.Draw(tl)
+        margin = int(w * 0.085) * _SS
+        tf, lines, tsize = _fit_title(
+            td, title, tw - 2 * margin,
+            start=int(w * 0.135) * _SS, min_size=int(w * 0.055) * _SS,
+            override=title_font_path,
+        )
+        line_h = int(tsize * 1.12)
+        y = int(th * 0.82) - line_h * len(lines)
+        for ln in lines:
+            td.text((tw // 2, y), ln, font=tf, fill=(255, 255, 255, 255), anchor="ma")
+            y += line_h
+        if author:
+            rule_y = y + int(th * 0.018)
+            td.line([(tw // 2 - 74 * _SS, rule_y), (tw // 2 + 74 * _SS, rule_y)],
+                    fill=accent + (230,), width=3 * _SS)
+            td.text((tw // 2, rule_y + int(th * 0.020)), author.upper(),
+                    font=_author_font(int(w * 0.048) * _SS), fill=accent + (255,), anchor="ma")
+        out = Image.alpha_composite(ground, tl.resize((w, h), Image.LANCZOS))
+    else:
+        out = ground
 
     # Hairline keyline frame.
     frame = Image.new("RGBA", (w, h), (0, 0, 0, 0))
@@ -311,9 +318,10 @@ def render_collection_cover(name, *, width=1200, fmt="webp"):
 
 
 def render_collection_promo(name, *, width=1600, fmt="webp"):
-    """A 16:9 brochure banner variant for the home carousel."""
+    """A 16:9 brochure banner — textless, since the home carousel overlays the
+    collection title/tagline/CTA as HTML on top of it."""
     h = width * 9 // 16
-    return _encode(_compose(name, "", width, h, watermark=True), fmt)
+    return _encode(_compose(name, "", width, h, watermark=True, show_title=False), fmt)
 
 
 # --- Optional online fetch (DEV/SEED convenience; unlicensed art) -----------

@@ -86,6 +86,8 @@ bookshop/
 ├── manage.py
 ├── seed_demo.py          # Seed demo books + covers + reviews
 ├── seed_videos.py        # Seed sample video books (external CDN URLs)
+├── seed_extras.py        # Seed the standalone Harry Potter + QA sample books
+├── store/covers.py       # "Duskbind" cover generator (manage.py seed_covers)
 ├── make_demo_media.py    # Generate placeholder PDF/audio media
 ├── fix_video_urls.py     # One-off maintenance helper
 └── bookshop.postman_collection.json   # Importable API requests
@@ -129,6 +131,11 @@ python manage.py createsuperuser
 # (Optional) Seed demo data so the catalogue isn't empty
 python manage.py shell -c "exec(open('seed_demo.py').read())"
 python manage.py shell -c "exec(open('seed_videos.py').read())"
+python manage.py shell -c "exec(open('seed_extras.py').read())"
+
+# (Optional) Generate attractive covers for any book that lacks one
+python manage.py seed_covers                 # only books with no cover
+# python manage.py seed_covers --force --collections   # redo all + collection art
 
 # Run the API
 python manage.py runserver        # http://127.0.0.1:8000
@@ -201,6 +208,8 @@ npm run lint       # eslint
 | Seed demo books | `python manage.py shell -c "exec(open('seed_demo.py').read())"` |
 | Seed video books | `python manage.py shell -c "exec(open('seed_videos.py').read())"` |
 | Seed demo collections | `python manage.py shell -c "exec(open('seed_collections.py').read())"` |
+| Seed extra books (Harry Potter + QA sample) | `python manage.py shell -c "exec(open('seed_extras.py').read())"` |
+| Generate / backfill book covers | `python manage.py seed_covers` (`--force` redoes all; `--collections` adds collection art) |
 | Run Django API | `python manage.py runserver` |
 | Run Django API (no venv activation) | `.\venv\Scripts\python.exe manage.py runserver` |
 | Run backend tests | `python manage.py test` |
