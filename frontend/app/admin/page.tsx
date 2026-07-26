@@ -51,7 +51,7 @@ export default function AdminDashboard() {
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-zinc-900">Dashboard</h1>
-          <p className="text-sm text-zinc-500">Overview of your bookshop.</p>
+          <p className="text-sm text-zinc-500">Overview of Vaasi.</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <Link href="/admin/books/new" className={btnPrimary}>

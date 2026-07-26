@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Vaasi">
+  <defs>
+    <linearGradient id="vaasi-g" x1="96" y1="420" x2="420" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#221a55"/>
+      <stop offset=".55" stop-color="#4b3f86"/>
+      <stop offset="1" stop-color="#8f81c0"/>
+    </linearGradient>
+  </defs>
+  <!-- play button: watch + listen -->
+  <path d="M203 150c0-11 12-18 21-12l110 66c9 5 9 18 0 23l-110 66c-9 6-21-1-21-12z" fill="url(#vaasi-g)"/>
+  <!-- open book: read -->
+  <path d="M84 300c48-30 122-30 172 7 50-37 124-37 172-7v78c-48-30-122-30-172 7-50-37-124-37-172-7z" fill="url(#vaasi-g)"/>
+</svg>

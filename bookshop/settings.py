@@ -300,7 +300,7 @@ RAZORPAY_WEBHOOK_SECRET = os.environ.get("RAZORPAY_WEBHOOK_SECRET", "")
 # Currency charged at checkout (ISO-4217). Indian Rupee by default.
 PAYMENTS_CURRENCY = os.environ.get("PAYMENTS_CURRENCY", "INR")
 # Merchant name shown on the Razorpay Checkout modal.
-PAYMENTS_BUSINESS_NAME = os.environ.get("PAYMENTS_BUSINESS_NAME", "Bookshop")
+PAYMENTS_BUSINESS_NAME = os.environ.get("PAYMENTS_BUSINESS_NAME", "Vaasi")
 
 # Developer checkout (grants ownership WITHOUT a real charge) — only for local
 # dev / demos / tests. Leave unset to auto-enable ONLY when no Razorpay keys are

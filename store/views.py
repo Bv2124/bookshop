@@ -654,7 +654,7 @@ class CheckoutView(APIView):
                 **common,
                 "provider": "razorpay",
                 "key_id": payments.key_id(),
-                "name": getattr(settings, "PAYMENTS_BUSINESS_NAME", "Bookshop"),
+                "name": getattr(settings, "PAYMENTS_BUSINESS_NAME", "Vaasi"),
                 "prefill": {
                     "name": request.user.get_full_name() or request.user.username,
                     "email": request.user.email or "",

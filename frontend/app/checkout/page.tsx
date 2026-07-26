@@ -143,7 +143,7 @@ function CheckoutInner() {
         key: session.key_id!,
         amount: session.amount,
         currency: session.currency,
-        name: session.name ?? "Bookshop",
+        name: session.name ?? "Vaasi",
         description: session.description,
         order_id: session.order_id,
         prefill: session.prefill,

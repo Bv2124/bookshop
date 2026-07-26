@@ -19,6 +19,11 @@ from django.contrib import admin
 from django.urls import include, path, re_path
 from django.views.static import serve
 
+# Brand the Django admin site.
+admin.site.site_header = "Vaasi administration"
+admin.site.site_title = "Vaasi admin"
+admin.site.index_title = "Dashboard"
+
 urlpatterns = [
     path('admin/', admin.site.urls),
     path('api/', include('store.urls')),
