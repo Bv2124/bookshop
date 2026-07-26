@@ -38,8 +38,8 @@ export default function Navbar() {
     <header className={`sticky top-0 z-50 border-b ${headerCls}`}>
       <nav className="mx-auto flex max-w-6xl items-center gap-6 px-4 py-3">
         <Link href="/" className="flex items-center gap-2" aria-label="Vaasi home">
-          <img src="/vaasi-mark.svg" alt="" className="h-7 w-7" />
-          <span className="font-serif text-xl font-bold tracking-tight">vaasi</span>
+          <img src="/vaasi-mark.svg" alt="" className="h-10 w-10 shrink-0" />
+          <span className="font-serif text-2xl font-bold tracking-tight">vaasi</span>
         </Link>
         <div className="flex items-center gap-1">
           {links.map((link) => {

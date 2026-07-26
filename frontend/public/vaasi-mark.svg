@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Vaasi">
   <defs>
     <linearGradient id="vaasi-g" x1="96" y1="420" x2="420" y2="96" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#221a55"/>
-      <stop offset=".55" stop-color="#4b3f86"/>
-      <stop offset="1" stop-color="#8f81c0"/>
+      <stop offset="0" stop-color="#4a3ca6"/>
+      <stop offset=".55" stop-color="#6f60ca"/>
+      <stop offset="1" stop-color="#a99ae6"/>
     </linearGradient>
   </defs>
   <!-- play button: watch + listen -->
