@@ -30,20 +30,20 @@ export default function BookShelf({
     <section className="group/shelf relative">
       <div className="mb-3 flex items-end justify-between">
         <div>
-          <h2 className="text-xl font-bold text-white">{title}</h2>
-          {subtitle && <p className="text-sm text-zinc-400">{subtitle}</p>}
+          <h2 className="text-xl font-bold text-zinc-900 dark:text-white">{title}</h2>
+          {subtitle && <p className="text-sm text-zinc-500 dark:text-zinc-400">{subtitle}</p>}
         </div>
         <div className="hidden gap-1 sm:flex">
           <button
             onClick={() => scroll(-1)}
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20"
+            className="flex h-8 w-8 items-center justify-center rounded-full bg-zinc-900/5 text-zinc-700 hover:bg-zinc-900/10 dark:bg-white/10 dark:text-white dark:hover:bg-white/20"
             aria-label="Scroll left"
           >
             ‹
           </button>
           <button
             onClick={() => scroll(1)}
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20"
+            className="flex h-8 w-8 items-center justify-center rounded-full bg-zinc-900/5 text-zinc-700 hover:bg-zinc-900/10 dark:bg-white/10 dark:text-white dark:hover:bg-white/20"
             aria-label="Scroll right"
           >
             ›

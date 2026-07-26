@@ -80,7 +80,7 @@ export default function Home() {
   const featured = shelves.topRated[0] ?? books[0] ?? null;
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-[#1c1430] via-zinc-950 to-black text-white">
+    <div className="min-h-screen bg-gradient-to-b from-violet-50 via-white to-zinc-50 text-zinc-900 dark:from-[#1c1430] dark:via-zinc-950 dark:to-black dark:text-white">
       {/* ===== Hero ===== */}
       <section className="relative overflow-hidden">
         {/* Blurred cover backdrop */}
@@ -90,39 +90,39 @@ export default function Home() {
             src={featured.cover_image}
             alt=""
             aria-hidden
-            className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-20 blur-2xl"
+            className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-15 blur-2xl dark:opacity-20"
           />
         )}
-        <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/60 to-transparent" />
+        <div className="absolute inset-0 bg-gradient-to-t from-white via-white/60 to-transparent dark:from-zinc-950 dark:via-zinc-950/60 dark:to-transparent" />
 
         <div className="relative mx-auto max-w-6xl px-4 py-16 sm:py-24">
           <div className="grid items-center gap-10 sm:grid-cols-[1fr_auto]">
             <div>
-              <span className="inline-flex items-center rounded-full bg-white/10 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-emerald-300 ring-1 ring-white/15">
+              <span className="inline-flex items-center rounded-full bg-violet-600/10 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-violet-700 ring-1 ring-violet-600/20 dark:bg-white/10 dark:text-emerald-300 dark:ring-white/15">
                 ✨ Read & listen, anywhere
               </span>
               <h1 className="mt-4 text-4xl font-extrabold leading-tight sm:text-6xl">
                 Your books.
                 <br />
-                <span className="bg-gradient-to-r from-emerald-300 to-sky-400 bg-clip-text text-transparent">
+                <span className="bg-gradient-to-r from-violet-600 to-indigo-500 bg-clip-text text-transparent dark:from-emerald-300 dark:to-sky-400">
                   On every device.
                 </span>
               </h1>
-              <p className="mt-4 max-w-md text-lg text-zinc-300">
+              <p className="mt-4 max-w-md text-lg text-zinc-600 dark:text-zinc-300">
                 Buy once, then read the PDF or listen to the audiobook online —
                 with bookmarks, highlights, and progress saved to your account.
               </p>
               <div className="mt-7 flex flex-wrap gap-3">
                 <Link
                   href="/books"
-                  className="rounded-full bg-white px-6 py-3 font-semibold text-zinc-900 transition-transform hover:scale-105"
+                  className="rounded-full bg-zinc-900 px-6 py-3 font-semibold text-white transition-transform hover:scale-105 dark:bg-white dark:text-zinc-900"
                 >
                   Browse the store
                 </Link>
                 {!user && (
                   <Link
                     href="/register"
-                    className="rounded-full border border-white/30 px-6 py-3 font-semibold text-white hover:bg-white/10"
+                    className="rounded-full border border-zinc-300 px-6 py-3 font-semibold text-zinc-800 hover:bg-zinc-900/5 dark:border-white/30 dark:text-white dark:hover:bg-white/10"
                   >
                     Create free account
                   </Link>
@@ -130,7 +130,7 @@ export default function Home() {
                 {user && (
                   <Link
                     href="/library"
-                    className="rounded-full border border-white/30 px-6 py-3 font-semibold text-white hover:bg-white/10"
+                    className="rounded-full border border-zinc-300 px-6 py-3 font-semibold text-zinc-800 hover:bg-zinc-900/5 dark:border-white/30 dark:text-white dark:hover:bg-white/10"
                   >
                     My Library
                   </Link>
@@ -144,7 +144,7 @@ export default function Home() {
                 href={`/books/${featured.id}`}
                 className="group mx-auto w-56 shrink-0"
               >
-                <div className="overflow-hidden rounded-2xl shadow-2xl ring-1 ring-white/10 transition-transform duration-300 group-hover:-translate-y-2 group-hover:rotate-1">
+                <div className="overflow-hidden rounded-2xl shadow-2xl ring-1 ring-zinc-900/10 transition-transform duration-300 group-hover:-translate-y-2 group-hover:rotate-1 dark:ring-white/10">
                   <BookCover
                     src={featured.cover_image}
                     title={featured.title}
@@ -152,7 +152,7 @@ export default function Home() {
                   />
                 </div>
                 <div className="mt-3 text-center">
-                  <p className="text-xs uppercase tracking-wide text-emerald-300">
+                  <p className="text-xs uppercase tracking-wide text-violet-700 dark:text-emerald-300">
                     Featured
                   </p>
                   <p className="truncate font-semibold">{featured.title}</p>
@@ -172,20 +172,20 @@ export default function Home() {
         <CollectionBrochure />
 
         {loading ? (
-          <div className="flex items-center justify-center gap-2 py-20 text-zinc-400">
+          <div className="flex items-center justify-center gap-2 py-20 text-zinc-500 dark:text-zinc-400">
             <Spinner /> Loading the shelves…
           </div>
         ) : books.length === 0 ? (
-          <div className="rounded-2xl border border-white/10 bg-white/5 p-12 text-center">
-            <p className="text-lg text-zinc-300">The store is empty right now.</p>
-            <p className="mt-1 text-sm text-zinc-500">
+          <div className="rounded-2xl border border-zinc-200 bg-white p-12 text-center shadow-sm dark:border-white/10 dark:bg-white/5">
+            <p className="text-lg text-zinc-700 dark:text-zinc-300">The store is empty right now.</p>
+            <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
               {user?.is_staff
                 ? "Add your first book from the Django admin to fill these shelves."
                 : "Check back soon — new books are on the way."}
             </p>
             <Link
               href="/books"
-              className="mt-5 inline-block rounded-full bg-white px-5 py-2.5 font-semibold text-zinc-900"
+              className="mt-5 inline-block rounded-full bg-zinc-900 px-5 py-2.5 font-semibold text-white dark:bg-white dark:text-zinc-900"
             >
               Go to store
             </Link>
@@ -217,12 +217,12 @@ export default function Home() {
 
         {/* ===== News / What's new ===== */}
         <section>
-          <h2 className="mb-3 text-xl font-bold text-white">What&apos;s new</h2>
+          <h2 className="mb-3 text-xl font-bold text-zinc-900 dark:text-white">What&apos;s new</h2>
           <div className="flex gap-4 overflow-x-auto pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {NEWS.map((n) => (
               <div
                 key={n.title}
-                className={`relative w-72 shrink-0 overflow-hidden rounded-2xl bg-gradient-to-br ${n.gradient} p-5 shadow-lg`}
+                className={`relative w-72 shrink-0 overflow-hidden rounded-2xl bg-gradient-to-br ${n.gradient} p-5 text-white shadow-lg`}
               >
                 <div className="text-3xl">{n.icon}</div>
                 <span className="mt-3 inline-block rounded-full bg-black/20 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide">
@@ -244,11 +244,11 @@ export default function Home() {
           ].map((f) => (
             <div
               key={f.title}
-              className="rounded-2xl border border-white/10 bg-white/5 p-6 transition-colors hover:bg-white/10"
+              className="rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm transition-colors hover:bg-zinc-50 dark:border-white/10 dark:bg-white/5 dark:hover:bg-white/10"
             >
               <div className="text-3xl">{f.icon}</div>
-              <h3 className="mt-2 font-semibold text-white">{f.title}</h3>
-              <p className="mt-1 text-sm text-zinc-400">{f.text}</p>
+              <h3 className="mt-2 font-semibold text-zinc-900 dark:text-white">{f.title}</h3>
+              <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">{f.text}</p>
             </div>
           ))}
         </section>

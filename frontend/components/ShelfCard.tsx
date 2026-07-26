@@ -13,7 +13,7 @@ export default function ShelfCard({ book }: { book: Book }) {
       href={`/books/${book.id}`}
       className="group relative w-40 shrink-0 snap-start sm:w-44"
     >
-      <div className="relative overflow-hidden rounded-xl shadow-lg ring-1 ring-white/10 transition-transform duration-200 group-hover:-translate-y-1 group-hover:shadow-2xl">
+      <div className="relative overflow-hidden rounded-xl shadow-lg ring-1 ring-zinc-900/10 transition-transform duration-200 group-hover:-translate-y-1 group-hover:shadow-2xl dark:ring-white/10">
         <BookCover
           src={book.cover_image}
           title={book.title}
@@ -31,11 +31,11 @@ export default function ShelfCard({ book }: { book: Book }) {
         )}
       </div>
       <div className="mt-2 px-0.5">
-        <p className="truncate text-sm font-semibold text-white">{book.title}</p>
-        <p className="truncate text-xs text-zinc-400">{book.author_name}</p>
+        <p className="truncate text-sm font-semibold text-zinc-900 dark:text-white">{book.title}</p>
+        <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">{book.author_name}</p>
         <div className="mt-1 flex items-center justify-between">
           <RatingStars value={book.average_rating} size="sm" />
-          <span className="text-xs font-medium text-zinc-300">{formatPrice(book.price)}</span>
+          <span className="text-xs font-medium text-zinc-600 dark:text-zinc-300">{formatPrice(book.price)}</span>
         </div>
         <div className="mt-0.5 flex gap-1 text-xs">
           {book.has_pdf && <span title="PDF">📖</span>}

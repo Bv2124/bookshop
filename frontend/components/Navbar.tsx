@@ -11,9 +11,8 @@ export default function Navbar() {
   const { user, loading, logout } = useAuth();
   const { resolved, toggle } = useTheme();
 
-  // The home page is a dark, immersive hero — keep the navbar dark there. On
-  // every other page the navbar follows the user's theme.
-  const dark = pathname === "/" || resolved === "dark";
+  // The navbar follows the active theme everywhere.
+  const dark = resolved === "dark";
 
   const links = [
     { href: "/books", label: "Store" },
