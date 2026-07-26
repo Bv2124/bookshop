@@ -9,7 +9,7 @@ export default function Footer() {
     <footer className="border-t border-white/10 bg-zinc-950 text-zinc-400">
       <div className="mx-auto flex max-w-6xl flex-col items-center gap-4 px-4 py-8 text-center sm:flex-row sm:justify-between sm:text-left">
         <div className="flex items-center gap-2">
-          <img src="/vaasi-mark.svg" alt="" className="h-6 w-6" />
+          <img src="/icon_transparent.png" alt="Vaasi" className="h-7 w-auto" />
           <span className="font-serif text-lg font-bold tracking-tight text-zinc-100">
             vaasi
           </span>
