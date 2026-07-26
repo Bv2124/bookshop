@@ -1,0 +1,34 @@
+# Keeps dependencies patched automatically (addresses security finding E19).
+# Dependabot opens PRs when a new version — especially a security release — is
+# available. Review and merge them like any other change; CI (see ci.yml) runs
+# the test suite + pip-audit on each one.
+version: 2
+updates:
+  # Django / DRF / Pillow / gunicorn ... (backend)
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    labels: ["dependencies", "security"]
+    commit-message:
+      prefix: "deps"
+
+  # Next.js / React / Tailwind ... (frontend)
+  - package-ecosystem: "npm"
+    directory: "/frontend"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    labels: ["dependencies", "security"]
+    commit-message:
+      prefix: "deps(frontend)"
+
+  # The GitHub Actions used by the CI workflow itself.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    labels: ["dependencies"]
+    commit-message:
+      prefix: "ci"

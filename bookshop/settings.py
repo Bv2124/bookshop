@@ -272,6 +272,19 @@ MEDIA_ROOT = BASE_DIR / 'media'
 # the ownership-checked views in store/views.py.
 PROTECTED_MEDIA_ROOT = BASE_DIR / 'protected_media'
 
+# --- Request-body limits (bounds the resource-exhaustion surface) ----------
+# Cap the request body Django will read into memory for form/JSON parsing. This
+# backstops the per-endpoint bulk caps (500 books / 50 URLs) so an oversized
+# JSON payload can't exhaust a worker's memory. File uploads are NOT counted
+# here -- they spool to a temp file past FILE_UPLOAD_MAX_MEMORY_SIZE and are
+# further bounded by the per-field size/extension validators in
+# store/serializers.py. Raise DJANGO_DATA_UPLOAD_MAX_MB only if you legitimately
+# post very large bulk payloads.
+DATA_UPLOAD_MAX_MEMORY_SIZE = int(os.environ.get("DJANGO_DATA_UPLOAD_MAX_MB", "15")) * 1024 * 1024
+# Spool large uploads to disk instead of holding them on the heap: anything past
+# this threshold is written to a temporary file rather than kept in RAM.
+FILE_UPLOAD_MAX_MEMORY_SIZE = int(os.environ.get("DJANGO_FILE_UPLOAD_MAX_MB", "5")) * 1024 * 1024
+
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 
