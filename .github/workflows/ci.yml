@@ -79,11 +79,15 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
-      # `npm ci` installs the exact locked tree and fails if package.json and
-      # package-lock.json disagree -- so a Dependabot frontend bump is validated
-      # for real, not just assumed green off the backend jobs.
+      # `npm install` (not `npm ci`): native/wasm deps here (Tailwind's oxide
+      # engine, the eslint wasm resolver) ship OS-specific optional packages
+      # that npm can't fully record in a lockfile generated on a different OS,
+      # which makes `npm ci` unsatisfiable on the Linux runner. `npm install`
+      # reconciles against the lock per-platform and still installs the exact
+      # declared dependency set, so the build below is a real validation of a
+      # Dependabot frontend bump.
       - name: Install dependencies
-        run: npm ci
+        run: npm install --no-audit --no-fund
 
       # Informational: surfaces lint issues without blocking the build gate.
       - name: Lint
