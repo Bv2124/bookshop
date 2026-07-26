@@ -1,3 +1,5 @@
+import os
+
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 from django.db.models import Avg
@@ -19,6 +21,32 @@ from .models import (
 )
 
 User = get_user_model()
+
+
+# ---- Upload validation ----------------------------------------------------
+# Per-kind ceilings + type allowlists so a huge or wrong-type upload can't fill
+# the disk or be re-served (security review D18). Used by the write serializers.
+_MAX_UPLOAD_MB = {"image": 10, "pdf": 50, "audio": 100, "video": 500}
+_ALLOWED_EXTS = {
+    "image": {".jpg", ".jpeg", ".png", ".webp", ".gif"},
+    "pdf": {".pdf"},
+    "audio": {".mp3", ".wav", ".m4a", ".ogg", ".aac"},
+    "video": {".mp4", ".webm", ".mov", ".m4v"},
+}
+
+
+def _validate_upload(value, kind):
+    if not value:
+        return value
+    ext = os.path.splitext(getattr(value, "name", ""))[1].lower()
+    if ext not in _ALLOWED_EXTS[kind]:
+        raise serializers.ValidationError(
+            f"Unsupported file type '{ext or '?'}'. "
+            f"Allowed: {', '.join(sorted(_ALLOWED_EXTS[kind]))}."
+        )
+    if getattr(value, "size", 0) > _MAX_UPLOAD_MB[kind] * 1024 * 1024:
+        raise serializers.ValidationError(f"File too large (max {_MAX_UPLOAD_MB[kind]} MB).")
+    return value
 
 
 # ---- Auth -----------------------------------------------------------------
@@ -171,6 +199,18 @@ class BookWriteSerializer(serializers.ModelSerializer):
                 {"author": "Choose an author or type an author name."}
             )
         return attrs
+
+    def validate_cover_image(self, v):
+        return _validate_upload(v, "image")
+
+    def validate_pdf_file(self, v):
+        return _validate_upload(v, "pdf")
+
+    def validate_audio_file(self, v):
+        return _validate_upload(v, "audio")
+
+    def validate_video_file(self, v):
+        return _validate_upload(v, "video")
 
 
 class BookDetailSerializer(BookListSerializer):
@@ -419,6 +459,15 @@ class CollectionWriteSerializer(serializers.ModelSerializer):
         ]
         # slug is auto-generated from the title when left blank.
         extra_kwargs = {"slug": {"required": False}}
+
+    def validate_cover_image(self, v):
+        return _validate_upload(v, "image")
+
+    def validate_promo_image(self, v):
+        return _validate_upload(v, "image")
+
+    def validate_promo_audio(self, v):
+        return _validate_upload(v, "audio")
 
     def _set_books(self, collection, book_ids):
         # Preserve the given order, silently dropping ids that don't exist.

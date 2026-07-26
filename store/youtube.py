@@ -59,8 +59,19 @@ def fetch_oembed(url: str, timeout: int = 8) -> dict:
     }
 
 
-def download_bytes(url: str, timeout: int = 8) -> bytes:
-    """Fetch a remote file (used for thumbnails). Caller handles failures."""
+# Hosts we'll fetch thumbnail bytes from (YouTube-controlled image CDNs). Keeps
+# download_bytes from being turned into an SSRF primitive via a crafted URL.
+_IMG_HOSTS = ("ytimg.com", "youtube.com", "ggpht.com", "googleusercontent.com")
+
+
+def download_bytes(url: str, timeout: int = 8, max_bytes: int = 5_000_000) -> bytes:
+    """Fetch a remote thumbnail, restricted to YouTube image hosts (SSRF-safe)
+    with a size cap. Caller handles failures."""
+    from urllib.parse import urlparse
+
+    host = (urlparse(url).hostname or "").lower()
+    if not any(host == h or host.endswith("." + h) for h in _IMG_HOSTS):
+        raise ValueError("Refusing to fetch from a non-allowlisted host.")
     req = Request(url, headers=_UA)
-    with urlopen(req, timeout=timeout) as resp:  # noqa: S310
-        return resp.read()
+    with urlopen(req, timeout=timeout) as resp:  # noqa: S310 (allowlisted host)
+        return resp.read(max_bytes)

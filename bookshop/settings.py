@@ -52,7 +52,7 @@ def _env_optional_bool(name):
 
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = _env_bool("DJANGO_DEBUG", True)
+DEBUG = _env_bool("DJANGO_DEBUG", False)  # fail safe: opt into dev explicitly
 
 # SECURITY WARNING: keep the secret key used in production secret!
 # In production you MUST set DJANGO_SECRET_KEY. We only fall back to a throwaway
@@ -91,7 +91,8 @@ REST_FRAMEWORK = {
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 20,
     "DEFAULT_AUTHENTICATION_CLASSES": [
-        "rest_framework.authentication.TokenAuthentication",
+        # Token auth WITH an expiry window (see store/authentication.py).
+        "store.authentication.ExpiringTokenAuthentication",
         "rest_framework.authentication.SessionAuthentication",
     ],
     "DEFAULT_PERMISSION_CLASSES": [
@@ -113,8 +114,16 @@ REST_FRAMEWORK = {
     },
 }
 
+# Auth-token lifetime. DRF tokens don't expire by default, so a leaked token is
+# a permanent credential; we reject (and delete) tokens older than this. Login
+# rotates an expired token. Set DJANGO_TOKEN_TTL_DAYS=0 to disable expiry.
+TOKEN_TTL_SECONDS = int(os.environ.get("DJANGO_TOKEN_TTL_DAYS", "30")) * 86400
+
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    # WhiteNoise serves the collected static files (Django admin CSS/JS, etc.)
+    # straight from the app in production — no separate static host required.
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -148,7 +157,19 @@ WSGI_APPLICATION = 'bookshop.wsgi.application'
 # Defaults to sqlite for dev. For production set DJANGO_DB_ENGINE=postgresql
 # (plus DJANGO_DB_NAME / USER / PASSWORD / HOST / PORT).
 
-if os.environ.get("DJANGO_DB_ENGINE", "sqlite") == "postgresql":
+# Managed Postgres hosts (Neon, Supabase, Render, Railway…) hand you a single
+# DATABASE_URL — prefer it when present, then the individual DJANGO_DB_* vars,
+# and finally sqlite for local dev.
+DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
+if DATABASE_URL:
+    import dj_database_url
+
+    DATABASES = {
+        "default": dj_database_url.parse(
+            DATABASE_URL, conn_max_age=600, ssl_require=True
+        )
+    }
+elif os.environ.get("DJANGO_DB_ENGINE", "sqlite") == "postgresql":
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.postgresql",
@@ -226,10 +247,24 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/6.0/howto/static-files/
 
 STATIC_URL = 'static/'
+# collectstatic gathers admin/static assets here; WhiteNoise serves them.
+STATIC_ROOT = BASE_DIR / 'staticfiles'
+STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    # Non-manifest: compresses static files for production without requiring a
+    # collectstatic run for {% static %} to resolve in local DEBUG (keeps the
+    # local Django admin styled out of the box).
+    "staticfiles": {
+        "BACKEND": "whitenoise.storage.CompressedStaticFilesStorage"
+    },
+}
 
 # Media files
 # Public media (e.g. book cover images) is served from MEDIA_ROOT under MEDIA_URL.
-MEDIA_URL = '/media/'
+# Behind a proxying frontend (e.g. Vercel), set DJANGO_MEDIA_URL to the backend's
+# OWN absolute URL (e.g. https://your-api.onrender.com/media/) so cover URLs
+# always point at this server regardless of the requesting host.
+MEDIA_URL = os.environ.get("DJANGO_MEDIA_URL", "/media/")
 MEDIA_ROOT = BASE_DIR / 'media'
 
 # Protected media (purchased PDFs and audiobooks) lives OUTSIDE MEDIA_ROOT so it

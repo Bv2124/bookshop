@@ -1,0 +1,29 @@
+# Render Blueprint — one-click deploy of the Django API.
+# Free tier note: the service sleeps after ~15 min idle; the first request after
+# that cold-starts (~30–60s). Bring your own free Postgres (Neon or Supabase)
+# and paste its connection string as DATABASE_URL.
+services:
+  - type: web
+    name: bookshop-api
+    runtime: python
+    plan: free
+    buildCommand: "bash build.sh"   # 'bash' (not ./) so no +x bit is required
+    startCommand: "gunicorn bookshop.wsgi --bind 0.0.0.0:$PORT --workers 2 --timeout 120"
+    healthCheckPath: /api/books/
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.7"
+      - key: DJANGO_DEBUG
+        value: "False"
+      - key: DJANGO_SECRET_KEY
+        generateValue: true          # Render generates a strong secret
+      - key: DATABASE_URL
+        sync: false                  # paste your Neon/Supabase URL
+      - key: DJANGO_ALLOWED_HOSTS
+        sync: false                  # e.g. .onrender.com,your-app.vercel.app
+      - key: DJANGO_CSRF_TRUSTED_ORIGINS
+        sync: false                  # e.g. https://your-api.onrender.com,https://your-app.vercel.app
+      - key: DJANGO_MEDIA_URL
+        sync: false                  # e.g. https://your-api.onrender.com/media/
+      - key: DJANGO_SUPERUSER_PASSWORD
+        sync: false                  # sets the admin password on deploy

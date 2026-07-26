@@ -4,12 +4,13 @@ media, progress, reviews. Run with:  python manage.py test
 import hashlib
 import hmac
 import json
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from io import BytesIO
 from unittest.mock import patch
 
 from django.core.management import call_command
+from django.utils import timezone
 from PIL import Image
 
 from store import covers
@@ -632,3 +633,49 @@ class CoverGenerationTests(BaseAPITest):
         call_command("seed_covers", book=self.book.id, width=400)
         self.book.refresh_from_db()
         self.assertTrue(bool(self.book.cover_image))
+
+
+class TokenExpiryTests(BaseAPITest):
+    """Auth tokens expire (security review B5); login rotates a stale one."""
+
+    def test_expired_token_rejected_then_login_rotates(self):
+        token, _ = Token.objects.get_or_create(user=self.alice)
+        old_key = token.key
+        # Age the token well past TOKEN_TTL_SECONDS (default 30 days).
+        Token.objects.filter(pk=token.pk).update(
+            created=timezone.now() - timedelta(days=999)
+        )
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {old_key}")
+        self.assertEqual(
+            self.client.get("/api/auth/me/").status_code,
+            status.HTTP_401_UNAUTHORIZED,
+        )
+        self.assertFalse(Token.objects.filter(key=old_key).exists())  # dropped
+
+        # Re-login issues a fresh, usable token (not the expired one).
+        self.client.credentials()
+        r = self.client.post(
+            "/api/auth/login/",
+            {"username": "alice", "password": "alicepass123!"},
+            format="json",
+        )
+        self.assertEqual(r.status_code, status.HTTP_200_OK)
+        new_key = r.data["token"]
+        self.assertNotEqual(new_key, old_key)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Token {new_key}")
+        self.assertEqual(
+            self.client.get("/api/auth/me/").status_code, status.HTTP_200_OK
+        )
+
+    def test_upload_validation_rejects_bad_type(self):
+        # An admin uploading a disallowed file type is rejected (security D18).
+        self.auth(self.staff)
+        bad = ContentFile(b"not a pdf", name="malware.exe")
+        r = self.client.post(
+            "/api/books/",
+            {"title": "X", "author_name": "A", "price": "1.00",
+             "published": "2024-01-01", "pdf_file": bad},
+            format="multipart",
+        )
+        self.assertEqual(r.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("pdf_file", r.data)

@@ -31,6 +31,7 @@ from rest_framework.views import APIView
 
 from . import commerce, payments
 from .access import owned_book_ids, user_can_read
+from .authentication import token_expired
 from .commerce import CheckoutError
 from .models import (
     Annotation,
@@ -90,9 +91,13 @@ def resolve_media_user(request):
     key = request.GET.get("token")
     if key:
         try:
-            return Token.objects.select_related("user").get(key=key).user
+            token = Token.objects.select_related("user").get(key=key)
         except Token.DoesNotExist:
             return None
+        if token_expired(token):
+            token.delete()
+            return None
+        return token.user
     return None
 
 
@@ -201,7 +206,11 @@ class LoginView(ObtainAuthToken):
         )
         serializer.is_valid(raise_exception=True)
         user = serializer.validated_data["user"]
-        token, _ = Token.objects.get_or_create(user=user)
+        token, created = Token.objects.get_or_create(user=user)
+        # Rotate a stale token so re-login always returns a usable one.
+        if not created and token_expired(token):
+            token.delete()
+            token = Token.objects.create(user=user)
         return Response({"token": token.key, "user": UserSerializer(user).data})
 
 

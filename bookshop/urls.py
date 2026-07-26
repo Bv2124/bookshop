@@ -15,16 +15,20 @@ Including another URLconf
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
 from django.conf import settings
-from django.conf.urls.static import static
 from django.contrib import admin
-from django.urls import include, path
+from django.urls import include, path, re_path
+from django.views.static import serve
 
 urlpatterns = [
     path('admin/', admin.site.urls),
     path('api/', include('store.urls')),
 ]
 
-# Serve public media (cover images) during development. Protected files
-# (PDFs/audiobooks) live outside MEDIA_ROOT and are streamed via store views.
-if settings.DEBUG:
-    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+# Serve PUBLIC media (cover images) from MEDIA_ROOT in both dev and the
+# free-tier deploy. This is fine for a demo; for production scale, front these
+# with a CDN / object storage. Protected files (PDFs/audio/video) live OUTSIDE
+# MEDIA_ROOT and are only ever streamed through the ownership-checked views in
+# store/views.py — this route can never reach them.
+urlpatterns += [
+    re_path(r"^media/(?P<path>.*)$", serve, {"document_root": settings.MEDIA_ROOT}),
+]
