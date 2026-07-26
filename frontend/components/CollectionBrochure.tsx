@@ -105,7 +105,7 @@ export default function CollectionBrochure() {
           <div className="mt-5 flex flex-wrap items-center gap-3">
             <Link
               href={`/collections/${active.slug}`}
-              className="rounded-full bg-white px-6 py-2.5 font-semibold text-zinc-900 transition-transform hover:scale-105"
+              className="rounded-full bg-white dark:bg-zinc-900 px-6 py-2.5 font-semibold text-zinc-900 dark:text-zinc-100 transition-transform hover:scale-105"
             >
               Explore →
             </Link>
@@ -157,7 +157,7 @@ export default function CollectionBrochure() {
                 aria-label={`Go to slide ${i + 1}`}
                 onClick={() => setIdx(i)}
                 className={`h-1.5 rounded-full transition-all ${
-                  i === idx ? "w-6 bg-white" : "w-1.5 bg-white/50 hover:bg-white/80"
+                  i === idx ? "w-6 bg-white dark:bg-zinc-900" : "w-1.5 bg-white/50 hover:bg-white/80"
                 }`}
               />
             ))}

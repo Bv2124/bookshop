@@ -72,8 +72,8 @@ export default function AdminUsersPage() {
   return (
     <div>
       <div className="mb-5">
-        <h1 className="text-2xl font-bold text-zinc-900">Users</h1>
-        <p className="text-sm text-zinc-500">{count} registered</p>
+        <h1 className="text-2xl font-bold text-zinc-900 dark:text-zinc-100">Users</h1>
+        <p className="text-sm text-zinc-500 dark:text-zinc-400">{count} registered</p>
       </div>
 
       <input
@@ -95,7 +95,7 @@ export default function AdminUsersPage() {
           <p className="py-16 text-center text-sm text-zinc-400">No users found.</p>
         ) : (
           <table className="w-full text-sm">
-            <thead className="border-b border-zinc-200 bg-zinc-50 text-left text-xs uppercase tracking-wide text-zinc-500">
+            <thead className="border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 text-left text-xs uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
               <tr>
                 <th className="px-4 py-3 font-medium">User</th>
                 <th className="px-4 py-3 font-medium">Joined</th>
@@ -105,7 +105,7 @@ export default function AdminUsersPage() {
                 <th className="px-4 py-3 text-right font-medium">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-zinc-100">
+            <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
               {users.map((u) => {
                 const isMe = me?.id === u.id;
                 const busy = busyId === u.id;
@@ -117,16 +117,16 @@ export default function AdminUsersPage() {
                           {u.username.slice(0, 2).toUpperCase()}
                         </span>
                         <div className="min-w-0">
-                          <p className="truncate font-medium text-zinc-900">
+                          <p className="truncate font-medium text-zinc-900 dark:text-zinc-100">
                             {u.username}
                             {isMe && <span className="ml-1 text-xs text-zinc-400">(you)</span>}
                           </p>
-                          <p className="truncate text-xs text-zinc-500">{u.email || "—"}</p>
+                          <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">{u.email || "—"}</p>
                         </div>
                       </div>
                     </td>
-                    <td className="px-4 py-3 text-zinc-600">{fmtDate(u.date_joined)}</td>
-                    <td className="px-4 py-3 text-zinc-700">{u.purchase_count}</td>
+                    <td className="px-4 py-3 text-zinc-600 dark:text-zinc-400">{fmtDate(u.date_joined)}</td>
+                    <td className="px-4 py-3 text-zinc-700 dark:text-zinc-300">{u.purchase_count}</td>
                     <td className="px-4 py-3">
                       {u.is_superuser ? (
                         <Badge tone="green">Superuser</Badge>
@@ -148,7 +148,7 @@ export default function AdminUsersPage() {
                         <button
                           disabled={busy || isMe || u.is_superuser}
                           onClick={() => patch(u, { is_staff: !u.is_staff })}
-                          className="font-medium text-zinc-700 hover:text-zinc-900 disabled:opacity-40"
+                          className="font-medium text-zinc-700 dark:text-zinc-300 hover:text-zinc-900 disabled:opacity-40"
                           title={isMe ? "You can't change your own role" : ""}
                         >
                           {u.is_staff ? "Revoke admin" : "Make admin"}
@@ -157,7 +157,7 @@ export default function AdminUsersPage() {
                         <button
                           disabled={busy || isMe}
                           onClick={() => patch(u, { is_active: !u.is_active })}
-                          className="font-medium text-zinc-700 hover:text-zinc-900 disabled:opacity-40"
+                          className="font-medium text-zinc-700 dark:text-zinc-300 hover:text-zinc-900 disabled:opacity-40"
                         >
                           {u.is_active ? "Disable" : "Enable"}
                         </button>

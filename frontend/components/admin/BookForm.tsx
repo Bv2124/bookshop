@@ -37,9 +37,9 @@ function FileField({
         type="file"
         accept={accept}
         onChange={(e) => setName(e.target.files?.[0]?.name ?? null)}
-        className="block w-full text-sm text-zinc-600 file:mr-3 file:rounded-md file:border-0 file:bg-zinc-900 file:px-3 file:py-2 file:text-sm file:font-medium file:text-white hover:file:bg-zinc-700"
+        className="block w-full text-sm text-zinc-600 dark:text-zinc-400 file:mr-3 file:rounded-md file:border-0 file:bg-zinc-900 file:px-3 file:py-2 file:text-sm file:font-medium file:text-white hover:file:bg-zinc-700"
       />
-      {name && <p className="mt-1 text-xs text-zinc-500">Selected: {name}</p>}
+      {name && <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">Selected: {name}</p>}
     </div>
   );
 }
@@ -179,9 +179,9 @@ export default function BookForm({
       </div>
 
       {/* Media */}
-      <fieldset className="rounded-lg border border-zinc-200 p-4">
-        <legend className="px-1 text-sm font-semibold text-zinc-700">Media</legend>
-        <p className="mb-3 text-xs text-zinc-500">
+      <fieldset className="rounded-lg border border-zinc-200 dark:border-zinc-800 p-4">
+        <legend className="px-1 text-sm font-semibold text-zinc-700 dark:text-zinc-300">Media</legend>
+        <p className="mb-3 text-xs text-zinc-500 dark:text-zinc-400">
           Cover is public. PDF / audio / video are private and streamed only to buyers.
         </p>
         <div className="grid gap-4 sm:grid-cols-2">
@@ -201,7 +201,7 @@ export default function BookForm({
               placeholder="https://youtu.be/…  or  https://cdn.example.com/clip.mp4"
               onChange={(e) => setVideoUrl(e.target.value)} />
             {videoUrl.trim() && (
-              <p className="mt-1 text-xs text-zinc-500">
+              <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
                 {isYouTube(videoUrl)
                   ? "✅ Recognised as a YouTube link — it'll play in an embedded player."
                   : "Will be served as a direct video source."}
@@ -219,12 +219,12 @@ export default function BookForm({
       </fieldset>
 
       <div className="flex flex-wrap gap-5">
-        <label className="flex items-center gap-2 text-sm text-zinc-700">
+        <label className="flex items-center gap-2 text-sm text-zinc-700 dark:text-zinc-300">
           <input type="checkbox" checked={isPublished}
             onChange={(e) => setIsPublished(e.target.checked)} />
           Published (visible in store)
         </label>
-        <label className="flex items-center gap-2 text-sm text-zinc-700">
+        <label className="flex items-center gap-2 text-sm text-zinc-700 dark:text-zinc-300">
           <input type="checkbox" checked={inStock}
             onChange={(e) => setInStock(e.target.checked)} />
           In stock

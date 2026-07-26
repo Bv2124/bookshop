@@ -9,7 +9,7 @@ import { Spinner } from "@/components/ui";
 const PdfReader = dynamic(() => import("@/components/PdfReader"), {
   ssr: false,
   loading: () => (
-    <div className="flex items-center justify-center gap-2 py-20 text-zinc-500">
+    <div className="flex items-center justify-center gap-2 py-20 text-zinc-500 dark:text-zinc-400">
       <Spinner /> Loading reader…
     </div>
   ),

@@ -94,7 +94,7 @@ function MultipleTab() {
 
   return (
     <div className={`${card} p-6`}>
-      <p className="mb-4 text-sm text-zinc-500">
+      <p className="mb-4 text-sm text-zinc-500 dark:text-zinc-400">
         Quickly add several books at once. Upload their PDF / audio / video afterwards
         by editing each book.
       </p>
@@ -125,7 +125,7 @@ function MultipleTab() {
             <input className={input} placeholder="0.00" inputMode="decimal" value={row.price}
               onChange={(e) => setRow(i, { price: e.target.value })} />
             <button type="button" aria-label="Remove row"
-              className="rounded-md border border-zinc-200 text-zinc-400 hover:bg-zinc-100 hover:text-red-600"
+              className="rounded-md border border-zinc-200 dark:border-zinc-800 text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-red-600"
               onClick={() => setRows((prev) => prev.filter((_, idx) => idx !== i))}>
               ✕
             </button>
@@ -220,7 +220,7 @@ function YouTubeTab() {
 
   return (
     <div className={`${card} p-6`}>
-      <p className="mb-4 text-sm text-zinc-500">
+      <p className="mb-4 text-sm text-zinc-500 dark:text-zinc-400">
         Paste one or more YouTube links (one per line). We fetch the title, channel,
         and thumbnail automatically and add each as a watchable book.
       </p>
@@ -248,7 +248,7 @@ function YouTubeTab() {
           <input id="yt-price" className={`${input} w-32`} value={price} inputMode="decimal"
             onChange={(e) => setPrice(e.target.value)} />
         </div>
-        <label className="flex items-center gap-2 pb-2 text-sm text-zinc-700">
+        <label className="flex items-center gap-2 pb-2 text-sm text-zinc-700 dark:text-zinc-300">
           <input type="checkbox" checked={isPublished}
             onChange={(e) => setIsPublished(e.target.checked)} />
           Publish immediately
@@ -266,15 +266,15 @@ function YouTubeTab() {
       {previews && (
         <div className="mt-5 grid gap-3 sm:grid-cols-2">
           {previews.map((p, i) => (
-            <div key={i} className="flex gap-3 rounded-lg border border-zinc-200 p-3">
+            <div key={i} className="flex gap-3 rounded-lg border border-zinc-200 dark:border-zinc-800 p-3">
               {p.info ? (
                 <>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img src={p.info.thumbnail_url} alt=""
                     className="h-14 w-24 shrink-0 rounded object-cover" />
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-medium text-zinc-900">{p.info.title}</p>
-                    <p className="truncate text-xs text-zinc-500">{p.info.author_name}</p>
+                    <p className="truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">{p.info.title}</p>
+                    <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">{p.info.author_name}</p>
                   </div>
                 </>
               ) : (
@@ -305,21 +305,21 @@ export default function AddBooksPage() {
   return (
     <div className="max-w-3xl">
       <div className="mb-5">
-        <Link href="/admin/books" className="text-sm text-zinc-500 hover:text-zinc-900">
+        <Link href="/admin/books" className="text-sm text-zinc-500 dark:text-zinc-400 hover:text-zinc-900">
           ← Back to books
         </Link>
-        <h1 className="mt-1 text-2xl font-bold text-zinc-900">Add books</h1>
+        <h1 className="mt-1 text-2xl font-bold text-zinc-900 dark:text-zinc-100">Add books</h1>
       </div>
 
-      <div className="mb-5 inline-flex rounded-lg border border-zinc-200 bg-zinc-50 p-1">
+      <div className="mb-5 inline-flex rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 p-1">
         {tabs.map((t) => (
           <button
             key={t.key}
             onClick={() => setTab(t.key)}
             className={`rounded-md px-4 py-1.5 text-sm font-medium transition-colors ${
               tab === t.key
-                ? "bg-white text-zinc-900 shadow-sm"
-                : "text-zinc-500 hover:text-zinc-900"
+                ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-sm"
+                : "text-zinc-500 dark:text-zinc-400 hover:text-zinc-900"
             }`}
           >
             <span className="mr-1.5">{t.icon}</span>

@@ -78,8 +78,8 @@ export default function AdminBooksPage() {
     <div>
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-zinc-900">Books</h1>
-          <p className="text-sm text-zinc-500">{count} in the catalogue</p>
+          <h1 className="text-2xl font-bold text-zinc-900 dark:text-zinc-100">Books</h1>
+          <p className="text-sm text-zinc-500 dark:text-zinc-400">{count} in the catalogue</p>
         </div>
         <Link href="/admin/books/new" className={btnPrimary}>➕ Add books</Link>
       </div>
@@ -103,7 +103,7 @@ export default function AdminBooksPage() {
           <p className="py-16 text-center text-sm text-zinc-400">No books found.</p>
         ) : (
           <table className="w-full text-sm">
-            <thead className="border-b border-zinc-200 bg-zinc-50 text-left text-xs uppercase tracking-wide text-zinc-500">
+            <thead className="border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 text-left text-xs uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
               <tr>
                 <th className="px-4 py-3 font-medium">Book</th>
                 <th className="px-4 py-3 font-medium">Price</th>
@@ -112,7 +112,7 @@ export default function AdminBooksPage() {
                 <th className="px-4 py-3 text-right font-medium">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-zinc-100">
+            <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
               {books.map((book) => {
                 const thumb = book.cover_image || youtubeThumb(book.video_url);
                 return (
@@ -123,15 +123,15 @@ export default function AdminBooksPage() {
                         <img
                           src={thumb || "/file.svg"}
                           alt=""
-                          className="h-12 w-9 shrink-0 rounded bg-zinc-100 object-cover"
+                          className="h-12 w-9 shrink-0 rounded bg-zinc-100 dark:bg-zinc-800 object-cover"
                         />
                         <div className="min-w-0">
-                          <p className="truncate font-medium text-zinc-900">{book.title}</p>
-                          <p className="truncate text-xs text-zinc-500">{book.author_name}</p>
+                          <p className="truncate font-medium text-zinc-900 dark:text-zinc-100">{book.title}</p>
+                          <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">{book.author_name}</p>
                         </div>
                       </div>
                     </td>
-                    <td className="px-4 py-3 text-zinc-700">{formatPrice(book.price)}</td>
+                    <td className="px-4 py-3 text-zinc-700 dark:text-zinc-300">{formatPrice(book.price)}</td>
                     <td className="px-4 py-3"><MediaTags book={book} /></td>
                     <td className="px-4 py-3">
                       {book.is_published ? (
@@ -145,7 +145,7 @@ export default function AdminBooksPage() {
                         <Link
                           href={`/books/${book.id}`}
                           target="_blank"
-                          className="font-medium text-zinc-700 hover:text-zinc-900"
+                          className="font-medium text-zinc-700 dark:text-zinc-300 hover:text-zinc-900"
                           title="Open the public page"
                         >
                           View
@@ -153,7 +153,7 @@ export default function AdminBooksPage() {
                         <span className="text-zinc-300">·</span>
                         <Link
                           href={`/admin/books/${book.id}/edit`}
-                          className="font-medium text-zinc-700 hover:text-zinc-900"
+                          className="font-medium text-zinc-700 dark:text-zinc-300 hover:text-zinc-900"
                         >
                           Edit
                         </Link>
@@ -161,7 +161,7 @@ export default function AdminBooksPage() {
                         <button
                           disabled={busyId === book.id}
                           onClick={() => togglePublished(book)}
-                          className="font-medium text-zinc-700 hover:text-zinc-900 disabled:opacity-50"
+                          className="font-medium text-zinc-700 dark:text-zinc-300 hover:text-zinc-900 disabled:opacity-50"
                         >
                           {book.is_published ? "Unpublish" : "Publish"}
                         </button>

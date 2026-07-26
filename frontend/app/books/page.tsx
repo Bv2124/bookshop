@@ -46,7 +46,7 @@ export default function StorePage() {
 
   return (
     <Container className="space-y-5">
-      <h1 className="text-2xl font-bold text-zinc-900">Store</h1>
+      <h1 className="text-2xl font-bold text-zinc-900 dark:text-zinc-100">Store</h1>
 
       <div className="flex flex-wrap items-center gap-3">
         <SearchBar
@@ -57,7 +57,7 @@ export default function StorePage() {
           }}
         />
         <select
-          className="rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-700 shadow-sm outline-none focus:border-zinc-900"
+          className="rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm text-zinc-700 dark:text-zinc-300 shadow-sm outline-none focus:border-zinc-900"
           value={ordering}
           onChange={(e) => {
             setPage(1);
@@ -75,11 +75,11 @@ export default function StorePage() {
       {error && <Alert>{error}</Alert>}
 
       {loading ? (
-        <div className="flex items-center gap-2 py-12 text-zinc-500">
+        <div className="flex items-center gap-2 py-12 text-zinc-500 dark:text-zinc-400">
           <Spinner /> Loading books…
         </div>
       ) : books.length === 0 ? (
-        <div className={`${card} p-10 text-center text-zinc-500`}>
+        <div className={`${card} p-10 text-center text-zinc-500 dark:text-zinc-400`}>
           {search ? <>No books match “{search}”.</> : <>No books available yet.</>}
         </div>
       ) : (
@@ -96,10 +96,10 @@ export default function StorePage() {
                 className="aspect-[3/4] w-full"
               />
               <div className="flex flex-1 flex-col p-3">
-                <h2 className="line-clamp-2 font-medium text-zinc-900">
+                <h2 className="line-clamp-2 font-medium text-zinc-900 dark:text-zinc-100">
                   {book.title}
                 </h2>
-                <p className="mt-0.5 text-sm text-zinc-500">{book.author_name}</p>
+                <p className="mt-0.5 text-sm text-zinc-500 dark:text-zinc-400">{book.author_name}</p>
                 <div className="mt-1 flex items-center gap-1.5">
                   <RatingStars value={book.average_rating} size="sm" />
                   <span className="flex gap-1">
@@ -109,7 +109,7 @@ export default function StorePage() {
                   </span>
                 </div>
                 <div className="mt-auto flex items-center justify-between pt-2">
-                  <span className="font-semibold text-zinc-900">{formatPrice(book.price)}</span>
+                  <span className="font-semibold text-zinc-900 dark:text-zinc-100">{formatPrice(book.price)}</span>
                   {book.is_owned && <Badge tone="green">Owned</Badge>}
                 </div>
               </div>

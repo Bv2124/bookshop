@@ -50,8 +50,8 @@ export default function AdminCollectionsPage() {
     <div>
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-zinc-900">Collections</h1>
-          <p className="text-sm text-zinc-500">{count} total</p>
+          <h1 className="text-2xl font-bold text-zinc-900 dark:text-zinc-100">Collections</h1>
+          <p className="text-sm text-zinc-500 dark:text-zinc-400">{count} total</p>
         </div>
         <Link href="/admin/collections/new" className={btnPrimary}>🗂️ New collection</Link>
       </div>
@@ -75,7 +75,7 @@ export default function AdminCollectionsPage() {
           <p className="py-16 text-center text-sm text-zinc-400">No collections yet.</p>
         ) : (
           <table className="w-full text-sm">
-            <thead className="border-b border-zinc-200 bg-zinc-50 text-left text-xs uppercase tracking-wide text-zinc-500">
+            <thead className="border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 text-left text-xs uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
               <tr>
                 <th className="px-4 py-3 font-medium">Collection</th>
                 <th className="px-4 py-3 font-medium">Books</th>
@@ -84,14 +84,14 @@ export default function AdminCollectionsPage() {
                 <th className="px-4 py-3 text-right font-medium">Actions</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-zinc-100">
+            <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
               {collections.map((c) => (
                 <tr key={c.id} className="hover:bg-zinc-50/60">
                   <td className="px-4 py-3">
-                    <p className="font-medium text-zinc-900">{c.title}</p>
-                    <p className="truncate text-xs text-zinc-500">{c.tagline || c.slug}</p>
+                    <p className="font-medium text-zinc-900 dark:text-zinc-100">{c.title}</p>
+                    <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">{c.tagline || c.slug}</p>
                   </td>
-                  <td className="px-4 py-3 text-zinc-700">{c.book_count}</td>
+                  <td className="px-4 py-3 text-zinc-700 dark:text-zinc-300">{c.book_count}</td>
                   <td className="px-4 py-3">
                     {c.is_open ? (
                       <Badge tone="green">Free</Badge>
@@ -110,12 +110,12 @@ export default function AdminCollectionsPage() {
                   <td className="px-4 py-3">
                     <div className="flex items-center justify-end gap-2 text-xs">
                       <Link href={`/collections/${c.slug}`} target="_blank"
-                        className="font-medium text-zinc-700 hover:text-zinc-900" title="Open public page">
+                        className="font-medium text-zinc-700 dark:text-zinc-300 hover:text-zinc-900" title="Open public page">
                         View
                       </Link>
                       <span className="text-zinc-300">·</span>
                       <Link href={`/admin/collections/${c.slug}/edit`}
-                        className="font-medium text-zinc-700 hover:text-zinc-900">
+                        className="font-medium text-zinc-700 dark:text-zinc-300 hover:text-zinc-900">
                         Edit
                       </Link>
                       <span className="text-zinc-300">·</span>

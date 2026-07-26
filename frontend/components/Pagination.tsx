@@ -20,10 +20,10 @@ export default function Pagination({
 
   return (
     <div className="flex items-center justify-between gap-4 pt-2">
-      <p className="text-sm text-zinc-500">
-        Showing <span className="font-medium text-zinc-700">{start}</span>–
-        <span className="font-medium text-zinc-700">{end}</span> of{" "}
-        <span className="font-medium text-zinc-700">{count}</span>
+      <p className="text-sm text-zinc-500 dark:text-zinc-400">
+        Showing <span className="font-medium text-zinc-700 dark:text-zinc-300">{start}</span>–
+        <span className="font-medium text-zinc-700 dark:text-zinc-300">{end}</span> of{" "}
+        <span className="font-medium text-zinc-700 dark:text-zinc-300">{count}</span>
       </p>
       <div className="flex items-center gap-2">
         <button
@@ -33,7 +33,7 @@ export default function Pagination({
         >
           ← Prev
         </button>
-        <span className="text-sm text-zinc-600">
+        <span className="text-sm text-zinc-600 dark:text-zinc-400">
           Page {page} / {totalPages}
         </span>
         <button

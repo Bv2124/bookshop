@@ -40,7 +40,13 @@ function LoginForm() {
   return (
     <Container>
       <div className="mx-auto max-w-sm">
-        <h1 className="mb-6 text-center text-2xl font-bold text-zinc-900">Log in</h1>
+        <Link href="/" className="mb-6 flex flex-col items-center gap-3" aria-label="Vaasi home">
+          <img src="/icon_transparent.png" alt="Vaasi" className="h-12 w-auto" />
+          <span className="font-serif text-xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">
+            vaasi
+          </span>
+        </Link>
+        <h1 className="mb-6 text-center text-2xl font-bold text-zinc-900 dark:text-zinc-100">Log in</h1>
       <form onSubmit={onSubmit} className={`${card} space-y-4 p-6`}>
         {error && <Alert>{error}</Alert>}
         <div>
@@ -72,9 +78,9 @@ function LoginForm() {
           {busy ? <Spinner /> : "Log in"}
         </button>
       </form>
-      <p className="mt-4 text-center text-sm text-zinc-500">
+      <p className="mt-4 text-center text-sm text-zinc-500 dark:text-zinc-400">
         No account?{" "}
-        <Link href="/register" className="font-medium text-zinc-900 underline">
+        <Link href="/register" className="font-medium text-zinc-900 underline dark:text-zinc-100">
           Sign up
         </Link>
         </p>

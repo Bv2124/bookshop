@@ -55,12 +55,12 @@ export default function CollectionDetailPage() {
 
   return (
     <Container>
-      <Link href="/collections" className="text-sm text-zinc-500 hover:text-zinc-900">
+      <Link href="/collections" className="text-sm text-zinc-500 dark:text-zinc-400 hover:text-zinc-900">
         ← All collections
       </Link>
 
       {/* Header */}
-      <header className="mt-3 overflow-hidden rounded-2xl border border-zinc-200 bg-white">
+      <header className="mt-3 overflow-hidden rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900">
         <div className="grid gap-6 p-6 sm:grid-cols-[200px_1fr]">
           <div className="overflow-hidden rounded-xl shadow-md ring-1 ring-black/5">
             {collection.cover_image ? (
@@ -78,14 +78,14 @@ export default function CollectionDetailPage() {
               {collection.is_owned && !collection.is_open && <Badge tone="green">Owned</Badge>}
               <Badge tone="zinc">{collection.book_count} books</Badge>
             </div>
-            <h1 className="mt-2 text-3xl font-bold tracking-tight text-zinc-900">
+            <h1 className="mt-2 text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">
               {collection.title}
             </h1>
             {collection.tagline && (
-              <p className="mt-1 text-lg text-zinc-600">{collection.tagline}</p>
+              <p className="mt-1 text-lg text-zinc-600 dark:text-zinc-400">{collection.tagline}</p>
             )}
             {collection.description && (
-              <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-zinc-600">
+              <p className="mt-3 whitespace-pre-line text-sm leading-relaxed text-zinc-600 dark:text-zinc-400">
                 {collection.description}
               </p>
             )}
@@ -104,12 +104,12 @@ export default function CollectionDetailPage() {
                   <button onClick={buyBundle} className={btnPrimary}>
                     {`Buy whole collection · ${formatPrice(collection.price)}`}
                   </button>
-                  <span className="text-sm text-zinc-500">
+                  <span className="text-sm text-zinc-500 dark:text-zinc-400">
                     or buy books individually below
                   </span>
                 </>
               ) : (
-                <span className="text-sm text-zinc-500">
+                <span className="text-sm text-zinc-500 dark:text-zinc-400">
                   Buy any book below individually.
                 </span>
               )}
@@ -120,9 +120,9 @@ export default function CollectionDetailPage() {
       </header>
 
       {/* Books */}
-      <h2 className="mb-4 mt-8 text-lg font-semibold text-zinc-900">In this collection</h2>
+      <h2 className="mb-4 mt-8 text-lg font-semibold text-zinc-900 dark:text-zinc-100">In this collection</h2>
       {books.length === 0 ? (
-        <p className="text-sm text-zinc-500">No books in this collection yet.</p>
+        <p className="text-sm text-zinc-500 dark:text-zinc-400">No books in this collection yet.</p>
       ) : (
         <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-4">
           {books.map((book, i) => (
@@ -138,11 +138,11 @@ export default function CollectionDetailPage() {
                   </span>
                 )}
               </div>
-              <p className="mt-2 truncate text-sm font-medium text-zinc-900">{book.title}</p>
-              <p className="truncate text-xs text-zinc-500">{book.author_name}</p>
+              <p className="mt-2 truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">{book.title}</p>
+              <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">{book.author_name}</p>
               <div className="mt-0.5 flex items-center justify-between">
                 <RatingStars value={book.average_rating} size="sm" />
-                <span className="text-xs font-medium text-zinc-600">
+                <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
                   {book.is_owned ? "Included" : formatPrice(book.price)}
                 </span>
               </div>

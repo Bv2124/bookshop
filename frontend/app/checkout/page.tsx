@@ -192,7 +192,7 @@ function CheckoutInner() {
   if (authLoading || !user || !summary)
     return (
       <Container>
-        <div className="flex items-center gap-2 py-16 text-zinc-500">
+        <div className="flex items-center gap-2 py-16 text-zinc-500 dark:text-zinc-400">
           <Spinner /> Loading checkout…
         </div>
       </Container>
@@ -205,8 +205,8 @@ function CheckoutInner() {
           <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-2xl">
             ✓
           </div>
-          <h1 className="text-xl font-bold text-zinc-900">Payment successful</h1>
-          <p className="mt-1 text-sm text-zinc-500">
+          <h1 className="text-xl font-bold text-zinc-900 dark:text-zinc-100">Payment successful</h1>
+          <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
             “{summary.title}” is now in your library. Taking you there…
           </p>
           <Link href={summary.itemUrl} className={`${btnPrimary} mt-5`}>
@@ -219,8 +219,8 @@ function CheckoutInner() {
   return (
     <Container>
       <div className="mx-auto max-w-md">
-        <h1 className="text-2xl font-bold tracking-tight text-zinc-900">Checkout</h1>
-        <p className="mt-1 text-sm text-zinc-500">Review your order and pay securely.</p>
+        <h1 className="text-2xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">Checkout</h1>
+        <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">Review your order and pay securely.</p>
 
         {/* Order summary */}
         <div className={`${card} mt-5 p-5`}>
@@ -233,19 +233,19 @@ function CheckoutInner() {
               )}
             </div>
             <div className="min-w-0">
-              <p className="font-semibold text-zinc-900">{summary.title}</p>
+              <p className="font-semibold text-zinc-900 dark:text-zinc-100">{summary.title}</p>
               {summary.subtitle && (
-                <p className="mt-0.5 text-sm text-zinc-500">{summary.subtitle}</p>
+                <p className="mt-0.5 text-sm text-zinc-500 dark:text-zinc-400">{summary.subtitle}</p>
               )}
             </div>
           </div>
 
-          <dl className="mt-5 space-y-2 border-t border-zinc-100 pt-4 text-sm">
-            <div className="flex justify-between text-zinc-600">
+          <dl className="mt-5 space-y-2 border-t border-zinc-100 dark:border-zinc-800 pt-4 text-sm">
+            <div className="flex justify-between text-zinc-600 dark:text-zinc-400">
               <dt>Subtotal</dt>
               <dd>{formatPrice(summary.price)}</dd>
             </div>
-            <div className="flex justify-between border-t border-zinc-100 pt-2 text-base font-semibold text-zinc-900">
+            <div className="flex justify-between border-t border-zinc-100 dark:border-zinc-800 pt-2 text-base font-semibold text-zinc-900 dark:text-zinc-100">
               <dt>Total</dt>
               <dd>{formatPrice(summary.price)}</dd>
             </div>
@@ -268,7 +268,7 @@ function CheckoutInner() {
         </p>
 
         <div className="mt-4 text-center">
-          <Link href={summary.itemUrl} className="text-sm text-zinc-500 hover:underline">
+          <Link href={summary.itemUrl} className="text-sm text-zinc-500 dark:text-zinc-400 hover:underline">
             ← Cancel
           </Link>
         </div>
@@ -283,7 +283,7 @@ export default function CheckoutPage() {
     <Suspense
       fallback={
         <Container>
-          <div className="flex items-center gap-2 py-16 text-zinc-500">
+          <div className="flex items-center gap-2 py-16 text-zinc-500 dark:text-zinc-400">
             <Spinner /> Loading checkout…
           </div>
         </Container>

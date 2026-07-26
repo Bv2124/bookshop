@@ -9,7 +9,7 @@ import { Spinner } from "@/components/ui";
 const AudioPlayer = dynamic(() => import("@/components/AudioPlayer"), {
   ssr: false,
   loading: () => (
-    <div className="flex items-center justify-center gap-2 py-20 text-zinc-500">
+    <div className="flex items-center justify-center gap-2 py-20 text-zinc-500 dark:text-zinc-400">
       <Spinner /> Loading player…
     </div>
   ),

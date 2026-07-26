@@ -27,7 +27,7 @@ function BooksTab() {
 
   if (loading)
     return (
-      <div className="flex items-center gap-2 py-12 text-zinc-500">
+      <div className="flex items-center gap-2 py-12 text-zinc-500 dark:text-zinc-400">
         <Spinner /> Loading your books…
       </div>
     );
@@ -35,7 +35,7 @@ function BooksTab() {
   if (entries.length === 0)
     return (
       <div className={`${card} p-10 text-center`}>
-        <p className="text-zinc-500">You don&apos;t own any books yet.</p>
+        <p className="text-zinc-500 dark:text-zinc-400">You don&apos;t own any books yet.</p>
         <Link href="/books" className={`${btnPrimary} mt-4`}>Browse the store</Link>
       </div>
     );
@@ -51,10 +51,10 @@ function BooksTab() {
               <BookCover src={book.cover_image} title={book.title} className="h-32 w-24 rounded-md" />
             </Link>
             <div className="flex min-w-0 flex-1 flex-col">
-              <Link href={`/books/${book.id}`} className="font-semibold text-zinc-900 hover:underline">
+              <Link href={`/books/${book.id}`} className="font-semibold text-zinc-900 dark:text-zinc-100 hover:underline">
                 {book.title}
               </Link>
-              <p className="text-sm text-zinc-500">{book.author_name}</p>
+              <p className="text-sm text-zinc-500 dark:text-zinc-400">{book.author_name}</p>
               <div className="mt-3 max-w-sm">
                 <ProgressBar percent={pct} />
                 {progress?.last_page ? (
@@ -96,7 +96,7 @@ function CollectionsTab() {
 
   if (loading)
     return (
-      <div className="flex items-center gap-2 py-12 text-zinc-500">
+      <div className="flex items-center gap-2 py-12 text-zinc-500 dark:text-zinc-400">
         <Spinner /> Loading your collections…
       </div>
     );
@@ -104,7 +104,7 @@ function CollectionsTab() {
   if (collections.length === 0)
     return (
       <div className={`${card} p-10 text-center`}>
-        <p className="text-zinc-500">You haven&apos;t bought any collections yet.</p>
+        <p className="text-zinc-500 dark:text-zinc-400">You haven&apos;t bought any collections yet.</p>
         <Link href="/collections" className={`${btnPrimary} mt-4`}>Browse collections</Link>
       </div>
     );
@@ -126,13 +126,13 @@ function LibraryTabs() {
   ];
   return (
     <>
-      <div className="inline-flex rounded-lg border border-zinc-200 bg-zinc-50 p-1">
+      <div className="inline-flex rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 p-1">
         {tabs.map((t) => (
           <button
             key={t.key}
             onClick={() => setTab(t.key)}
             className={`rounded-md px-4 py-1.5 text-sm font-medium transition-colors ${
-              tab === t.key ? "bg-white text-zinc-900 shadow-sm" : "text-zinc-500 hover:text-zinc-900"
+              tab === t.key ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-sm" : "text-zinc-500 dark:text-zinc-400 hover:text-zinc-900"
             }`}
           >
             {t.label}
@@ -150,7 +150,7 @@ export default function LibraryPage() {
   return (
     <ProtectedRoute>
       <Container className="space-y-5">
-        <h1 className="text-2xl font-bold text-zinc-900">My Library</h1>
+        <h1 className="text-2xl font-bold text-zinc-900 dark:text-zinc-100">My Library</h1>
         <LibraryTabs />
       </Container>
     </ProtectedRoute>

@@ -46,7 +46,13 @@ export default function RegisterPage() {
   return (
     <Container>
       <div className="mx-auto max-w-sm">
-        <h1 className="mb-6 text-center text-2xl font-bold text-zinc-900">
+        <Link href="/" className="mb-6 flex flex-col items-center gap-3" aria-label="Vaasi home">
+          <img src="/icon_transparent.png" alt="Vaasi" className="h-12 w-auto" />
+          <span className="font-serif text-xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">
+            vaasi
+          </span>
+        </Link>
+        <h1 className="mb-6 text-center text-2xl font-bold text-zinc-900 dark:text-zinc-100">
           Create your account
         </h1>
       <form onSubmit={onSubmit} className={`${card} space-y-4 p-6`}>
@@ -102,9 +108,9 @@ export default function RegisterPage() {
           {busy ? <Spinner /> : "Sign up"}
         </button>
       </form>
-      <p className="mt-4 text-center text-sm text-zinc-500">
+      <p className="mt-4 text-center text-sm text-zinc-500 dark:text-zinc-400">
         Already have an account?{" "}
-        <Link href="/login" className="font-medium text-zinc-900 underline">
+        <Link href="/login" className="font-medium text-zinc-900 underline dark:text-zinc-100">
           Log in
         </Link>
         </p>

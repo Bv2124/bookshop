@@ -27,7 +27,7 @@ export default function ProtectedRoute({
 
   if (loading || !user) {
     return (
-      <div className="flex items-center justify-center gap-2 py-20 text-zinc-500">
+      <div className="flex items-center justify-center gap-2 py-20 text-zinc-500 dark:text-zinc-400">
         <Spinner /> Loading…
       </div>
     );

@@ -92,13 +92,13 @@ export default function AudioPlayer({ bookId }: { bookId: number }) {
 
   return (
     <div className="mx-auto max-w-md">
-      <Link href={`/books/${bookId}`} className="text-sm text-zinc-500 hover:underline">
+      <Link href={`/books/${bookId}`} className="text-sm text-zinc-500 dark:text-zinc-400 hover:underline">
         ← {book?.title ?? "Back"}
       </Link>
 
-      <div className="mt-4 rounded-2xl border border-zinc-200 bg-white p-6 shadow-sm">
+      <div className="mt-4 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-6 shadow-sm">
         {!ready ? (
-          <div className="flex justify-center py-20 text-zinc-500">
+          <div className="flex justify-center py-20 text-zinc-500 dark:text-zinc-400">
             <Spinner />
           </div>
         ) : (
@@ -108,10 +108,10 @@ export default function AudioPlayer({ bookId }: { bookId: number }) {
               title={book?.title ?? "Audiobook"}
               className="mx-auto aspect-square w-48 rounded-xl shadow-md"
             />
-            <h1 className="mt-4 text-center text-lg font-bold text-zinc-900">
+            <h1 className="mt-4 text-center text-lg font-bold text-zinc-900 dark:text-zinc-100">
               {book?.title}
             </h1>
-            <p className="text-center text-sm text-zinc-500">{book?.author_name}</p>
+            <p className="text-center text-sm text-zinc-500 dark:text-zinc-400">{book?.author_name}</p>
 
             {error && (
               <p className="mt-3 rounded bg-red-50 px-3 py-2 text-center text-sm text-red-700">
@@ -129,36 +129,36 @@ export default function AudioPlayer({ bookId }: { bookId: number }) {
               onChange={(e) => seekTo(Number(e.target.value))}
               className="mt-6 w-full accent-zinc-900"
             />
-            <div className="flex justify-between text-xs tabular-nums text-zinc-500">
+            <div className="flex justify-between text-xs tabular-nums text-zinc-500 dark:text-zinc-400">
               <span>{fmt(current)}</span>
               <span>{fmt(duration)}</span>
             </div>
 
             {/* Transport controls */}
             <div className="mt-4 flex items-center justify-center gap-6">
-              <button onClick={() => skip(-15)} className="text-zinc-600 hover:text-zinc-900" title="Back 15s">
+              <button onClick={() => skip(-15)} className="text-zinc-600 dark:text-zinc-400 hover:text-zinc-900" title="Back 15s">
                 ⏪ 15
               </button>
               <button
                 onClick={togglePlay}
-                className="flex h-14 w-14 items-center justify-center rounded-full bg-zinc-900 text-2xl text-white hover:bg-zinc-700"
+                className="flex h-14 w-14 items-center justify-center rounded-full bg-zinc-900 text-2xl text-white hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white"
               >
                 {playing ? "⏸" : "▶"}
               </button>
-              <button onClick={() => skip(30)} className="text-zinc-600 hover:text-zinc-900" title="Forward 30s">
+              <button onClick={() => skip(30)} className="text-zinc-600 dark:text-zinc-400 hover:text-zinc-900" title="Forward 30s">
                 30 ⏩
               </button>
             </div>
 
             {/* Speed */}
             <div className="mt-5 flex items-center justify-center gap-2 text-sm">
-              <span className="text-zinc-500">Speed:</span>
+              <span className="text-zinc-500 dark:text-zinc-400">Speed:</span>
               {SPEEDS.map((s) => (
                 <button
                   key={s}
                   onClick={() => changeSpeed(s)}
                   className={`rounded px-2 py-0.5 ${
-                    speed === s ? "bg-zinc-900 text-white" : "text-zinc-600 hover:bg-zinc-100"
+                    speed === s ? "bg-zinc-900 text-white" : "text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800"
                   }`}
                 >
                   {s}×

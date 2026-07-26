@@ -1,8 +1,19 @@
 @import "tailwindcss";
 
+/* Class-based dark mode: `dark:` utilities apply when <html> has `.dark`.
+   The ThemeProvider (lib/theme.tsx) toggles that class. */
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
   --background: #f7f7f8;
   --foreground: #18181b;
+  color-scheme: light;
+}
+
+.dark {
+  --background: #0a0a0c;
+  --foreground: #e7e7ea;
+  color-scheme: dark;
 }
 
 @theme inline {

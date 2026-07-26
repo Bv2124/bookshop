@@ -191,54 +191,54 @@ export default function PdfReader({ bookId }: { bookId: number }) {
   return (
     <div ref={containerRef} className={`flex h-[calc(100vh-3.5rem)] flex-col ${THEME_BG[theme]}`}>
       {/* Toolbar */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-zinc-300 bg-white px-3 py-2 text-sm">
-        <Link href={`/books/${bookId}`} className="text-zinc-500 hover:underline">
+      <div className="flex flex-wrap items-center gap-2 border-b border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm">
+        <Link href={`/books/${bookId}`} className="text-zinc-500 dark:text-zinc-400 hover:underline">
           ← {book?.title ?? "Back"}
         </Link>
 
-        <div className="mx-2 h-5 w-px bg-zinc-200" />
+        <div className="mx-2 h-5 w-px bg-zinc-200 dark:bg-zinc-800" />
 
         {/* Page nav */}
-        <button onClick={() => goTo(pageNumber - 1)} className="rounded px-2 py-1 hover:bg-zinc-100" disabled={pageNumber <= 1}>
+        <button onClick={() => goTo(pageNumber - 1)} className="rounded px-2 py-1 hover:bg-zinc-100 dark:hover:bg-zinc-800" disabled={pageNumber <= 1}>
           ‹
         </button>
-        <span className="tabular-nums text-zinc-600">
+        <span className="tabular-nums text-zinc-600 dark:text-zinc-400">
           <input
             type="number"
             value={pageNumber}
             min={1}
             max={numPages || 1}
             onChange={(e) => goTo(Number(e.target.value))}
-            className="w-12 rounded border border-zinc-300 px-1 py-0.5 text-center"
+            className="w-12 rounded border border-zinc-300 dark:border-zinc-700 px-1 py-0.5 text-center"
           />{" "}
           / {numPages || "…"}
         </span>
-        <button onClick={() => goTo(pageNumber + 1)} className="rounded px-2 py-1 hover:bg-zinc-100" disabled={pageNumber >= numPages}>
+        <button onClick={() => goTo(pageNumber + 1)} className="rounded px-2 py-1 hover:bg-zinc-100 dark:hover:bg-zinc-800" disabled={pageNumber >= numPages}>
           ›
         </button>
 
-        <div className="mx-2 h-5 w-px bg-zinc-200" />
+        <div className="mx-2 h-5 w-px bg-zinc-200 dark:bg-zinc-800" />
 
         {/* Zoom */}
-        <button onClick={() => setScale((s) => Math.max(0.5, +(s - 0.2).toFixed(1)))} className="rounded px-2 py-1 hover:bg-zinc-100">
+        <button onClick={() => setScale((s) => Math.max(0.5, +(s - 0.2).toFixed(1)))} className="rounded px-2 py-1 hover:bg-zinc-100 dark:hover:bg-zinc-800">
           −
         </button>
-        <span className="w-10 text-center text-zinc-600">{Math.round(scale * 100)}%</span>
-        <button onClick={() => setScale((s) => Math.min(3, +(s + 0.2).toFixed(1)))} className="rounded px-2 py-1 hover:bg-zinc-100">
+        <span className="w-10 text-center text-zinc-600 dark:text-zinc-400">{Math.round(scale * 100)}%</span>
+        <button onClick={() => setScale((s) => Math.min(3, +(s + 0.2).toFixed(1)))} className="rounded px-2 py-1 hover:bg-zinc-100 dark:hover:bg-zinc-800">
           +
         </button>
 
-        <div className="mx-2 h-5 w-px bg-zinc-200" />
+        <div className="mx-2 h-5 w-px bg-zinc-200 dark:bg-zinc-800" />
 
         {/* Theme */}
-        <select value={theme} onChange={(e) => setTheme(e.target.value as Theme)} className="rounded border border-zinc-300 px-2 py-1">
+        <select value={theme} onChange={(e) => setTheme(e.target.value as Theme)} className="rounded border border-zinc-300 dark:border-zinc-700 px-2 py-1">
           <option value="light">Light</option>
           <option value="sepia">Sepia</option>
           <option value="dark">Dark</option>
         </select>
 
         {/* View mode */}
-        <select value={viewMode} onChange={(e) => setViewMode(e.target.value as ViewMode)} className="rounded border border-zinc-300 px-2 py-1">
+        <select value={viewMode} onChange={(e) => setViewMode(e.target.value as ViewMode)} className="rounded border border-zinc-300 dark:border-zinc-700 px-2 py-1">
           <option value="single">Single page</option>
           <option value="scroll">Continuous</option>
         </select>
@@ -247,16 +247,16 @@ export default function PdfReader({ bookId }: { bookId: number }) {
           <button onClick={captureSelection} className="rounded bg-amber-100 px-2 py-1 font-medium text-amber-800 hover:bg-amber-200" title="Highlight the selected text">
             🖍 Highlight
           </button>
-          <button onClick={addBookmark} className="rounded px-2 py-1 hover:bg-zinc-100" title="Bookmark this page">
+          <button onClick={addBookmark} className="rounded px-2 py-1 hover:bg-zinc-100 dark:hover:bg-zinc-800" title="Bookmark this page">
             🔖
           </button>
-          <button onClick={() => setPanel(panel === "bookmarks" ? null : "bookmarks")} className={`rounded px-2 py-1 ${panel === "bookmarks" ? "bg-zinc-900 text-white" : "hover:bg-zinc-100"}`}>
+          <button onClick={() => setPanel(panel === "bookmarks" ? null : "bookmarks")} className={`rounded px-2 py-1 ${panel === "bookmarks" ? "bg-zinc-900 text-white" : "hover:bg-zinc-100 dark:hover:bg-zinc-800"}`}>
             Bookmarks
           </button>
-          <button onClick={() => setPanel(panel === "notes" ? null : "notes")} className={`rounded px-2 py-1 ${panel === "notes" ? "bg-zinc-900 text-white" : "hover:bg-zinc-100"}`}>
+          <button onClick={() => setPanel(panel === "notes" ? null : "notes")} className={`rounded px-2 py-1 ${panel === "notes" ? "bg-zinc-900 text-white" : "hover:bg-zinc-100 dark:hover:bg-zinc-800"}`}>
             Notes
           </button>
-          <button onClick={toggleFullscreen} className="rounded px-2 py-1 hover:bg-zinc-100" title="Fullscreen">
+          <button onClick={toggleFullscreen} className="rounded px-2 py-1 hover:bg-zinc-100 dark:hover:bg-zinc-800" title="Fullscreen">
             ⛶
           </button>
         </div>
@@ -269,11 +269,11 @@ export default function PdfReader({ bookId }: { bookId: number }) {
             file={file}
             onLoadSuccess={onDocumentLoad}
             onLoadError={(e) => setLoadError(e.message)}
-            loading={<div className="flex justify-center py-20 text-zinc-500"><Spinner /></div>}
+            loading={<div className="flex justify-center py-20 text-zinc-500 dark:text-zinc-400"><Spinner /></div>}
             error={
               <div className="py-20 text-center text-red-600">
                 {loadError ?? "Could not load this PDF."}
-                <div className="mt-2 text-sm text-zinc-500">
+                <div className="mt-2 text-sm text-zinc-500 dark:text-zinc-400">
                   Make sure you own this book and a PDF has been uploaded.
                 </div>
               </div>
@@ -298,7 +298,7 @@ export default function PdfReader({ bookId }: { bookId: number }) {
 
         {/* Side panel */}
         {panel && (
-          <aside className="w-72 shrink-0 overflow-auto border-l border-zinc-300 bg-white p-4">
+          <aside className="w-72 shrink-0 overflow-auto border-l border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 p-4">
             {panel === "bookmarks" && (
               <BookmarksPanel bookmarks={bookmarks} onJump={goTo} onRemove={removeBookmark} />
             )}
@@ -330,14 +330,14 @@ function BookmarksPanel({
 }) {
   return (
     <div>
-      <h3 className="mb-3 font-semibold text-zinc-900">Bookmarks</h3>
+      <h3 className="mb-3 font-semibold text-zinc-900 dark:text-zinc-100">Bookmarks</h3>
       {bookmarks.length === 0 ? (
         <p className="text-sm text-zinc-400">No bookmarks yet. Tap 🔖 to add one.</p>
       ) : (
         <ul className="space-y-1">
           {bookmarks.map((b) => (
-            <li key={b.id} className="flex items-center justify-between rounded px-2 py-1 hover:bg-zinc-50">
-              <button onClick={() => onJump(b.page)} className="text-sm text-zinc-700 hover:underline">
+            <li key={b.id} className="flex items-center justify-between rounded px-2 py-1 hover:bg-zinc-50 dark:hover:bg-zinc-800/60">
+              <button onClick={() => onJump(b.page)} className="text-sm text-zinc-700 dark:text-zinc-300 hover:underline">
                 Page {b.page}
               </button>
               <button onClick={() => onRemove(b.id)} className="text-xs text-red-500 hover:text-red-700">
@@ -368,12 +368,12 @@ function NotesPanel({
 }) {
   return (
     <div>
-      <h3 className="mb-3 font-semibold text-zinc-900">Highlights & notes</h3>
+      <h3 className="mb-3 font-semibold text-zinc-900 dark:text-zinc-100">Highlights & notes</h3>
 
       {draft && (
-        <div className="mb-4 rounded-md border border-zinc-200 p-3">
+        <div className="mb-4 rounded-md border border-zinc-200 dark:border-zinc-800 p-3">
           {draft.quoted_text ? (
-            <p className="mb-2 line-clamp-3 border-l-2 border-amber-400 pl-2 text-sm italic text-zinc-600">
+            <p className="mb-2 line-clamp-3 border-l-2 border-amber-400 pl-2 text-sm italic text-zinc-600 dark:text-zinc-400">
               “{draft.quoted_text}”
             </p>
           ) : (
@@ -386,7 +386,7 @@ function NotesPanel({
             onChange={(e) => setDraft({ ...draft, note: e.target.value })}
             placeholder="Add a note…"
             rows={2}
-            className="w-full rounded border border-zinc-300 p-2 text-sm"
+            className="w-full rounded border border-zinc-300 dark:border-zinc-700 p-2 text-sm"
           />
           <div className="mt-2 flex items-center gap-1">
             {COLORS.map((c) => (
@@ -401,7 +401,7 @@ function NotesPanel({
             <button onClick={onSaveDraft} className="ml-auto rounded bg-zinc-900 px-2 py-1 text-xs text-white">
               Save
             </button>
-            <button onClick={() => setDraft(null)} className="rounded px-2 py-1 text-xs text-zinc-500">
+            <button onClick={() => setDraft(null)} className="rounded px-2 py-1 text-xs text-zinc-500 dark:text-zinc-400">
               Cancel
             </button>
           </div>

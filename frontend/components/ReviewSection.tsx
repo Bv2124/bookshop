@@ -53,7 +53,7 @@ export default function ReviewSection({
 
   return (
     <section className="space-y-4">
-      <h2 className="text-lg font-semibold text-zinc-900">
+      <h2 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
         Reviews {reviews.length > 0 && `(${reviews.length})`}
       </h2>
 
@@ -61,7 +61,7 @@ export default function ReviewSection({
         <form onSubmit={submit} className={`${card} space-y-3 p-4`}>
           {error && <Alert>{error}</Alert>}
           <div className="flex items-center gap-2">
-            <span className="text-sm text-zinc-600">Your rating:</span>
+            <span className="text-sm text-zinc-600 dark:text-zinc-400">Your rating:</span>
             <RatingStars value={rating} size="lg" onRate={setRating} />
           </div>
           <input
@@ -77,19 +77,19 @@ export default function ReviewSection({
       )}
 
       {loading ? (
-        <p className="text-sm text-zinc-500">Loading reviews…</p>
+        <p className="text-sm text-zinc-500 dark:text-zinc-400">Loading reviews…</p>
       ) : reviews.length === 0 ? (
-        <p className="text-sm text-zinc-500">No reviews yet.</p>
+        <p className="text-sm text-zinc-500 dark:text-zinc-400">No reviews yet.</p>
       ) : (
         <div className="space-y-3">
           {reviews.map((r) => (
             <div key={r.id} className={`${card} p-4`}>
               <div className="flex items-center justify-between">
-                <span className="font-medium text-zinc-800">{r.username}</span>
+                <span className="font-medium text-zinc-800 dark:text-zinc-200">{r.username}</span>
                 <RatingStars value={r.rating} size="sm" />
               </div>
               {r.comment && (
-                <p className="mt-1 text-sm text-zinc-600">{r.comment}</p>
+                <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">{r.comment}</p>
               )}
             </div>
           ))}

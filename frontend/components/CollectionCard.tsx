@@ -39,12 +39,12 @@ export default function CollectionCard({ collection }: { collection: Collection 
       ? { label: "Owned", cls: "bg-emerald-100 text-emerald-700" }
       : Number(collection.price) > 0
         ? { label: formatPrice(collection.price), cls: "bg-zinc-900 text-white" }
-        : { label: "Browse", cls: "bg-zinc-100 text-zinc-600" };
+        : { label: "Browse", cls: "bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400" };
 
   return (
     <Link
       href={`/collections/${collection.slug}`}
-      className="group block overflow-hidden rounded-2xl border border-zinc-200 bg-white transition-all hover:-translate-y-0.5 hover:shadow-lg"
+      className="group block overflow-hidden rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 transition-all hover:-translate-y-0.5 hover:shadow-lg"
     >
       <div className="relative">
         <CoverStack collection={collection} />
@@ -58,8 +58,8 @@ export default function CollectionCard({ collection }: { collection: Collection 
         )}
       </div>
       <div className="p-4">
-        <h3 className="font-semibold text-zinc-900 group-hover:underline">{collection.title}</h3>
-        <p className="mt-0.5 line-clamp-2 text-sm text-zinc-500">
+        <h3 className="font-semibold text-zinc-900 dark:text-zinc-100 group-hover:underline">{collection.title}</h3>
+        <p className="mt-0.5 line-clamp-2 text-sm text-zinc-500 dark:text-zinc-400">
           {collection.tagline || collection.description || "A curated reading collection."}
         </p>
         <p className="mt-2 text-xs font-medium text-zinc-400">
@@ -69,7 +69,7 @@ export default function CollectionCard({ collection }: { collection: Collection 
         {collection.my_progress && collection.my_progress.total > 0 && (
           <div className="mt-3">
             <ProgressBar percent={collection.my_progress.percent} />
-            <p className="mt-1 text-xs text-zinc-500">
+            <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
               {collection.my_progress.started} of {collection.my_progress.total} started
               {collection.my_progress.finished > 0 &&
                 ` · ${collection.my_progress.finished} finished`}

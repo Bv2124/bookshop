@@ -151,9 +151,9 @@ export default function CollectionForm({
   }
   function rowClass(i: number): string {
     const b = selected[i];
-    if (dragIndex !== null && isMoving(i)) return "border-zinc-300 opacity-40";
+    if (dragIndex !== null && isMoving(i)) return "border-zinc-300 dark:border-zinc-700 opacity-40";
     if (b && picked.has(b.id)) return "border-emerald-300 bg-emerald-50/40";
-    return "border-zinc-200";
+    return "border-zinc-200 dark:border-zinc-800";
   }
 
   async function onSubmit(e: React.FormEvent) {
@@ -219,24 +219,24 @@ export default function CollectionForm({
       </div>
 
       <div className="flex flex-wrap gap-5">
-        <label className="flex items-center gap-2 text-sm text-zinc-700">
+        <label className="flex items-center gap-2 text-sm text-zinc-700 dark:text-zinc-300">
           <input type="checkbox" checked={isOpen} onChange={(e) => setIsOpen(e.target.checked)} />
           Open / free (all books readable without buying)
         </label>
-        <label className="flex items-center gap-2 text-sm text-zinc-700">
+        <label className="flex items-center gap-2 text-sm text-zinc-700 dark:text-zinc-300">
           <input type="checkbox" checked={isPublished} onChange={(e) => setIsPublished(e.target.checked)} />
           Published
         </label>
-        <label className="flex items-center gap-2 text-sm text-zinc-700">
+        <label className="flex items-center gap-2 text-sm text-zinc-700 dark:text-zinc-300">
           <input type="checkbox" checked={isFeatured} onChange={(e) => setIsFeatured(e.target.checked)} />
           Feature on home brochure
         </label>
       </div>
 
       {/* Brochure media */}
-      <fieldset className="rounded-lg border border-zinc-200 p-4">
-        <legend className="px-1 text-sm font-semibold text-zinc-700">Brochure media</legend>
-        <p className="mb-3 text-xs text-zinc-500">
+      <fieldset className="rounded-lg border border-zinc-200 dark:border-zinc-800 p-4">
+        <legend className="px-1 text-sm font-semibold text-zinc-700 dark:text-zinc-300">Brochure media</legend>
+        <p className="mb-3 text-xs text-zinc-500 dark:text-zinc-400">
           Used on the home-screen carousel. Provide any of: cover, banner image,
           video (YouTube/CDN), or a short promo audio clip.
         </p>
@@ -271,8 +271,8 @@ export default function CollectionForm({
       </fieldset>
 
       {/* Book picker */}
-      <fieldset className="rounded-lg border border-zinc-200 p-4">
-        <legend className="px-1 text-sm font-semibold text-zinc-700">
+      <fieldset className="rounded-lg border border-zinc-200 dark:border-zinc-800 p-4">
+        <legend className="px-1 text-sm font-semibold text-zinc-700 dark:text-zinc-300">
           Books in this collection ({selected.length})
         </legend>
 
@@ -286,8 +286,8 @@ export default function CollectionForm({
                 <button type="button" onClick={removePicked}
                   className="font-medium text-red-600 hover:underline">Remove selected</button>
                 <button type="button" onClick={clearPicked}
-                  className="font-medium text-zinc-500 hover:underline">Clear</button>
-                <span className="text-zinc-500">Drag any selected row to move them together.</span>
+                  className="font-medium text-zinc-500 dark:text-zinc-400 hover:underline">Clear</button>
+                <span className="text-zinc-500 dark:text-zinc-400">Drag any selected row to move them together.</span>
               </div>
             ) : (
               <p className="mb-2 text-xs text-zinc-400">
@@ -324,7 +324,7 @@ export default function CollectionForm({
                     endDrag();
                   }}
                   onDragEnd={endDrag}
-                  className={`relative flex items-center gap-2.5 rounded-md border bg-zinc-50 px-2 py-1.5 transition-colors ${rowClass(i)}`}
+                  className={`relative flex items-center gap-2.5 rounded-md border bg-zinc-50 dark:bg-zinc-950 px-2 py-1.5 transition-colors ${rowClass(i)}`}
                 >
                   {/* Insertion line (between-rows drop indicator) */}
                   {dragIndex !== null && insertAt === i && (
@@ -345,13 +345,13 @@ export default function CollectionForm({
                   <img src={b.cover_image || "/file.svg"} alt="" draggable={false}
                     className="h-9 w-7 rounded object-cover" />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium text-zinc-900">{b.title}</span>
-                    <span className="block truncate text-xs text-zinc-500">{b.author_name}</span>
+                    <span className="block truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">{b.title}</span>
+                    <span className="block truncate text-xs text-zinc-500 dark:text-zinc-400">{b.author_name}</span>
                   </span>
                   <button type="button" onClick={() => move(i, -1)} disabled={i === 0}
-                    className="px-1 text-zinc-400 hover:text-zinc-900 disabled:opacity-30" aria-label="Move up">↑</button>
+                    className="px-1 text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 disabled:opacity-30" aria-label="Move up">↑</button>
                   <button type="button" onClick={() => move(i, 1)} disabled={i === selected.length - 1}
-                    className="px-1 text-zinc-400 hover:text-zinc-900 disabled:opacity-30" aria-label="Move down">↓</button>
+                    className="px-1 text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 disabled:opacity-30" aria-label="Move down">↓</button>
                   <button type="button" onClick={() => removeAt(i)}
                     className="px-1 text-zinc-400 hover:text-red-600" aria-label="Remove">✕</button>
                 </li>
@@ -366,15 +366,15 @@ export default function CollectionForm({
           onChange={(e) => setQuery(e.target.value)} />
         {searching && <p className="mt-2 text-xs text-zinc-400">Searching…</p>}
         {visibleResults.length > 0 && (
-          <ul className="mt-2 max-h-56 divide-y divide-zinc-100 overflow-y-auto rounded-md border border-zinc-200">
+          <ul className="mt-2 max-h-56 divide-y divide-zinc-100 dark:divide-zinc-800 overflow-y-auto rounded-md border border-zinc-200 dark:border-zinc-800">
             {visibleResults.map((b) => (
               <li key={b.id}>
                 <button type="button" onClick={() => add(b)}
-                  className="flex w-full items-center gap-3 px-2 py-1.5 text-left hover:bg-zinc-50">
+                  className="flex w-full items-center gap-3 px-2 py-1.5 text-left hover:bg-zinc-50 dark:hover:bg-zinc-800/60">
                   <img src={b.cover_image || "/file.svg"} alt="" className="h-9 w-7 rounded object-cover" />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium text-zinc-900">{b.title}</span>
-                    <span className="block truncate text-xs text-zinc-500">{b.author_name}</span>
+                    <span className="block truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">{b.title}</span>
+                    <span className="block truncate text-xs text-zinc-500 dark:text-zinc-400">{b.author_name}</span>
                   </span>
                   <span className="text-lg text-emerald-600">＋</span>
                 </button>

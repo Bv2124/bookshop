@@ -1,18 +1,20 @@
 // Small shared style primitives so the look stays consistent across pages.
+// Each primitive carries its own dark: variants so theming the whole app is
+// centralized here (plus the CSS variables in globals.css).
 
 export const btn =
   "inline-flex items-center justify-center gap-1.5 rounded-md px-3.5 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60";
-export const btnPrimary = `${btn} bg-zinc-900 text-white hover:bg-zinc-700`;
-export const btnSecondary = `${btn} border border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-100`;
+export const btnPrimary = `${btn} bg-zinc-900 text-white hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white`;
+export const btnSecondary = `${btn} border border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800`;
 export const btnDanger = `${btn} bg-red-600 text-white hover:bg-red-500`;
 
 export const input =
-  "block w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 shadow-sm outline-none focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900";
+  "block w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 shadow-sm outline-none focus:border-zinc-900 focus:ring-1 focus:ring-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-zinc-400 dark:focus:ring-zinc-400";
 
-export const label = "block text-sm font-medium text-zinc-700 mb-1";
+export const label = "block text-sm font-medium text-zinc-700 mb-1 dark:text-zinc-300";
 
 export const card =
-  "rounded-lg border border-zinc-200 bg-white shadow-sm";
+  "rounded-lg border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900";
 
 export function Spinner() {
   return (
@@ -33,8 +35,8 @@ export function Alert({
 }) {
   const styles =
     kind === "error"
-      ? "border-red-200 bg-red-50 text-red-700"
-      : "border-blue-200 bg-blue-50 text-blue-700";
+      ? "border-red-200 bg-red-50 text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300"
+      : "border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-900/50 dark:bg-blue-950/40 dark:text-blue-300";
   return (
     <div className={`rounded-md border px-4 py-3 text-sm ${styles}`}>
       {children}
@@ -50,9 +52,9 @@ export function Badge({
   tone?: "green" | "red" | "zinc";
 }) {
   const tones = {
-    green: "bg-green-100 text-green-700",
-    red: "bg-red-100 text-red-600",
-    zinc: "bg-zinc-100 text-zinc-600",
+    green: "bg-green-100 text-green-700 dark:bg-green-950/50 dark:text-green-300",
+    red: "bg-red-100 text-red-600 dark:bg-red-950/50 dark:text-red-300",
+    zinc: "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300",
   };
   return (
     <span

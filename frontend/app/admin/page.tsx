@@ -21,8 +21,8 @@ function StatCard({
   return (
     <div className={`${card} overflow-hidden p-5`}>
       <div className={`mb-2 h-1 w-10 rounded-full ${accent}`} />
-      <p className="text-sm font-medium text-zinc-500">{label}</p>
-      <p className="mt-1 text-3xl font-bold tracking-tight text-zinc-900">{value}</p>
+      <p className="text-sm font-medium text-zinc-500 dark:text-zinc-400">{label}</p>
+      <p className="mt-1 text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">{value}</p>
       {hint && <p className="mt-1 text-xs text-zinc-400">{hint}</p>}
     </div>
   );
@@ -50,8 +50,8 @@ export default function AdminDashboard() {
     <div>
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-zinc-900">Dashboard</h1>
-          <p className="text-sm text-zinc-500">Overview of Vaasi.</p>
+          <h1 className="text-2xl font-bold text-zinc-900 dark:text-zinc-100">Dashboard</h1>
+          <p className="text-sm text-zinc-500 dark:text-zinc-400">Overview of Vaasi.</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <Link href="/admin/books/new" className={btnPrimary}>
@@ -99,7 +99,7 @@ export default function AdminDashboard() {
 
       <div className="mt-6 grid gap-4 lg:grid-cols-2">
         <div className={`${card} p-5`}>
-          <h2 className="mb-3 text-sm font-semibold text-zinc-700">
+          <h2 className="mb-3 text-sm font-semibold text-zinc-700 dark:text-zinc-300">
             Media coverage
           </h2>
           <ul className="space-y-3 text-sm">
@@ -111,13 +111,13 @@ export default function AdminDashboard() {
               const pct = stats.books ? Math.round((m.value / stats.books) * 100) : 0;
               return (
                 <li key={m.label}>
-                  <div className="mb-1 flex justify-between text-zinc-600">
+                  <div className="mb-1 flex justify-between text-zinc-600 dark:text-zinc-400">
                     <span>{m.label}</span>
-                    <span className="font-medium text-zinc-900">
+                    <span className="font-medium text-zinc-900 dark:text-zinc-100">
                       {m.value} / {stats.books}
                     </span>
                   </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-100">
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
                     <div
                       className="h-full rounded-full bg-zinc-900"
                       style={{ width: `${pct}%` }}
@@ -130,19 +130,19 @@ export default function AdminDashboard() {
         </div>
 
         <div className={`${card} p-5`}>
-          <h2 className="mb-3 text-sm font-semibold text-zinc-700">
+          <h2 className="mb-3 text-sm font-semibold text-zinc-700 dark:text-zinc-300">
             Recent purchases
           </h2>
           {stats.recent_purchases.length === 0 ? (
             <p className="text-sm text-zinc-400">No purchases yet.</p>
           ) : (
-            <ul className="divide-y divide-zinc-100 text-sm">
+            <ul className="divide-y divide-zinc-100 dark:divide-zinc-800 text-sm">
               {stats.recent_purchases.map((p, i) => (
                 <li key={i} className="flex items-center justify-between py-2">
                   <span className="min-w-0">
-                    <span className="font-medium text-zinc-900">{p.username}</span>
+                    <span className="font-medium text-zinc-900 dark:text-zinc-100">{p.username}</span>
                     <span className="text-zinc-400"> bought </span>
-                    <span className="truncate text-zinc-700">{p.book_title}</span>
+                    <span className="truncate text-zinc-700 dark:text-zinc-300">{p.book_title}</span>
                   </span>
                   <span className="ml-3 shrink-0 font-medium text-emerald-600">
                     {formatPriceExact(p.price_paid)}

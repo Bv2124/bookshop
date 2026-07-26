@@ -34,10 +34,10 @@ export default function EditBookPage() {
   return (
     <div className="max-w-3xl">
       <div className="mb-5">
-        <Link href="/admin/books" className="text-sm text-zinc-500 hover:text-zinc-900">
+        <Link href="/admin/books" className="text-sm text-zinc-500 dark:text-zinc-400 hover:text-zinc-900">
           ← Back to books
         </Link>
-        <h1 className="mt-1 text-2xl font-bold text-zinc-900">Edit “{book.title}”</h1>
+        <h1 className="mt-1 text-2xl font-bold text-zinc-900 dark:text-zinc-100">Edit “{book.title}”</h1>
       </div>
 
       {saved && (

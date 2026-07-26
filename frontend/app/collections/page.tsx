@@ -36,8 +36,8 @@ export default function CollectionsPage() {
   return (
     <Container>
       <div className="mb-6">
-        <h1 className="text-3xl font-bold tracking-tight text-zinc-900">Collections</h1>
-        <p className="mt-1 text-zinc-500">
+        <h1 className="text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">Collections</h1>
+        <p className="mt-1 text-zinc-500 dark:text-zinc-400">
           Curated reading paths — like “1 Year MBA” or “Software Engineer in a Week”.
           Buy a whole collection once, or pick up books individually.
         </p>
@@ -58,8 +58,8 @@ export default function CollectionsPage() {
       {loading ? (
         <div className="flex justify-center py-20 text-zinc-400"><Spinner /></div>
       ) : collections.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-zinc-300 py-20 text-center">
-          <p className="text-zinc-500">No collections yet.</p>
+        <div className="rounded-2xl border border-dashed border-zinc-300 dark:border-zinc-700 py-20 text-center">
+          <p className="text-zinc-500 dark:text-zinc-400">No collections yet.</p>
         </div>
       ) : (
         <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">

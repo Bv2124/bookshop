@@ -22,7 +22,7 @@ export default function AdminGuard({ children }: { children: React.ReactNode }) 
 
   if (loading || !user || !user.is_staff) {
     return (
-      <div className="flex items-center justify-center gap-2 py-24 text-zinc-500">
+      <div className="flex items-center justify-center gap-2 py-24 text-zinc-500 dark:text-zinc-400">
         <Spinner /> Checking access…
       </div>
     );

@@ -25,7 +25,7 @@ export default function InlineVideo({
   if (ytEmbed) {
     return (
       <div className="max-w-md">
-        <p className="mb-1 text-sm font-medium text-zinc-600">Preview</p>
+        <p className="mb-1 text-sm font-medium text-zinc-600 dark:text-zinc-400">Preview</p>
         <div className="overflow-hidden rounded-lg bg-black shadow-sm ring-1 ring-zinc-200">
           <iframe
             src={ytEmbed}
@@ -41,7 +41,7 @@ export default function InlineVideo({
 
   return (
     <div className="max-w-md">
-      <p className="mb-1 text-sm font-medium text-zinc-600">Preview</p>
+      <p className="mb-1 text-sm font-medium text-zinc-600 dark:text-zinc-400">Preview</p>
       <div className="overflow-hidden rounded-lg bg-black shadow-sm ring-1 ring-zinc-200">
         <video
           src={src}

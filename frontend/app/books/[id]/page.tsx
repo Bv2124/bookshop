@@ -36,7 +36,7 @@ export default function BookDetailPage() {
   if (loading)
     return (
       <Container>
-        <div className="flex items-center gap-2 py-12 text-zinc-500">
+        <div className="flex items-center gap-2 py-12 text-zinc-500 dark:text-zinc-400">
           <Spinner /> Loading…
         </div>
       </Container>
@@ -54,7 +54,7 @@ export default function BookDetailPage() {
 
   return (
     <Container className="space-y-8">
-      <Link href="/books" className="text-sm text-zinc-500 hover:underline">
+      <Link href="/books" className="text-sm text-zinc-500 dark:text-zinc-400 hover:underline">
         ← Back to store
       </Link>
 
@@ -66,13 +66,13 @@ export default function BookDetailPage() {
         />
 
         <div>
-          <h1 className="text-2xl font-bold text-zinc-900">{book.title}</h1>
-          <p className="mt-1 text-zinc-500">by {book.author_name}</p>
+          <h1 className="text-2xl font-bold text-zinc-900 dark:text-zinc-100">{book.title}</h1>
+          <p className="mt-1 text-zinc-500 dark:text-zinc-400">by {book.author_name}</p>
 
           <div className="mt-2 flex items-center gap-3">
             <RatingStars value={book.average_rating} />
             {book.average_rating != null && (
-              <span className="text-sm text-zinc-500">{book.average_rating} / 5</span>
+              <span className="text-sm text-zinc-500 dark:text-zinc-400">{book.average_rating} / 5</span>
             )}
           </div>
 
@@ -84,7 +84,7 @@ export default function BookDetailPage() {
           </div>
 
           {book.description && (
-            <p className="mt-4 whitespace-pre-line text-zinc-600">
+            <p className="mt-4 whitespace-pre-line text-zinc-600 dark:text-zinc-400">
               {book.description}
             </p>
           )}
@@ -109,7 +109,7 @@ export default function BookDetailPage() {
                     </Link>
                   )}
                   {!book.has_pdf && !book.has_audio && !book.has_video && (
-                    <p className="text-sm text-zinc-500">
+                    <p className="text-sm text-zinc-500 dark:text-zinc-400">
                       You own this, but no readable files have been uploaded yet.
                     </p>
                   )}
@@ -124,7 +124,7 @@ export default function BookDetailPage() {
               </div>
             ) : (
               <div>
-                <p className="mb-2 text-2xl font-bold text-zinc-900">
+                <p className="mb-2 text-2xl font-bold text-zinc-900 dark:text-zinc-100">
                   {formatPrice(book.price)}
                 </p>
                 <BuyButton bookId={book.id} price={book.price} />
