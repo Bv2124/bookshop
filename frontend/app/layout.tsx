@@ -51,7 +51,7 @@ export default function RootLayout({
           <AuthProvider>
             <Navbar />
             {/* Full-bleed by default; content pages wrap themselves in <Container>. */}
-            <main className="min-h-[calc(100vh-3.5rem)]">{children}</main>
+            <main className="min-h-[calc(100vh-4rem)]">{children}</main>
             <Footer />
           </AuthProvider>
         </ThemeProvider>
