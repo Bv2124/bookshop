@@ -18,7 +18,12 @@ python manage.py shell -c "exec(open('seed_videos.py').read())"
 python manage.py shell -c "exec(open('seed_extras.py').read())"
 python manage.py shell -c "exec(open('make_demo_media.py').read())"   # valid PDF/audio
 python manage.py shell -c "exec(open('seed_collections.py').read())"
-python manage.py seed_covers --collections                            # covers + banners
+python manage.py seed_covers --force --collections                    # covers + banners
+# --force is REQUIRED on the free tier: the DB (Postgres) is persistent and
+# remembers each cover's filename, but the media disk is EPHEMERAL and wiped on
+# every deploy. Without --force, seed_covers skips books that already have a
+# cover row and the fresh disk stays empty -> broken images. --force rewrites
+# every cover file (and updates the DB path) so they always exist post-deploy.
 
 # Create/refresh the admin user (only if DJANGO_SUPERUSER_PASSWORD is set).
 python manage.py shell -c "exec(open('create_admin.py').read())"
