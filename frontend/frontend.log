@@ -1,0 +1,35 @@
+
+> bookshop-frontend@0.1.0 dev
+> next dev
+
+▲ Next.js 16.2.6 (Turbopack)
+- Local:         http://localhost:3000
+- Network:       http://192.168.0.2:3000
+✓ Ready in 520ms
+
+○ Compiling /login ...
+ GET /login?next=/checkout?type=book%26id=1 200 in 5.5s (next.js: 5.0s, application-code: 498ms)
+ GET /login?next=/checkout?type=book%26id=1 200 in 111ms (next.js: 5ms, application-code: 105ms)
+ GET /register?next=%2Fcheckout%3Ftype%3Dbook%26id%3D1 200 in 835ms (next.js: 776ms, application-code: 59ms)
+ GET /login?next=/checkout?type=book%26id=1 200 in 98ms (next.js: 4ms, application-code: 94ms)
+ GET /register?next=%2Fcheckout%3Ftype%3Dbook%26id%3D1 200 in 37ms (next.js: 4ms, application-code: 33ms)
+Failed to proxy http://127.0.0.1:8000/api/auth/register/ Error: connect ECONNREFUSED 127.0.0.1:8000
+    at <unknown> (Error: connect ECONNREFUSED 127.0.0.1:8000) {
+  errno: -111,
+  code: 'ECONNREFUSED',
+  syscall: 'connect',
+  address: '127.0.0.1',
+  port: 8000
+}
+Error: connect ECONNREFUSED 127.0.0.1:8000
+    at <unknown> (Error: connect ECONNREFUSED 127.0.0.1:8000) {
+  errno: -111,
+  code: 'ECONNREFUSED',
+  syscall: 'connect',
+  address: '127.0.0.1',
+  port: 8000
+}
+ GET /login?next=/checkout?type=book%26id=1 200 in 118ms (next.js: 11ms, application-code: 107ms)
+ GET /register?next=%2Fcheckout%3Ftype%3Dbook%26id%3D1 200 in 38ms (next.js: 4ms, application-code: 34ms)
+ GET /login?next=/checkout?type=book%26id=1 200 in 80ms (next.js: 4ms, application-code: 76ms)
+ GET /register?next=%2Fcheckout%3Ftype%3Dbook%26id%3D1 200 in 45ms (next.js: 4ms, application-code: 40ms)
