@@ -80,7 +80,7 @@ function LoginForm() {
       </form>
       <p className="mt-4 text-center text-sm text-zinc-500 dark:text-zinc-400">
         No account?{" "}
-        <Link href="/register" className="font-medium text-zinc-900 underline dark:text-zinc-100">
+        <Link href={params.get("next") ? `/register?next=${encodeURIComponent(params.get("next")!)}` : "/register"} className="font-medium text-zinc-900 underline dark:text-zinc-100">
           Sign up
         </Link>
         </p>

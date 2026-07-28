@@ -1,16 +1,18 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/lib/auth";
 import { ApiError } from "@/lib/api";
 import Container from "@/components/Container";
 import { Alert, btnPrimary, card, input, label, Spinner } from "@/components/ui";
 
-export default function RegisterPage() {
+function RegisterForm() {
   const { register } = useAuth();
   const router = useRouter();
+  const params = useSearchParams();
+  const next = params.get("next") || "/library";
 
   const [form, setForm] = useState({ username: "", email: "", password: "" });
   const [errors, setErrors] = useState<Record<string, string[]>>({});
@@ -28,7 +30,7 @@ export default function RegisterPage() {
     setBusy(true);
     try {
       await register(form.username, form.email, form.password);
-      router.push("/library");
+      router.push(next);
       router.refresh();
     } catch (err) {
       if (err instanceof ApiError) {
@@ -110,11 +112,19 @@ export default function RegisterPage() {
       </form>
       <p className="mt-4 text-center text-sm text-zinc-500 dark:text-zinc-400">
         Already have an account?{" "}
-        <Link href="/login" className="font-medium text-zinc-900 underline dark:text-zinc-100">
+        <Link href={params.get("next") ? `/login?next=${encodeURIComponent(params.get("next")!)}` : "/login"} className="font-medium text-zinc-900 underline dark:text-zinc-100">
           Log in
         </Link>
         </p>
       </div>
     </Container>
+  );
+}
+
+export default function RegisterPage() {
+  return (
+    <Suspense fallback={null}>
+      <RegisterForm />
+    </Suspense>
   );
 }

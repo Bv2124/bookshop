@@ -1,0 +1,5 @@
+2026-07-28 13:21:47,787 INFO django.utils.autoreload: Watching for file changes with StatReloader
+2026-07-28 13:22:27,236 WARNING django.request: Bad Request: /api/auth/register/
+2026-07-28 13:22:27,238 WARNING django.server: "POST /api/auth/register/ HTTP/1.1" 400 45
+2026-07-28 13:23:14,994 WARNING django.request: Bad Request: /api/auth/register/
+2026-07-28 13:23:14,994 WARNING django.server: "POST /api/auth/register/ HTTP/1.1" 400 45
