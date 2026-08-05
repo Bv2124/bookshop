@@ -154,6 +154,61 @@ export function logout(): Promise<void> {
   return request("/auth/logout/", { method: "POST" });
 }
 
+// ---- Email verification ---------------------------------------------------
+
+/** Mail the signed-in user a fresh 6-digit verification code. */
+export function sendEmailCode(): Promise<{ detail: string }> {
+  return request("/auth/email/send-code/", { method: "POST", body: "{}" });
+}
+
+/** Confirm the signed-in user's address with the emailed code. */
+export function verifyEmail(code: string): Promise<{ detail: string; user: User }> {
+  return request("/auth/email/verify/", {
+    method: "POST",
+    body: JSON.stringify({ code }),
+  });
+}
+
+// ---- Password reset / change ----------------------------------------------
+
+/**
+ * Start a password reset. Resolves the same way whether or not the address is
+ * registered — the server deliberately doesn't confirm account existence, so
+ * don't surface anything to the user beyond the returned message.
+ */
+export function requestPasswordReset(email: string): Promise<{ detail: string }> {
+  return request("/auth/password/reset/", {
+    method: "POST",
+    body: JSON.stringify({ email }),
+  });
+}
+
+/** Finish a reset with the emailed code and the new password. */
+export function confirmPasswordReset(data: {
+  email: string;
+  code: string;
+  new_password: string;
+}): Promise<{ detail: string }> {
+  return request("/auth/password/reset/confirm/", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+/**
+ * Change your own password while signed in. The server invalidates the current
+ * token on success, so the caller must clear it and send the user to login.
+ */
+export function changePassword(data: {
+  current_password: string;
+  new_password: string;
+}): Promise<{ detail: string }> {
+  return request("/auth/password/change/", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
 // ---- Catalogue ------------------------------------------------------------
 
 export function listBooks(
@@ -338,15 +393,44 @@ export function createReview(data: {
 
 // ---- Protected media URLs -------------------------------------------------
 
+export type MediaKind = "pdf" | "audio" | "video";
+
 /**
- * Build a URL for a protected file, carrying the auth token as a query param
- * (HTML <audio> and the PDF worker can't send an Authorization header).
+ * Ask the server for a short-lived ticket authorising one medium of one book.
+ *
+ * This replaces putting the account token in the URL. <audio>/<video> and the
+ * PDF worker still can't send an Authorization header, so the credential has to
+ * ride in the query string — but a ticket is scoped to a single book+kind and
+ * expires in minutes, so one leaking into a proxy log or browser history is a
+ * non-event rather than a 30-day account compromise. See store/signing.py.
  */
-export function mediaUrl(bookId: number, kind: "pdf" | "audio" | "video"): string {
+export async function getMediaTicket(
+  bookId: number,
+  kind: MediaKind
+): Promise<{ ticket: string; expires_in: number }> {
+  return request(`/books/${bookId}/media-ticket/`, {
+    method: "POST",
+    body: JSON.stringify({ kind }),
+  });
+}
+
+/** Build a streaming URL from an already-issued ticket. */
+export function mediaUrlWithTicket(
+  bookId: number,
+  kind: MediaKind,
+  ticket: string
+): string {
   const endpoint = kind === "pdf" ? "file" : kind; // "audio" | "video"
-  const token = getToken();
-  const query = token ? `?token=${token}` : "";
-  return `${API_BASE}/books/${bookId}/${endpoint}/${query}`;
+  return `${API_BASE}/books/${bookId}/${endpoint}/?ticket=${encodeURIComponent(ticket)}`;
+}
+
+/** Fetch a ticket and return the ready-to-use streaming URL. */
+export async function resolveMediaUrl(
+  bookId: number,
+  kind: MediaKind
+): Promise<string> {
+  const { ticket } = await getMediaTicket(bookId, kind);
+  return mediaUrlWithTicket(bookId, kind, ticket);
 }
 
 // ===========================================================================

@@ -1,13 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   getBook,
   getProgress,
-  mediaUrl,
   saveProgress,
 } from "@/lib/api";
+import { useMediaSrc } from "@/lib/useMediaSrc";
 import type { Book } from "@/lib/types";
 import BookCover from "./BookCover";
 import { Spinner } from "./ui";
@@ -34,7 +34,8 @@ export default function AudioPlayer({ bookId }: { bookId: number }) {
   const resumeAt = useRef(0); // position to seek to once metadata loads
   const seekedToResume = useRef(false);
 
-  const src = useMemo(() => mediaUrl(bookId, "audio"), [bookId]);
+  // Short-lived signed ticket rather than the account token (see useMediaSrc).
+  const { src, error: srcError } = useMediaSrc(bookId, "audio");
 
   useEffect(() => {
     getBook(bookId).then(setBook).catch(() => {});
@@ -113,9 +114,9 @@ export default function AudioPlayer({ bookId }: { bookId: number }) {
             </h1>
             <p className="text-center text-sm text-zinc-500 dark:text-zinc-400">{book?.author_name}</p>
 
-            {error && (
+            {(error || srcError) && (
               <p className="mt-3 rounded bg-red-50 px-3 py-2 text-center text-sm text-red-700">
-                {error}
+                {error || srcError}
               </p>
             )}
 
@@ -170,7 +171,7 @@ export default function AudioPlayer({ bookId }: { bookId: number }) {
 
         <audio
           ref={audioRef}
-          src={src}
+          src={src ?? undefined}
           preload="metadata"
           onLoadedMetadata={onLoadedMetadata}
           onTimeUpdate={(e) => setCurrent(e.currentTarget.currentTime)}

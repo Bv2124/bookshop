@@ -1,13 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { mediaUrl } from "@/lib/api";
+import { useMediaSrc } from "@/lib/useMediaSrc";
 import { youtubeEmbedUrl } from "@/lib/youtube";
 
 /**
  * A compact inline video player for the book detail page (owners only).
  * YouTube links play in an embedded iframe; otherwise we use the external URL
- * directly, or the protected token-streamed endpoint for uploaded files.
+ * directly, or the ticketed streaming endpoint for uploaded files.
  */
 export default function InlineVideo({
   bookId,
@@ -20,7 +20,11 @@ export default function InlineVideo({
 }>) {
   const [error, setError] = useState(false);
   const ytEmbed = youtubeEmbedUrl(externalUrl);
-  const src = externalUrl ? externalUrl : mediaUrl(bookId, "video");
+  // Uploaded files stream through the ticketed endpoint; an external URL needs
+  // no credential. Called unconditionally (hook rules) but only enabled when we
+  // actually need a ticket.
+  const { src: ticketedSrc } = useMediaSrc(bookId, "video", !externalUrl);
+  const src = externalUrl || ticketedSrc;
 
   if (ytEmbed) {
     return (
@@ -44,7 +48,7 @@ export default function InlineVideo({
       <p className="mb-1 text-sm font-medium text-zinc-600 dark:text-zinc-400">Preview</p>
       <div className="overflow-hidden rounded-lg bg-black shadow-sm ring-1 ring-zinc-200">
         <video
-          src={src}
+          src={src ?? undefined}
           controls
           playsInline
           preload="metadata"

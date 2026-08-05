@@ -83,7 +83,11 @@ export default function RegisterPage() {
             value={form.email}
             onChange={(e) => set("email", e.target.value)}
             autoComplete="email"
+            required
           />
+          <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+            Required — it&apos;s the only way to reset your password.
+          </p>
           {fieldError("email") && (
             <p className="mt-1 text-sm text-red-600">{fieldError("email")}</p>
           )}

@@ -14,9 +14,9 @@ import {
   getProgress,
   listAnnotations,
   listBookmarks,
-  mediaUrl,
   saveProgress,
 } from "@/lib/api";
+import { useMediaSrc } from "@/lib/useMediaSrc";
 import type { Annotation, AnnotationColor, Bookmark, Book } from "@/lib/types";
 import { Spinner } from "./ui";
 
@@ -69,8 +69,11 @@ export default function PdfReader({ bookId }: { bookId: number }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const savedInitialPage = useRef(false);
 
-  // Stable file descriptor so react-pdf doesn't refetch on every render.
-  const file = useMemo(() => ({ url: mediaUrl(bookId, "pdf") }), [bookId]);
+  // Short-lived signed ticket instead of the account token (see useMediaSrc).
+  const { src: pdfSrc, error: srcError } = useMediaSrc(bookId, "pdf");
+  // Stable file descriptor so react-pdf doesn't refetch on every render. PDF.js
+  // reads the URL once at load time, so the first ticket is the only one needed.
+  const file = useMemo(() => (pdfSrc ? { url: pdfSrc } : null), [pdfSrc]);
 
   // Initial load: book metadata, saved progress, bookmarks, annotations.
   useEffect(() => {
@@ -272,7 +275,7 @@ export default function PdfReader({ bookId }: { bookId: number }) {
             loading={<div className="flex justify-center py-20 text-zinc-500 dark:text-zinc-400"><Spinner /></div>}
             error={
               <div className="py-20 text-center text-red-600">
-                {loadError ?? "Could not load this PDF."}
+                {loadError ?? srcError ?? "Could not load this PDF."}
                 <div className="mt-2 text-sm text-zinc-500 dark:text-zinc-400">
                   Make sure you own this book and a PDF has been uploaded.
                 </div>

@@ -55,16 +55,40 @@ class UserSerializer(serializers.ModelSerializer):
     """Public view of the logged-in user (returned by /auth/me/ and on login)."""
 
     is_staff = serializers.BooleanField(read_only=True)
+    is_superuser = serializers.BooleanField(read_only=True)
+    # Whether the CURRENT email address has been confirmed by code. Lets the UI
+    # nudge unverified users without the server refusing them anything.
+    email_verified = serializers.SerializerMethodField()
 
     class Meta:
         model = User
-        fields = ["id", "username", "email", "is_staff"]
+        fields = ["id", "username", "email", "is_staff", "is_superuser", "email_verified"]
+
+    def get_email_verified(self, obj) -> bool:
+        record = getattr(obj, "email_verification", None)
+        return bool(record and record.is_current_for(obj))
+
+
+def normalize_email(value: str) -> str:
+    """Lowercase + strip. Addresses are compared case-insensitively so
+    ``Alice@x.com`` and ``alice@x.com`` can't become two accounts."""
+    return (value or "").strip().lower()
+
+
+def email_taken(value: str, *, exclude_user=None) -> bool:
+    qs = User.objects.filter(email__iexact=value)
+    if exclude_user is not None:
+        qs = qs.exclude(pk=exclude_user.pk)
+    return qs.exists()
 
 
 class RegisterSerializer(serializers.ModelSerializer):
     # write_only: never echoed back in responses. Validated against Django's
     # configured password validators (min length, not-too-common, etc.).
     password = serializers.CharField(write_only=True, validators=[validate_password])
+    # Required now: password reset is email-based, so an account without an
+    # address is unrecoverable (audit M3/M6).
+    email = serializers.EmailField(required=True)
 
     class Meta:
         model = User
@@ -73,6 +97,17 @@ class RegisterSerializer(serializers.ModelSerializer):
     def validate_username(self, value):
         if User.objects.filter(username__iexact=value).exists():
             raise serializers.ValidationError("That username is already taken.")
+        return value
+
+    def validate_email(self, value):
+        # One account per address. Without this, two users could share an email
+        # and an email-based reset would be ambiguous — an account-takeover
+        # primitive (audit M6).
+        value = normalize_email(value)
+        if email_taken(value):
+            raise serializers.ValidationError(
+                "An account with that email address already exists."
+            )
         return value
 
     def create(self, validated_data):
@@ -85,6 +120,54 @@ class RegisterSerializer(serializers.ModelSerializer):
         # Issue the auth token immediately so the client can log in on signup.
         Token.objects.get_or_create(user=user)
         return user
+
+
+# ---- Email verification / password reset / password change ----------------
+
+class RequestEmailCodeSerializer(serializers.Serializer):
+    """Body for 'send me a code'. Empty for the signup flow (the caller is
+    authenticated); the reset flow supplies the address."""
+
+    email = serializers.EmailField(required=False, allow_blank=True)
+
+    def validate_email(self, value):
+        return normalize_email(value)
+
+
+class VerifyEmailSerializer(serializers.Serializer):
+    code = serializers.CharField(min_length=4, max_length=12, trim_whitespace=True)
+
+
+class PasswordResetConfirmSerializer(serializers.Serializer):
+    """Complete a reset: address + emailed code + the new password."""
+
+    email = serializers.EmailField()
+    code = serializers.CharField(min_length=4, max_length=12, trim_whitespace=True)
+    new_password = serializers.CharField(write_only=True, validators=[validate_password])
+
+    def validate_email(self, value):
+        return normalize_email(value)
+
+
+class PasswordChangeSerializer(serializers.Serializer):
+    """Change your own password while signed in. Requires the current password so
+    a stolen *token* alone can't lock the real owner out."""
+
+    current_password = serializers.CharField(write_only=True)
+    new_password = serializers.CharField(write_only=True, validators=[validate_password])
+
+    def validate_current_password(self, value):
+        user = self.context["request"].user
+        if not user.check_password(value):
+            raise serializers.ValidationError("That's not your current password.")
+        return value
+
+    def validate(self, attrs):
+        if attrs["current_password"] == attrs["new_password"]:
+            raise serializers.ValidationError(
+                {"new_password": "Choose a password you haven't used here before."}
+            )
+        return attrs
 
 
 # ---- Catalogue ------------------------------------------------------------
@@ -559,3 +642,13 @@ class AdminUserSerializer(serializers.ModelSerializer):
             "is_superuser",
             "purchase_count",
         ]
+
+    def validate_email(self, value):
+        # Same one-account-per-address rule as registration (audit M6) — an admin
+        # edit mustn't be able to create the duplicate that signup rejects.
+        value = normalize_email(value)
+        if value and email_taken(value, exclude_user=self.instance):
+            raise serializers.ValidationError(
+                "Another account already uses that email address."
+            )
+        return value

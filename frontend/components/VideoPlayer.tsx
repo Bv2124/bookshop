@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { getBook, getProgress, mediaUrl, saveProgress } from "@/lib/api";
+import { getBook, getProgress, saveProgress } from "@/lib/api";
+import { useMediaSrc } from "@/lib/useMediaSrc";
 import type { Book } from "@/lib/types";
 import { youtubeEmbedUrl } from "@/lib/youtube";
 import { Spinner } from "./ui";
@@ -19,9 +20,17 @@ export default function VideoPlayer({ bookId }: { bookId: number }) {
   const seekedToResume = useRef(false);
 
   // YouTube links play in an embedded iframe; external (CDN) videos play
-  // directly; uploaded/private videos stream through the token endpoint.
+  // directly; uploaded/private videos stream through the ticketed endpoint.
   const ytEmbed = youtubeEmbedUrl(book?.video_url);
-  const src = book?.video_url ? book.video_url : mediaUrl(bookId, "video");
+  const isExternal = Boolean(book?.video_url);
+  // Only mint a ticket for uploaded files — an external URL needs no credential.
+  // Gated on `ready` so we don't request one before we know which case this is.
+  const { src: ticketedSrc, error: srcError } = useMediaSrc(
+    bookId,
+    "video",
+    ready && !isExternal
+  );
+  const src = isExternal ? book?.video_url : ticketedSrc;
 
   useEffect(() => {
     getBook(bookId)
@@ -78,7 +87,7 @@ export default function VideoPlayer({ bookId }: { bookId: number }) {
         ) : (
           <video
             ref={videoRef}
-            src={src}
+            src={src ?? undefined}
             controls
             playsInline
             preload="metadata"
@@ -98,8 +107,10 @@ export default function VideoPlayer({ bookId }: { bookId: number }) {
         )}
       </div>
 
-      {error && (
-        <p className="mt-3 rounded bg-red-500/10 px-3 py-2 text-sm text-red-300">{error}</p>
+      {(error || srcError) && (
+        <p className="mt-3 rounded bg-red-500/10 px-3 py-2 text-sm text-red-300">
+          {error || srcError}
+        </p>
       )}
 
       <div className="mt-4">

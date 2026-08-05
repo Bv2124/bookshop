@@ -336,6 +336,31 @@ class EmailOTP(models.Model):
         return f"{self.get_purpose_display()} OTP for {self.user} ({'used' if self.consumed_at else 'active'})"
 
 
+class EmailVerification(models.Model):
+    """Records that a user proved control of an email address.
+
+    Stores the address that was verified (not just a boolean) so changing the
+    email invalidates the claim: ``is_current_for`` compares the stored value to
+    the user's live ``email``. Verification is *recorded, not enforced* — signup
+    still returns a working token — so introducing it doesn't lock out the
+    accounts that already exist.
+    """
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="email_verification",
+    )
+    email = models.EmailField()
+    verified_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"{self.email} verified for {self.user}"
+
+    def is_current_for(self, user) -> bool:
+        return bool(user.email) and self.email.lower() == user.email.lower()
+
+
 class Payment(models.Model):
     """A single payment attempt for a book or a collection, with a complete
     gateway audit trail.

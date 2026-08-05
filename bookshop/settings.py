@@ -119,11 +119,32 @@ REST_FRAMEWORK = {
 # rotates an expired token. Set DJANGO_TOKEN_TTL_DAYS=0 to disable expiry.
 TOKEN_TTL_SECONDS = int(os.environ.get("DJANGO_TOKEN_TTL_DAYS", "30")) * 86400
 
+# --- Protected-media tickets (see store/signing.py) ------------------------
+# <audio>/<video>/PDF.js can't send an Authorization header, so streaming URLs
+# carry a signed ticket in the query string instead. Keep this SHORT: it only
+# has to survive from "user clicks play" to "stream starts". Minutes, not days —
+# the whole point is that a ticket captured from a log or browser history is
+# already useless (and scoped to one book + medium anyway).
+MEDIA_TICKET_TTL_SECONDS = int(os.environ.get("DJANGO_MEDIA_TICKET_TTL_SECONDS", "300"))
+
+# --- Login brute-force lockout (see store/lockout.py) ----------------------
+# DRF's throttles are per-IP, which does nothing against a distributed attack on
+# ONE account. These add a per-account failure counter with a cooling-off period.
+LOGIN_MAX_FAILURES = int(os.environ.get("DJANGO_LOGIN_MAX_FAILURES", "10"))
+LOGIN_LOCKOUT_SECONDS = int(os.environ.get("DJANGO_LOGIN_LOCKOUT_SECONDS", "900"))
+
+# --- One-time codes for email verification / password reset ---------------
+OTP_TTL_SECONDS = int(os.environ.get("DJANGO_OTP_TTL_SECONDS", "600"))
+OTP_MAX_ATTEMPTS = int(os.environ.get("DJANGO_OTP_MAX_ATTEMPTS", "5"))
+# Minimum gap between OTP requests for the same user+purpose (anti-email-bomb).
+OTP_RESEND_SECONDS = int(os.environ.get("DJANGO_OTP_RESEND_SECONDS", "60"))
+
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
     # WhiteNoise serves the collected static files (Django admin CSS/JS, etc.)
-    # straight from the app in production — no separate static host required.
-    'whitenoise.middleware.WhiteNoiseMiddleware',
+    # AND public media (book covers) straight from the app in production — no
+    # separate static host required. See bookshop/whitenoise.py.
+    'bookshop.whitenoise.MediaWhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -267,6 +288,12 @@ STORAGES = {
 MEDIA_URL = os.environ.get("DJANGO_MEDIA_URL", "/media/")
 MEDIA_ROOT = BASE_DIR / 'media'
 
+# Public covers are served by WhiteNoise in production (see
+# bookshop/whitenoise.py) rather than Django's static.serve view, which the docs
+# describe as unsuitable for production — audit L1. Covers keep their filenames
+# (no content hash), so cache for an hour rather than forever.
+WHITENOISE_MAX_AGE = int(os.environ.get("DJANGO_WHITENOISE_MAX_AGE", "3600"))
+
 # Protected media (purchased PDFs and audiobooks) lives OUTSIDE MEDIA_ROOT so it
 # is never served by the static media handler. It is only ever streamed through
 # the ownership-checked views in store/views.py.
@@ -307,6 +334,40 @@ PAYMENTS_BUSINESS_NAME = os.environ.get("PAYMENTS_BUSINESS_NAME", "Vaasi")
 # configured; it disables itself automatically once real keys exist. Set
 # PAYMENTS_DEV_CHECKOUT=False to force-disable even without keys.
 PAYMENTS_DEV_CHECKOUT = _env_optional_bool("PAYMENTS_DEV_CHECKOUT")
+
+
+# --- Email (verification codes + password reset) ---------------------------
+# Without DJANGO_EMAIL_HOST we use the console backend, which PRINTS the message
+# instead of sending it — fine for local dev, and it means the OTP flows work
+# out of the box. In production set the SMTP vars or the codes go nowhere.
+if os.environ.get("DJANGO_EMAIL_HOST", "").strip():
+    EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+    EMAIL_HOST = os.environ["DJANGO_EMAIL_HOST"].strip()
+    EMAIL_PORT = int(os.environ.get("DJANGO_EMAIL_PORT", "587"))
+    EMAIL_HOST_USER = os.environ.get("DJANGO_EMAIL_HOST_USER", "")
+    EMAIL_HOST_PASSWORD = os.environ.get("DJANGO_EMAIL_HOST_PASSWORD", "")
+    EMAIL_USE_TLS = _env_bool("DJANGO_EMAIL_USE_TLS", True)
+    EMAIL_USE_SSL = _env_bool("DJANGO_EMAIL_USE_SSL", False)
+else:
+    EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+
+DEFAULT_FROM_EMAIL = os.environ.get("DJANGO_DEFAULT_FROM_EMAIL", "no-reply@vaasi.local")
+EMAIL_TIMEOUT = 15
+
+
+# --- Image decoding limits -------------------------------------------------
+# Pillow decodes uploaded covers during ImageField validation. Its default
+# ceiling (~89 MP) still lets a small "decompression bomb" PNG expand into
+# hundreds of MB of RAM, so we cap it far lower — a book cover is never this
+# big. (Audit L4.)
+try:
+    from PIL import Image as _PILImage
+
+    _PILImage.MAX_IMAGE_PIXELS = int(
+        os.environ.get("DJANGO_MAX_IMAGE_PIXELS", str(40_000_000))
+    )
+except Exception:  # pragma: no cover - Pillow always present in practice
+    pass
 
 
 # --- Logging ---------------------------------------------------------------

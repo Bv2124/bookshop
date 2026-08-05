@@ -223,18 +223,29 @@ npm run lint       # eslint
 
 All endpoints are under `/api/`. Authentication is **token-based**: send
 `Authorization: Token <key>` (the frontend stores the token in `localStorage`).
-HTML media elements and the PDF worker can't send that header, so streaming endpoints
-also accept a `?token=<key>` query parameter.
+
+HTML media elements and the PDF worker can't send that header, so streaming
+endpoints instead accept a `?ticket=<signed>` query parameter. Mint one with
+`POST /api/books/{id}/media-ticket/`. A ticket is scoped to a single book **and**
+medium and expires in minutes (`DJANGO_MEDIA_TICKET_TTL_SECONDS`), so one leaking
+into an access log or browser history is harmless. The raw account token is **not**
+accepted in the query string — see `store/signing.py`.
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
-| `POST` | `/api/auth/register/` | Create account → `{ token, user }` |
-| `POST` | `/api/auth/login/` | Log in → `{ token, user }` |
-| `GET`  | `/api/auth/me/` | Current user |
+| `POST` | `/api/auth/register/` | Create account (email required) → `{ token, user }`; mails a verification code |
+| `POST` | `/api/auth/login/` | Log in → `{ token, user }`. 429 when the account is locked out |
+| `GET`  | `/api/auth/me/` | Current user (incl. `email_verified`, `is_superuser`) |
 | `POST` | `/api/auth/logout/` | Invalidate the token |
+| `POST` | `/api/auth/email/send-code/` | Mail a fresh verification code (signed in) |
+| `POST` | `/api/auth/email/verify/` | Confirm your address with `{ code }` |
+| `POST` | `/api/auth/password/reset/` | Start a reset with `{ email }`. Response never reveals whether the account exists |
+| `POST` | `/api/auth/password/reset/confirm/` | Finish with `{ email, code, new_password }` |
+| `POST` | `/api/auth/password/change/` | `{ current_password, new_password }` (signed in) |
 | `GET`  | `/api/books/` | Catalogue (search, ordering, paginated 20/page) |
 | `GET`  | `/api/books/{id}/` | Book detail + reviews |
 | `GET/PUT` | `/api/books/{id}/progress/` | Read/save reading position (owners only) |
+| `POST` | `/api/books/{id}/media-ticket/` | Mint a short-lived streaming ticket (`{ kind }`) |
 | `GET`  | `/api/books/{id}/file/` | Stream the PDF (owners only) |
 | `GET`  | `/api/books/{id}/audio/` | Stream the audiobook (owners only, Range) |
 | `GET`  | `/api/books/{id}/video/` | Stream/redirect the video (owners only) |
@@ -264,7 +275,8 @@ also accept a `?token=<key>` query parameter.
 | `POST` | `/api/books/bulk/` | Create many books from metadata rows |
 | `GET`  | `/api/admin/youtube-info/?url=` | Preview a YouTube link (title, channel, thumb) |
 | `POST` | `/api/admin/import-youtube/` | Import video book(s) from YouTube link(s) |
-| `*`    | `/api/admin/users/` | List/search/update/delete users |
+| `GET`  | `/api/admin/users/` | List/search users (any staff) |
+| `PATCH`/`DELETE` | `/api/admin/users/{id}/` | Promote/(de)activate/delete — **superusers only** |
 
 Import [bookshop.postman_collection.json](bookshop.postman_collection.json) into Postman
 to try these interactively.
@@ -275,10 +287,37 @@ to try these interactively.
   authors (`IsAdminOrReadOnly`).
 - **Paid media** (PDF/audio/video) is streamed only to users with a `Purchase`. Staff
   implicitly own everything so admins can preview.
-- **Reading aids** (bookmarks, annotations, reviews) are scoped to the requesting user,
-  and you can only create them for — or review — a book you own.
+- **Reading aids** (bookmarks, annotations, reviews) are scoped to the requesting user.
+  You can only create them for — or review — a book you own, the book they point at is
+  re-checked on every update, and you can only edit or delete **your own** review
+  (staff may moderate any).
 - Paid file URLs are **never serialized**; reading happens only through the streaming
-  endpoints.
+  endpoints, and only with a scoped, short-lived ticket or a valid auth header.
+- **Draft** (unpublished) books and collections are hidden from the catalogue *and*
+  cannot be checked out or streamed by non-staff — an id guess doesn't buy early access.
+- **Two admin tiers.** `is_staff` manages the catalogue and can *view* the user list.
+  Only `is_superuser` can promote, deactivate, or delete accounts, so a compromised
+  editor account can't escalate to full control.
+- A **deactivated account authenticates nowhere** — header auth and media tickets both
+  refuse it.
+
+### Brute-force and account-recovery defences
+
+- Two independent rate limits on sign-in: DRF's per-**IP** throttle
+  (`DJANGO_THROTTLE_AUTH`, default 30/min) and a per-**account** lockout
+  (`DJANGO_LOGIN_MAX_FAILURES`, default 10 → locked for 15 min). The second is what
+  stops a distributed attack on one account, which a per-IP limit can't see.
+- Both keep their counters in the **cache**. With the default per-process
+  `LocMemCache` each worker counts separately, so set `DJANGO_REDIS_URL` in production
+  or the real limits are `configured x worker count`.
+- Password reset is by emailed 6-digit code. The code is **never stored** — only a
+  salted hash — and is bounded by a short expiry, an attempt cap
+  (`DJANGO_OTP_MAX_ATTEMPTS`), and single use. Requesting a reset returns the same
+  response for registered and unregistered addresses.
+- Changing or resetting a password **deletes the auth token**, so a session stolen
+  beforehand doesn't survive the change.
+- One account per email address (enforced case-insensitively at registration and in the
+  admin console), because an ambiguous address makes email-based reset a takeover path.
 
 ---
 
