@@ -1,5 +1,5 @@
 Django==6.0.7
-djangorestframework==3.17.1
+djangorestframework==3.18.3
 Pillow>=12.3.0
 
 # --- Production / deployment ---
