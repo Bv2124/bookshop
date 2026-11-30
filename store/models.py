@@ -1,12 +1,49 @@
+import os
+from pathlib import Path
+
 from django.conf import settings
 from django.core.files.storage import FileSystemStorage
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
+from django.db.models import Q
+from django.utils.deconstruct import deconstructible
+from django.utils.functional import cached_property
 from django.utils.text import slugify
+
+
+@deconstructible
+class ProtectedStorage(FileSystemStorage):
+    """FileSystemStorage rooted at ``settings.PROTECTED_MEDIA_ROOT``.
+
+    Takes NO constructor arguments on purpose: ``@deconstructible`` then
+    serialises it into migrations as ``store.models.ProtectedStorage()`` instead
+    of baking one developer's absolute path into the migration files (and the
+    root is read lazily, so ``override_settings(PROTECTED_MEDIA_ROOT=...)``
+    works in tests).
+    """
+
+    def __init__(self):
+        super().__init__()
+
+    @cached_property
+    def base_location(self):
+        return Path(settings.PROTECTED_MEDIA_ROOT)
+
+    @cached_property
+    def location(self):
+        return os.path.abspath(self.base_location)
+
+    def _clear_cached_properties(self, setting, **kwargs):
+        if setting == "PROTECTED_MEDIA_ROOT":
+            self.__dict__.pop("base_location", None)
+            self.__dict__.pop("location", None)
+        super()._clear_cached_properties(setting, **kwargs)
+
 
 # Paid content (PDFs and audiobooks) is stored here, OUTSIDE MEDIA_ROOT, so it
 # is never reachable via the public /media/ URL — only through the
 # ownership-checked streaming views.
-protected_storage = FileSystemStorage(location=settings.PROTECTED_MEDIA_ROOT)
+protected_storage = ProtectedStorage()
 
 # All money columns use this size. 10 digits with 2 decimals stores up to
 # 99,999,999.99 — comfortably more than any single book/bundle price in INR
@@ -27,14 +64,20 @@ class Author(models.Model):
 class Book(models.Model):
     title = models.CharField(max_length=200)
     # Price in the store currency (INR by default — see settings.PAYMENTS_CURRENCY).
+    # 0 means "free": checkout grants it without a gateway (see commerce.py).
     price = models.DecimalField(
-        max_digits=MONEY_MAX_DIGITS, decimal_places=MONEY_DECIMAL_PLACES
+        max_digits=MONEY_MAX_DIGITS,
+        decimal_places=MONEY_DECIMAL_PLACES,
+        validators=[MinValueValidator(0)],
     )
     published = models.DateField()
+    # When False the book stays visible but can't be bought (checkout refuses).
     in_stock = models.BooleanField(default=True)
+    # PROTECT: deleting an author must never wipe their catalogue (and every
+    # purchase of it) — reassign or delete the books first.
     author = models.ForeignKey(
         Author,
-        on_delete=models.CASCADE,
+        on_delete=models.PROTECT,
         related_name="books",
     )
 
@@ -86,8 +129,9 @@ class Purchase(models.Model):
         on_delete=models.CASCADE,
         related_name="purchases",
     )
+    # PROTECT: a book someone paid for can be unpublished, never deleted.
     book = models.ForeignKey(
-        Book, on_delete=models.CASCADE, related_name="purchases"
+        Book, on_delete=models.PROTECT, related_name="purchases"
     )
     price_paid = models.DecimalField(
         max_digits=MONEY_MAX_DIGITS, decimal_places=MONEY_DECIMAL_PLACES
@@ -199,7 +243,10 @@ class Collection(models.Model):
     tagline = models.CharField(max_length=240, blank=True, default="")
     # Price to buy the WHOLE collection at once (0 = not sold as a bundle).
     price = models.DecimalField(
-        max_digits=MONEY_MAX_DIGITS, decimal_places=MONEY_DECIMAL_PLACES, default=0
+        max_digits=MONEY_MAX_DIGITS,
+        decimal_places=MONEY_DECIMAL_PLACES,
+        default=0,
+        validators=[MinValueValidator(0)],
     )
     # When True, every book in the collection is free to read for signed-in users.
     is_open = models.BooleanField(default=False)
@@ -266,8 +313,9 @@ class CollectionPurchase(models.Model):
         on_delete=models.CASCADE,
         related_name="collection_purchases",
     )
+    # PROTECT: a bundle someone paid for can be unpublished, never deleted.
     collection = models.ForeignKey(
-        Collection, on_delete=models.CASCADE, related_name="purchases"
+        Collection, on_delete=models.PROTECT, related_name="purchases"
     )
     price_paid = models.DecimalField(
         max_digits=MONEY_MAX_DIGITS, decimal_places=MONEY_DECIMAL_PLACES
@@ -291,13 +339,23 @@ class Review(models.Model):
     book = models.ForeignKey(
         Book, on_delete=models.CASCADE, related_name="reviews"
     )
-    rating = models.PositiveSmallIntegerField()  # 1–5, validated in the serializer
+    # 1–5. Bounded on the model (and by a DB constraint) so the admin / shell
+    # can't skew average_rating, not just the API serializer.
+    rating = models.PositiveSmallIntegerField(
+        validators=[MinValueValidator(1), MaxValueValidator(5)]
+    )
     comment = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         unique_together = ("user", "book")
         ordering = ["-created_at"]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(rating__gte=1, rating__lte=5),
+                name="review_rating_1_to_5",
+            ),
+        ]
 
     def __str__(self):
         return f"{self.rating}★ by {self.user} on {self.book}"
@@ -312,8 +370,11 @@ class Payment(models.Model):
         CREATED  -- checkout started; a gateway order exists, nothing charged yet
           │
           ├──▶ PAID      -- signature/webhook verified; ownership granted
-          ├──▶ FAILED    -- gateway reported failure or verification failed
-          └──▶ REFUNDED  -- (manual/ops) money returned
+          │      └──▶ REFUNDED -- money returned (refund.processed webhook / ops)
+          └──▶ FAILED    -- gateway reported failure or verification failed
+
+    Free items (price 0) skip the gateway entirely: the row is created PAID with
+    ``gateway=FREE`` and ``amount=0`` so the library/receipts stay uniform.
 
     The ``amount`` is recorded server-side from the catalogue price at checkout
     time, so it is the authoritative record of what the user was charged even if
@@ -337,10 +398,15 @@ class Payment(models.Model):
         # see payments.dev_checkout_allowed). Kept distinct so reports can
         # exclude non-real money trivially.
         DEV = "dev", "Developer (no real charge)"
+        # "free" = a ₹0 item granted at checkout without any gateway. Also
+        # excluded from revenue reports.
+        FREE = "free", "Free (no charge)"
 
+    # PROTECT: payments are the money audit trail (order ids, amounts,
+    # signatures) — deactivate a user with order history instead of deleting.
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
-        on_delete=models.CASCADE,
+        on_delete=models.PROTECT,
         related_name="payments",
     )
     kind = models.CharField(max_length=20, choices=Kind.choices)

@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { getFeaturedCollections } from "@/lib/api";
 import type { Collection } from "@/lib/types";
-import { formatPrice } from "@/lib/format";
+import { priceLabel } from "@/lib/format";
 import { isYouTube, youtubeId } from "@/lib/youtube";
 
 /* eslint-disable @next/next/no-img-element */
@@ -47,11 +47,34 @@ function SlideMedia({ c, active }: { c: Collection; active: boolean }) {
   return <div className="absolute inset-0 bg-gradient-to-br from-indigo-600 via-purple-600 to-fuchsia-700" />;
 }
 
+const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
+
+function subscribeReducedMotion(onChange: () => void) {
+  const mq = window.matchMedia(REDUCED_MOTION);
+  mq.addEventListener("change", onChange);
+  return () => mq.removeEventListener("change", onChange);
+}
+
+/** Live prefers-reduced-motion flag (false during SSR). */
+function usePrefersReducedMotion(): boolean {
+  return useSyncExternalStore(
+    subscribeReducedMotion,
+    () => window.matchMedia(REDUCED_MOTION).matches,
+    () => false
+  );
+}
+
 export default function CollectionBrochure() {
   const [items, setItems] = useState<Collection[]>([]);
   const [idx, setIdx] = useState(0);
-  const [paused, setPaused] = useState(false);
-  const [muted, setMuted] = useState(true);
+  // Hover/focus inside the brochure pauses rotation for as long as it lasts.
+  const [hovering, setHovering] = useState(false);
+  // The viewer's explicit Pause/Play choice; null = follow prefers-reduced-motion.
+  const [rotationChoice, setRotationChoice] = useState<boolean | null>(null);
+  const [audioPlaying, setAudioPlaying] = useState(false);
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const reducedMotion = usePrefersReducedMotion();
+  const autoRotate = rotationChoice ?? !reducedMotion;
 
   useEffect(() => {
     getFeaturedCollections()
@@ -60,21 +83,54 @@ export default function CollectionBrochure() {
   }, []);
 
   useEffect(() => {
-    if (paused || items.length <= 1) return;
+    // Promo audio belongs to its slide, so rotation also holds while it plays.
+    if (!autoRotate || hovering || audioPlaying || items.length <= 1) return;
     const t = setInterval(() => setIdx((i) => (i + 1) % items.length), 6500);
     return () => clearInterval(t);
-  }, [paused, items.length]);
+  }, [autoRotate, hovering, audioPlaying, items.length]);
 
   if (items.length === 0) return null;
   const active = items[idx];
-  const go = (n: number) => setIdx((n + items.length) % items.length);
   const audioSrc = active.promo_audio;
+
+  function stopAudio() {
+    audioRef.current?.pause();
+    setAudioPlaying(false);
+  }
+
+  function go(n: number) {
+    // Changing slide swaps the clip; stop rather than auto-play the next one.
+    stopAudio();
+    setIdx((n + items.length) % items.length);
+  }
+
+  /** Driven through the element (FE-20): toggling autoPlay/muted props does
+   *  not start a stopped <audio>, and play() must run inside the click. */
+  function toggleAudio() {
+    const el = audioRef.current;
+    if (!el) return;
+    if (audioPlaying) {
+      stopAudio();
+      return;
+    }
+    setAudioPlaying(true);
+    el.play().catch(() => {
+      // Blocked or failed to load: just show the button as stopped again.
+      setAudioPlaying(false);
+    });
+  }
 
   return (
     <section
       className="relative"
-      onMouseEnter={() => setPaused(true)}
-      onMouseLeave={() => setPaused(false)}
+      aria-roledescription="carousel"
+      aria-label="Featured collections"
+      onMouseEnter={() => setHovering(true)}
+      onMouseLeave={() => setHovering(false)}
+      onFocus={() => setHovering(true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setHovering(false);
+      }}
     >
       <div className="relative aspect-[16/10] overflow-hidden rounded-3xl ring-1 ring-white/10 sm:aspect-[21/9]">
         {/* Slides (crossfade) */}
@@ -111,18 +167,22 @@ export default function CollectionBrochure() {
             </Link>
             <span className="text-sm font-medium text-zinc-300">
               {active.book_count} books
+              {/* A ₹0 collection that isn't open isn't sold as a bundle: no price. */}
               {active.is_open
                 ? " · Free"
                 : Number(active.price) > 0
-                  ? ` · ${formatPrice(active.price)}`
+                  ? ` · ${priceLabel(active.price)}`
                   : ""}
             </span>
             {audioSrc && (
               <button
-                onClick={() => setMuted((m) => !m)}
+                type="button"
+                onClick={toggleAudio}
+                aria-pressed={audioPlaying}
                 className="rounded-full border border-white/30 px-3 py-1.5 text-xs font-medium text-white hover:bg-white/10"
               >
-                {muted ? "🔊 Play promo audio" : "🔇 Mute"}
+                <span aria-hidden>{audioPlaying ? "🔇" : "🔊"}</span>{" "}
+                {audioPlaying ? "Stop promo audio" : "Play promo audio"}
               </button>
             )}
           </div>
@@ -148,14 +208,25 @@ export default function CollectionBrochure() {
           </>
         )}
 
-        {/* Dots */}
+        {/* Rotation control + dots */}
         {items.length > 1 && (
-          <div className="absolute bottom-4 right-5 flex gap-1.5">
+          <div className="absolute right-5 top-4 flex items-center gap-1.5 sm:bottom-4 sm:top-auto">
+            <button
+              type="button"
+              onClick={() => setRotationChoice(!autoRotate)}
+              aria-pressed={!autoRotate}
+              className="mr-1.5 rounded-full bg-black/40 px-2.5 py-1 text-xs font-medium text-white backdrop-blur hover:bg-black/60"
+            >
+              <span aria-hidden>{autoRotate ? "❚❚ Pause" : "▶ Play"}</span>
+              <span className="sr-only">Pause slideshow</span>
+            </button>
             {items.map((c, i) => (
               <button
                 key={c.id}
+                type="button"
                 aria-label={`Go to slide ${i + 1}`}
-                onClick={() => setIdx(i)}
+                aria-current={i === idx ? "true" : undefined}
+                onClick={() => go(i)}
                 className={`h-1.5 rounded-full transition-all ${
                   i === idx ? "w-6 bg-white" : "w-1.5 bg-white/50 hover:bg-white/80"
                 }`}
@@ -165,9 +236,16 @@ export default function CollectionBrochure() {
         )}
       </div>
 
-      {/* Hidden audio element for the optional promo clip */}
+      {/* Hidden audio element for the optional promo clip (played via the ref) */}
       {audioSrc && (
-        <audio src={audioSrc} autoPlay={!muted} muted={muted} loop key={audioSrc} />
+        <audio
+          ref={audioRef}
+          src={audioSrc}
+          loop
+          preload="none"
+          key={audioSrc}
+          onPause={() => setAudioPlaying(false)}
+        />
       )}
     </section>
   );

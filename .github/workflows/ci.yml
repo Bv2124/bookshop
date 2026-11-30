@@ -37,6 +37,14 @@ jobs:
           DJANGO_ALLOWED_HOSTS: "localhost,testserver"
         run: python manage.py check --deploy
 
+      # Fails when a model change has no migration (a machine-specific storage
+      # path once hid in the migrations — audit finding OPS-1).
+      - name: Migrations are up to date
+        env:
+          DJANGO_DEBUG: "True"
+          DJANGO_SECRET_KEY: "ci-only-ephemeral-key-not-used-anywhere-real"
+        run: python manage.py makemigrations --check --dry-run
+
       - name: Run test suite
         env:
           DJANGO_DEBUG: "True"
@@ -89,10 +97,13 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
-      # Informational: surfaces lint issues without blocking the build gate.
+      # Blocking: lint is clean, keep it that way.
       - name: Lint
         run: npm run lint
-        continue-on-error: true
+
+      # `--if-present` so the step is a no-op until a "test" script exists.
+      - name: Unit tests
+        run: npm test --if-present
 
       # The real gate: `next build` type-checks with tsc and compiles every
       # route, so a breaking React/TypeScript/Tailwind bump fails here.

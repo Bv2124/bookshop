@@ -2,11 +2,17 @@ import os
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import transaction
 from django.db.models import Avg
+from django.utils.text import slugify
 from rest_framework import serializers
 from rest_framework.authtoken.models import Token
+from rest_framework.validators import UniqueTogetherValidator
 
 from .models import (
+    MONEY_DECIMAL_PLACES,
+    MONEY_MAX_DIGITS,
     Annotation,
     Author,
     Book,
@@ -21,6 +27,15 @@ from .models import (
 )
 
 User = get_user_model()
+
+# Upper bound on one YouTube import request so it can't tie up a worker with
+# unbounded network work (audit M3). Lives here because the request serializer
+# enforces it; views.py re-exports it.
+MAX_YOUTUBE_IMPORT_URLS = 50
+
+# /collections/featured/ and /collections/mine/ are router actions, so a
+# collection with one of these slugs could never be reached (ROB-5).
+RESERVED_COLLECTION_SLUGS = {"featured", "mine"}
 
 
 # ---- Upload validation ----------------------------------------------------
@@ -62,9 +77,9 @@ class UserSerializer(serializers.ModelSerializer):
 
 
 class RegisterSerializer(serializers.ModelSerializer):
-    # write_only: never echoed back in responses. Validated against Django's
-    # configured password validators (min length, not-too-common, etc.).
-    password = serializers.CharField(write_only=True, validators=[validate_password])
+    # write_only: never echoed back in responses. Checked against Django's
+    # password validators in validate() (needs the username/e-mail too).
+    password = serializers.CharField(write_only=True)
 
     class Meta:
         model = User
@@ -74,6 +89,25 @@ class RegisterSerializer(serializers.ModelSerializer):
         if User.objects.filter(username__iexact=value).exists():
             raise serializers.ValidationError("That username is already taken.")
         return value
+
+    def validate_email(self, value):
+        # Optional, but unique when given — the future password-reset and
+        # verification flows key on it (UX-6).
+        value = (value or "").strip().lower()
+        if value and User.objects.filter(email__iexact=value).exists():
+            raise serializers.ValidationError("An account with that e-mail already exists.")
+        return value
+
+    def validate(self, attrs):
+        # Run the validators against an unsaved user so
+        # UserAttributeSimilarityValidator can compare with username/e-mail
+        # (SEC-7); a field-level validator never sees them.
+        candidate = User(username=attrs.get("username", ""), email=attrs.get("email", ""))
+        try:
+            validate_password(attrs["password"], user=candidate)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError({"password": exc.messages})
+        return attrs
 
     def create(self, validated_data):
         # create_user hashes the password (never store it in plain text).
@@ -128,6 +162,9 @@ class BookListSerializer(serializers.ModelSerializer):
         ratings = self.context.get("ratings_by_book")
         if ratings is not None:
             return ratings.get(obj.id)
+        # BookViewSet annotates avg_rating, so a detail read needs no query.
+        if hasattr(obj, "avg_rating"):
+            return round(obj.avg_rating, 1) if obj.avg_rating is not None else None
         agg = obj.reviews.aggregate(avg=Avg("rating"))
         return round(agg["avg"], 1) if agg["avg"] is not None else None
 
@@ -161,8 +198,12 @@ class BookWriteSerializer(serializers.ModelSerializer):
         queryset=Author.objects.all(), required=False
     )
     author_name = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    # 0 = free (granted at checkout); negative prices are meaningless (DATA-3).
+    price = serializers.DecimalField(
+        max_digits=MONEY_MAX_DIGITS, decimal_places=MONEY_DECIMAL_PLACES, min_value=0
+    )
 
-    pdf_file = serializers.FileField(write_only=True, required=False, allow_null=True)
+    pdf_file =serializers.FileField(write_only=True, required=False, allow_null=True)
     audio_file = serializers.FileField(write_only=True, required=False, allow_null=True)
     video_file = serializers.FileField(write_only=True, required=False, allow_null=True)
 
@@ -192,7 +233,12 @@ class BookWriteSerializer(serializers.ModelSerializer):
         # Resolve author-by-name into a real Author (creating it if needed).
         name = (attrs.pop("author_name", "") or "").strip()
         if name and not attrs.get("author"):
-            attrs["author"], _ = Author.objects.get_or_create(name=name)
+            # Author.name isn't unique, so get_or_create could raise
+            # MultipleObjectsReturned (ROB-6): reuse the oldest match instead.
+            attrs["author"] = (
+                Author.objects.filter(name__iexact=name).order_by("id").first()
+                or Author.objects.create(name=name)
+            )
         # An author is mandatory only when creating.
         if self.instance is None and not attrs.get("author"):
             raise serializers.ValidationError(
@@ -214,23 +260,22 @@ class BookWriteSerializer(serializers.ModelSerializer):
 
 
 class BookDetailSerializer(BookListSerializer):
-    """Same shape as the list serializer, plus the reviews for the detail page.
+    """Same shape as the list serializer, plus the owner-only video URL.
+
+    Reviews are NOT embedded (PERF-3): the detail page fetches
+    /reviews/?book=<id> itself, so the payload stays small.
 
     NOTE: pdf_file / audio_file URLs are deliberately NOT exposed anywhere.
     Reading happens only through the ownership-checked streaming endpoints.
     """
 
-    reviews = serializers.SerializerMethodField()
     # The external video URL, exposed ONLY to owners/staff so the player can
     # point <video> straight at the CDN (avoids redirect quirks in media
     # elements). Empty for non-owners and for uploaded/private video files.
     video_url = serializers.SerializerMethodField()
 
     class Meta(BookListSerializer.Meta):
-        fields = BookListSerializer.Meta.fields + ["reviews", "video_url"]
-
-    def get_reviews(self, obj):
-        return ReviewSerializer(obj.reviews.all(), many=True).data
+        fields = BookListSerializer.Meta.fields + ["video_url"]
 
     def get_video_url(self, obj) -> str:
         if not obj.video_url:
@@ -254,6 +299,12 @@ class PurchaseSerializer(serializers.ModelSerializer):
 
 
 class ReadingProgressSerializer(serializers.ModelSerializer):
+    # Bounded so a buggy/hostile client can't store 150% or page 0 (DATA-1).
+    percent = serializers.FloatField(min_value=0, max_value=100, required=False)
+    last_page = serializers.IntegerField(min_value=1, required=False)
+    audio_position = serializers.FloatField(min_value=0, required=False)
+    video_position = serializers.FloatField(min_value=0, required=False)
+
     class Meta:
         model = ReadingProgress
         fields = [
@@ -267,11 +318,17 @@ class ReadingProgressSerializer(serializers.ModelSerializer):
 
 
 class LibraryEntrySerializer(serializers.Serializer):
-    """A book the user owns, paired with their progress, for the library view."""
+    """A book the user can read, paired with their progress, for the library view.
+
+    ``source`` says how it got there: "purchase" (bought, incl. ₹0 grants),
+    "collection" (in a bundle they bought) or "free" (in an open collection).
+    ``purchased_at`` is when that source made it available.
+    """
 
     book = BookListSerializer()
     progress = ReadingProgressSerializer(allow_null=True)
     purchased_at = serializers.DateTimeField()
+    source = serializers.CharField()
 
 
 # ---- Reading aids ---------------------------------------------------------
@@ -292,11 +349,22 @@ class AnnotationSerializer(serializers.ModelSerializer):
 
 class ReviewSerializer(serializers.ModelSerializer):
     username = serializers.CharField(source="user.username", read_only=True)
+    # Hidden (never read from the request) so the unique (user, book) rule
+    # can be validated up front: a second review is a 400, not an
+    # IntegrityError 500 (ROB-1).
+    user = serializers.HiddenField(default=serializers.CurrentUserDefault())
 
     class Meta:
         model = Review
-        fields = ["id", "book", "username", "rating", "comment", "created_at"]
+        fields = ["id", "book", "user", "username", "rating", "comment", "created_at"]
         read_only_fields = ["created_at", "username"]
+        validators = [
+            UniqueTogetherValidator(
+                queryset=Review.objects.all(),
+                fields=["user", "book"],
+                message="You've already reviewed this book — edit your existing review instead.",
+            )
+        ]
 
     def validate_rating(self, value):
         if not 1 <= value <= 5:
@@ -307,11 +375,17 @@ class ReviewSerializer(serializers.ModelSerializer):
 # ---- Authors (unchanged shape) --------------------------------------------
 
 class AuthorSerializer(serializers.ModelSerializer):
-    books = BookListSerializer(many=True, read_only=True)
+    # A method field so the books come from the view's prefetch (published
+    # only for non-staff — SEC-2) and share its bulk ratings/ownership context
+    # (no per-book queries — PERF-2).
+    books = serializers.SerializerMethodField()
 
     class Meta:
         model = Author
         fields = ["id", "name", "bio", "books"]
+
+    def get_books(self, obj):
+        return BookListSerializer(obj.books.all(), many=True, context=self.context).data
 
 
 # ---- Collections ----------------------------------------------------------
@@ -432,11 +506,28 @@ class CollectionDetailSerializer(CollectionListSerializer):
         return BookListSerializer(books, many=True, context=ctx).data
 
 
+class _BookIdListField(serializers.ListField):
+    """book_ids that also works from a multipart form: the admin form sends a
+    single empty ``book_ids`` value to mean "no books" (UX-5)."""
+
+    def to_internal_value(self, data):
+        if isinstance(data, list) and data == [""]:
+            return []
+        return super().to_internal_value(data)
+
+
 class CollectionWriteSerializer(serializers.ModelSerializer):
     """Admin create/update, including the ordered set of books via book_ids."""
 
-    book_ids = serializers.ListField(
+    book_ids = _BookIdListField(
         child=serializers.IntegerField(), write_only=True, required=False
+    )
+    # 0 = not sold as a bundle; negative prices are meaningless (DATA-3).
+    price = serializers.DecimalField(
+        max_digits=MONEY_MAX_DIGITS,
+        decimal_places=MONEY_DECIMAL_PLACES,
+        min_value=0,
+        required=False,
     )
 
     class Meta:
@@ -469,31 +560,67 @@ class CollectionWriteSerializer(serializers.ModelSerializer):
     def validate_promo_audio(self, v):
         return _validate_upload(v, "audio")
 
+    def validate_slug(self, value):
+        if value and value.lower() in RESERVED_COLLECTION_SLUGS:
+            raise serializers.ValidationError(
+                f"'{value}' is reserved — choose a different slug."
+            )
+        return value
+
+    def validate_book_ids(self, value):
+        # De-duplicate (keeping the first position) — a repeated id would
+        # violate CollectionItem's unique (collection, book) (ROB-4).
+        ordered = list(dict.fromkeys(value))
+        known = set(Book.objects.filter(id__in=ordered).values_list("id", flat=True))
+        unknown = [bid for bid in ordered if bid not in known]
+        if unknown:
+            raise serializers.ValidationError(
+                f"Unknown book id(s): {', '.join(str(b) for b in unknown)}."
+            )
+        return ordered
+
+    def validate(self, attrs):
+        # A blank slug is generated from the title on save; steer a title like
+        # "Featured" away from a reserved slug (ROB-5).
+        if not attrs.get("slug") and (self.instance is None or "slug" in attrs):
+            base = slugify(attrs.get("title") or getattr(self.instance, "title", ""))
+            if base in RESERVED_COLLECTION_SLUGS:
+                slug, n = f"{base}-collection", 2
+                while Collection.objects.exclude(
+                    pk=getattr(self.instance, "pk", None)
+                ).filter(slug=slug).exists():
+                    slug = f"{base}-collection-{n}"
+                    n += 1
+                attrs["slug"] = slug
+        return attrs
+
     def _set_books(self, collection, book_ids):
-        # Preserve the given order, silently dropping ids that don't exist.
-        valid = set(
-            Book.objects.filter(id__in=book_ids).values_list("id", flat=True)
-        )
-        ordered = [bid for bid in book_ids if bid in valid]
+        # Ids are validated and de-duplicated in validate_book_ids; keep order.
         collection.items.all().delete()
         CollectionItem.objects.bulk_create(
             [
                 CollectionItem(collection=collection, book_id=bid, position=i)
-                for i, bid in enumerate(ordered)
+                for i, bid in enumerate(book_ids)
             ]
         )
 
     def create(self, validated_data):
         book_ids = validated_data.pop("book_ids", [])
-        collection = super().create(validated_data)
-        self._set_books(collection, book_ids)
+        # Atomic: a failure while writing items must not leave a half-built
+        # collection behind.
+        with transaction.atomic():
+            collection = super().create(validated_data)
+            self._set_books(collection, book_ids)
         return collection
 
     def update(self, instance, validated_data):
         book_ids = validated_data.pop("book_ids", None)
-        collection = super().update(instance, validated_data)
-        if book_ids is not None:
-            self._set_books(collection, book_ids)
+        # Atomic: never leave the collection emptied by a failed re-write of
+        # its items (ROB-4).
+        with transaction.atomic():
+            collection = super().update(instance, validated_data)
+            if book_ids is not None:
+                self._set_books(collection, book_ids)
         return collection
 
 
@@ -553,9 +680,48 @@ class AdminUserSerializer(serializers.ModelSerializer):
             "last_login",
             "purchase_count",
         ]
+        # username is read-only: renaming accounts from the console would
+        # bypass the case-insensitive uniqueness check done at signup.
         read_only_fields = [
+            "username",
             "date_joined",
             "last_login",
             "is_superuser",
             "purchase_count",
         ]
+
+
+# ---- Request bodies (validated before any work) ---------------------------
+
+class CheckoutRequestSerializer(serializers.Serializer):
+    """POST /payments/checkout/ body. Validating first turns junk like
+    ``book_id="abc"`` into a 400 instead of a 500 (ROB-3)."""
+
+    item_type = serializers.ChoiceField(choices=["book", "collection"])
+    book_id = serializers.IntegerField(required=False)
+    collection_slug = serializers.SlugField(required=False)
+
+    def validate(self, attrs):
+        if attrs["item_type"] == "book" and attrs.get("book_id") is None:
+            raise serializers.ValidationError({"book_id": "This field is required."})
+        if attrs["item_type"] == "collection" and not attrs.get("collection_slug"):
+            raise serializers.ValidationError({"collection_slug": "This field is required."})
+        return attrs
+
+
+class YouTubeImportRequestSerializer(serializers.Serializer):
+    """POST /admin/import-youtube/ body, validated before any network call so
+    a bad price can't reach Book(price=...) (ROB-7)."""
+
+    urls = serializers.ListField(
+        child=serializers.CharField(allow_blank=True),
+        allow_empty=False,
+        max_length=MAX_YOUTUBE_IMPORT_URLS,
+    )
+    price = serializers.DecimalField(
+        max_digits=MONEY_MAX_DIGITS,
+        decimal_places=MONEY_DECIMAL_PLACES,
+        min_value=0,
+        default=0,
+    )
+    is_published = serializers.BooleanField(default=True)

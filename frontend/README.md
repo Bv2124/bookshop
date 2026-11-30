@@ -45,6 +45,20 @@ Open <http://localhost:3000>.
 | `npm run build` | Production build + typecheck      |
 | `npm run start` | Serve the production build        |
 | `npm run lint`  | ESLint (flat config)              |
+| `npm test`      | Vitest unit tests for `lib/`      |
+
+Tests live in `lib/__tests__/` and run in Vitest's `node` environment (browser
+globals such as `window`/`localStorage` are stubbed per test — no jsdom).
+
+## Environment
+
+Optional `NEXT_PUBLIC_*` variables (set in `.env.local` or on Vercel; they are
+inlined at build time, so rebuild after changing them):
+
+| Variable                    | Purpose                                                              |
+| --------------------------- | -------------------------------------------------------------------- |
+| `NEXT_PUBLIC_SITE_URL`      | Public origin used as `metadataBase` for OG/Twitter images. Defaults to the current Vercel URL. |
+| `NEXT_PUBLIC_SUPPORT_EMAIL` | Customer support address for contact/refund links. Links are hidden when unset. |
 
 ## Pages
 
@@ -64,6 +78,9 @@ Open <http://localhost:3000>.
 lib/
 ├── api.ts        # typed fetch client, token storage, mediaUrl() helper
 ├── auth.tsx      # AuthProvider + useAuth() (token in localStorage)
+├── storage.ts    # safeStorage — localStorage that never throws
+├── navigation.ts # safeNext() — only same-origin ?next= redirects
+├── site.ts       # SITE_URL / SUPPORT_EMAIL from env
 └── types.ts      # Book, User, Progress, Bookmark, Annotation, Review …
 components/
 ├── PdfReader.tsx     # react-pdf reader (loaded client-only via dynamic ssr:false)

@@ -1,25 +1,27 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
-import { getBook, getProgress, mediaUrl, saveProgress } from "@/lib/api";
+import { getBook, mediaUrl } from "@/lib/api";
 import type { Book } from "@/lib/types";
+import { useMediaProgress } from "@/lib/useMediaProgress";
 import { youtubeEmbedUrl } from "@/lib/youtube";
 import { Spinner } from "./ui";
 
 export default function VideoPlayer({ bookId }: { bookId: number }) {
-  const videoRef = useRef<HTMLVideoElement>(null);
+  const { mediaRef: videoRef, mediaProps } = useMediaProgress<HTMLVideoElement>({
+    bookId,
+    field: "video_position",
+  });
   const [book, setBook] = useState<Book | null>(null);
-  const [duration, setDuration] = useState(0);
-  const [current, setCurrent] = useState(0);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const resumeAt = useRef(0);
-  const seekedToResume = useRef(false);
-
   // YouTube links play in an embedded iframe; external (CDN) videos play
   // directly; uploaded/private videos stream through the token endpoint.
+  // Progress is only tracked for the <video> paths: a plain YouTube embed
+  // can't report its position to the page (that needs the IFrame Player API),
+  // so imported YouTube videos never update video_position/percent.
   const ytEmbed = youtubeEmbedUrl(book?.video_url);
   const src = book?.video_url ? book.video_url : mediaUrl(bookId, "video");
 
@@ -28,33 +30,7 @@ export default function VideoPlayer({ bookId }: { bookId: number }) {
       .then(setBook)
       .catch(() => {})
       .finally(() => setReady(true));
-    getProgress(bookId)
-      .then((p) => {
-        resumeAt.current = p.video_position || 0;
-      })
-      .catch(() => {});
   }, [bookId]);
-
-  // Debounced progress save as playback advances.
-  useEffect(() => {
-    if (!ready || duration === 0) return;
-    const percent = Math.round((current / duration) * 100);
-    const t = setTimeout(() => {
-      saveProgress(bookId, { video_position: current, percent }).catch(() => {});
-    }, 1500);
-    return () => clearTimeout(t);
-  }, [current, duration, ready, bookId]);
-
-  const onLoadedMetadata = useCallback(() => {
-    const el = videoRef.current;
-    if (!el) return;
-    setError(null); // metadata loaded fine — clear any earlier transient error
-    setDuration(el.duration);
-    if (!seekedToResume.current && resumeAt.current > 0 && resumeAt.current < el.duration) {
-      el.currentTime = resumeAt.current;
-      seekedToResume.current = true;
-    }
-  }, []);
 
   return (
     <div className="mx-auto max-w-4xl px-4 py-6">
@@ -84,9 +60,12 @@ export default function VideoPlayer({ bookId }: { bookId: number }) {
             preload="metadata"
             poster={book?.cover_image ?? undefined}
             className="aspect-video w-full bg-black"
-            onLoadedMetadata={onLoadedMetadata}
+            {...mediaProps}
+            onLoadedMetadata={(e) => {
+              setError(null); // metadata loaded fine — clear any earlier transient error
+              mediaProps.onLoadedMetadata(e);
+            }}
             onCanPlay={() => setError(null)}
-            onTimeUpdate={(e) => setCurrent(e.currentTarget.currentTime)}
             onError={() =>
               setError(
                 "Could not load video. Make sure you own this book and a video was uploaded in a web-friendly format (MP4/H.264)."

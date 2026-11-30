@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import type { Collection } from "@/lib/types";
-import { formatPrice } from "@/lib/format";
+import { priceLabel } from "@/lib/format";
 import ProgressBar from "./ProgressBar";
+import { muted } from "./ui";
 
 /* eslint-disable @next/next/no-img-element */
 
@@ -11,19 +12,19 @@ function CoverStack({ collection }: { collection: Collection }) {
   const covers = collection.preview_covers.slice(0, 3);
   if (covers.length === 0) {
     return (
-      <div className="flex aspect-[16/10] items-center justify-center bg-gradient-to-br from-zinc-100 to-zinc-200 text-3xl">
+      <div className="flex aspect-[16/10] items-center justify-center bg-gradient-to-br from-zinc-100 to-zinc-200 text-3xl dark:from-zinc-800 dark:to-zinc-900" aria-hidden="true">
         📚
       </div>
     );
   }
   return (
-    <div className="flex aspect-[16/10] items-end justify-center gap-2 overflow-hidden bg-gradient-to-br from-zinc-50 to-zinc-200 px-4 pt-5">
+    <div className="flex aspect-[16/10] items-end justify-center gap-2 overflow-hidden bg-gradient-to-br from-zinc-50 to-zinc-200 px-4 pt-5 dark:from-zinc-800 dark:to-zinc-950">
       {covers.map((src, i) => (
         <img
           key={i}
           src={src}
           alt=""
-          className="h-[88%] w-1/4 rounded-t-md object-cover shadow-md ring-1 ring-black/5"
+          className="h-[88%] w-1/4 rounded-t-md object-cover shadow-md ring-1 ring-black/5 dark:ring-white/10"
           style={{ transform: `translateY(${i === 1 ? "-8px" : "0"})` }}
         />
       ))}
@@ -32,13 +33,19 @@ function CoverStack({ collection }: { collection: Collection }) {
 }
 
 /** Minimalist collection card for the /collections grid. */
+const GREEN_BADGE =
+  "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300";
+
 export default function CollectionCard({ collection }: { collection: Collection }) {
   const access = collection.is_open
-    ? { label: "Free", cls: "bg-emerald-100 text-emerald-700" }
+    ? { label: "Free", cls: GREEN_BADGE }
     : collection.is_owned
-      ? { label: "Owned", cls: "bg-emerald-100 text-emerald-700" }
+      ? { label: "Owned", cls: GREEN_BADGE }
       : Number(collection.price) > 0
-        ? { label: formatPrice(collection.price), cls: "bg-zinc-900 text-white" }
+        ? {
+            label: priceLabel(collection.price),
+            cls: "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900",
+          }
         : { label: "Browse", cls: "bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400" };
 
   return (
@@ -52,7 +59,7 @@ export default function CollectionCard({ collection }: { collection: Collection 
           {access.label}
         </span>
         {!collection.is_published && (
-          <span className="absolute left-3 top-3 rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-700">
+          <span className="absolute left-3 top-3 rounded-full bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
             Draft
           </span>
         )}
@@ -62,7 +69,7 @@ export default function CollectionCard({ collection }: { collection: Collection 
         <p className="mt-0.5 line-clamp-2 text-sm text-zinc-500 dark:text-zinc-400">
           {collection.tagline || collection.description || "A curated reading collection."}
         </p>
-        <p className="mt-2 text-xs font-medium text-zinc-400">
+        <p className={`mt-2 text-xs font-medium ${muted}`}>
           {collection.book_count} book{collection.book_count === 1 ? "" : "s"}
         </p>
 

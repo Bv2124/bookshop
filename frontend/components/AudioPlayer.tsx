@@ -1,14 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import {
-  getBook,
-  getProgress,
-  mediaUrl,
-  saveProgress,
-} from "@/lib/api";
+import { getBook, mediaUrl } from "@/lib/api";
 import type { Book } from "@/lib/types";
+import { useMediaProgress } from "@/lib/useMediaProgress";
 import BookCover from "./BookCover";
 import { Spinner } from "./ui";
 
@@ -22,55 +18,28 @@ function fmt(seconds: number): string {
 }
 
 export default function AudioPlayer({ bookId }: { bookId: number }) {
-  const audioRef = useRef<HTMLAudioElement>(null);
+  const {
+    mediaRef: audioRef,
+    duration,
+    progressLoaded: ready,
+    mediaProps,
+  } = useMediaProgress<HTMLAudioElement>({ bookId, field: "audio_position" });
   const [book, setBook] = useState<Book | null>(null);
-  const [duration, setDuration] = useState(0);
   const [current, setCurrent] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
-  const [ready, setReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  const resumeAt = useRef(0); // position to seek to once metadata loads
-  const seekedToResume = useRef(false);
 
   const src = useMemo(() => mediaUrl(bookId, "audio"), [bookId]);
 
   useEffect(() => {
     getBook(bookId).then(setBook).catch(() => {});
-    getProgress(bookId)
-      .then((p) => {
-        resumeAt.current = p.audio_position || 0;
-      })
-      .catch(() => {})
-      .finally(() => setReady(true));
   }, [bookId]);
-
-  // Debounced progress save as playback advances.
-  useEffect(() => {
-    if (!ready || duration === 0) return;
-    const percent = Math.round((current / duration) * 100);
-    const t = setTimeout(() => {
-      saveProgress(bookId, { audio_position: current, percent }).catch(() => {});
-    }, 1500);
-    return () => clearTimeout(t);
-  }, [current, duration, ready, bookId]);
-
-  const onLoadedMetadata = useCallback(() => {
-    const el = audioRef.current;
-    if (!el) return;
-    setDuration(el.duration);
-    if (!seekedToResume.current && resumeAt.current > 0 && resumeAt.current < el.duration) {
-      el.currentTime = resumeAt.current;
-      setCurrent(resumeAt.current);
-      seekedToResume.current = true;
-    }
-  }, []);
 
   function togglePlay() {
     const el = audioRef.current;
     if (!el) return;
-    if (el.paused) el.play();
+    if (el.paused) el.play().catch(() => {});
     else el.pause();
   }
 
@@ -114,7 +83,7 @@ export default function AudioPlayer({ bookId }: { bookId: number }) {
             <p className="text-center text-sm text-zinc-500 dark:text-zinc-400">{book?.author_name}</p>
 
             {error && (
-              <p className="mt-3 rounded bg-red-50 px-3 py-2 text-center text-sm text-red-700">
+              <p className="mt-3 rounded bg-red-50 px-3 py-2 text-center text-sm text-red-700 dark:bg-red-950/40 dark:text-red-300">
                 {error}
               </p>
             )}
@@ -127,7 +96,9 @@ export default function AudioPlayer({ bookId }: { bookId: number }) {
               value={current}
               step={1}
               onChange={(e) => seekTo(Number(e.target.value))}
-              className="mt-6 w-full accent-zinc-900"
+              aria-label="Seek"
+              aria-valuetext={`${fmt(current)} of ${fmt(duration)}`}
+              className="mt-6 w-full accent-zinc-900 dark:accent-zinc-100"
             />
             <div className="flex justify-between text-xs tabular-nums text-zinc-500 dark:text-zinc-400">
               <span>{fmt(current)}</span>
@@ -136,17 +107,31 @@ export default function AudioPlayer({ bookId }: { bookId: number }) {
 
             {/* Transport controls */}
             <div className="mt-4 flex items-center justify-center gap-6">
-              <button onClick={() => skip(-15)} className="text-zinc-600 dark:text-zinc-400 hover:text-zinc-900" title="Back 15s">
-                ⏪ 15
+              <button
+                type="button"
+                onClick={() => skip(-15)}
+                className="text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
+                title="Back 15s"
+                aria-label="Back 15 seconds"
+              >
+                <span aria-hidden="true">⏪ 15</span>
               </button>
               <button
+                type="button"
                 onClick={togglePlay}
+                aria-label={playing ? "Pause" : "Play"}
                 className="flex h-14 w-14 items-center justify-center rounded-full bg-zinc-900 text-2xl text-white hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white"
               >
-                {playing ? "⏸" : "▶"}
+                <span aria-hidden="true">{playing ? "⏸" : "▶"}</span>
               </button>
-              <button onClick={() => skip(30)} className="text-zinc-600 dark:text-zinc-400 hover:text-zinc-900" title="Forward 30s">
-                30 ⏩
+              <button
+                type="button"
+                onClick={() => skip(30)}
+                className="text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
+                title="Forward 30s"
+                aria-label="Forward 30 seconds"
+              >
+                <span aria-hidden="true">30 ⏩</span>
               </button>
             </div>
 
@@ -156,9 +141,14 @@ export default function AudioPlayer({ bookId }: { bookId: number }) {
               {SPEEDS.map((s) => (
                 <button
                   key={s}
+                  type="button"
                   onClick={() => changeSpeed(s)}
+                  aria-pressed={speed === s}
+                  aria-label={`Playback speed ${s}×`}
                   className={`rounded px-2 py-0.5 ${
-                    speed === s ? "bg-zinc-900 text-white" : "text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                    speed === s
+                      ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
+                      : "text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800"
                   }`}
                 >
                   {s}×
@@ -172,10 +162,16 @@ export default function AudioPlayer({ bookId }: { bookId: number }) {
           ref={audioRef}
           src={src}
           preload="metadata"
-          onLoadedMetadata={onLoadedMetadata}
-          onTimeUpdate={(e) => setCurrent(e.currentTarget.currentTime)}
+          {...mediaProps}
+          onTimeUpdate={(e) => {
+            setCurrent(e.currentTarget.currentTime);
+            mediaProps.onTimeUpdate(e);
+          }}
           onPlay={() => setPlaying(true)}
-          onPause={() => setPlaying(false)}
+          onPause={() => {
+            setPlaying(false);
+            mediaProps.onPause();
+          }}
           onError={() => setError("Could not load audio. Make sure you own this book and an audiobook was uploaded.")}
         />
       </div>

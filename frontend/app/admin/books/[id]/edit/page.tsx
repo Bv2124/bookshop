@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { getBook } from "@/lib/api";
+import { getBook, isNotFound } from "@/lib/api";
 import type { Book } from "@/lib/types";
 import BookForm from "@/components/admin/BookForm";
 import { Alert, card, Spinner } from "@/components/ui";
@@ -16,11 +16,16 @@ export default function EditBookPage() {
   const [book, setBook] = useState<Book | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  // Bumped after each save so BookForm remounts from the fresh book: the file
+  // inputs clear (no re-upload on the next save) and "uploaded ✓" updates.
+  const [version, setVersion] = useState(0);
 
   useEffect(() => {
     getBook(id)
       .then(setBook)
-      .catch(() => setError("Couldn't load that book."));
+      .catch((err) =>
+        setError(isNotFound(err) ? "Book not found." : "Couldn't load that book.")
+      );
   }, [id]);
 
   if (error) return <Alert>{error}</Alert>;
@@ -34,7 +39,7 @@ export default function EditBookPage() {
   return (
     <div className="max-w-3xl">
       <div className="mb-5">
-        <Link href="/admin/books" className="text-sm text-zinc-500 dark:text-zinc-400 hover:text-zinc-900">
+        <Link href="/admin/books" className="text-sm text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100">
           ← Back to books
         </Link>
         <h1 className="mt-1 text-2xl font-bold text-zinc-900 dark:text-zinc-100">Edit “{book.title}”</h1>
@@ -48,9 +53,16 @@ export default function EditBookPage() {
 
       <div className={`${card} p-6`}>
         <BookForm
+          key={version}
           book={book}
           onSaved={() => {
             setSaved(true);
+            getBook(id)
+              .then((fresh) => {
+                setBook(fresh);
+                setVersion((v) => v + 1);
+              })
+              .catch(() => {}); // the save itself succeeded; keep the form as is
             router.refresh();
             window.scrollTo({ top: 0, behavior: "smooth" });
           }}

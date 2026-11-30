@@ -18,9 +18,11 @@ from __future__ import annotations
 
 import logging
 import uuid
+from datetime import timedelta
 from decimal import Decimal
 
 from django.db import transaction
+from django.utils import timezone
 
 from . import payments
 from .access import user_can_read
@@ -32,13 +34,20 @@ from .models import (
 
 logger = logging.getLogger("store.payments")
 
+# A CREATED payment younger than this is re-used by a repeat checkout for the
+# same item instead of opening yet another gateway order (PAY-2). Razorpay
+# orders stay payable for far longer, so this only bounds how stale a row we
+# hand back to the browser.
+PAYMENT_REUSE_WINDOW = timedelta(minutes=15)
+
 
 class CheckoutError(Exception):
     """A business-rule failure when starting checkout (already owned, free item,
     not for sale, gateway unavailable). The view maps ``code`` to an HTTP status:
 
-        "owned" / "free" / "not_for_sale" / "invalid" -> 400 Bad Request
-        "unavailable"                                  -> 503 Service Unavailable
+        "owned" / "free" / "not_for_sale" / "unavailable_item" / "invalid"
+                                                       -> 400 Bad Request
+        "unavailable" (no gateway at all)              -> 503 Service Unavailable
     """
 
     def __init__(self, message: str, code: str = "invalid"):
@@ -57,24 +66,59 @@ def _new_dev_order_id() -> str:
 # Starting checkout
 # ---------------------------------------------------------------------------
 
+def _reusable_payment(user, *, kind, target, amount: Decimal, gateway) -> Payment | None:
+    """The user's most recent still-CREATED payment for the same item, amount
+    and gateway, if it's younger than PAYMENT_REUSE_WINDOW (else None)."""
+    return (
+        Payment.objects.filter(
+            user=user,
+            kind=kind,
+            book=target if kind == Payment.Kind.BOOK else None,
+            collection=target if kind == Payment.Kind.COLLECTION else None,
+            amount=amount,
+            gateway=gateway,
+            status=Payment.Status.CREATED,
+            created_at__gte=timezone.now() - PAYMENT_REUSE_WINDOW,
+        )
+        .order_by("-created_at")
+        .first()
+    )
+
+
 def _create_payment(user, *, kind, target, amount: Decimal, notes: dict) -> Payment:
-    """Create the gateway order (real or dev) and the matching Payment row."""
+    """Create the gateway order (real or dev) and the matching Payment row.
+
+    A reload of the checkout page (or a retry) within PAYMENT_REUSE_WINDOW
+    returns the existing CREATED payment rather than leaving a trail of
+    abandoned rows and orphan gateway orders.
+    """
     if payments.gateway_configured():
+        gateway = Payment.Gateway.RAZORPAY
+    elif payments.dev_checkout_allowed():
+        gateway = Payment.Gateway.DEV
+    else:
+        # No keys AND dev checkout disabled — refuse rather than grant for free.
+        raise CheckoutError("Online payments are not available right now.", "unavailable")
+
+    existing = _reusable_payment(user, kind=kind, target=target, amount=amount, gateway=gateway)
+    if existing is not None:
+        logger.info(
+            "Re-using payment %s (%s) for user=%s %s=%s",
+            existing.pk, existing.gateway_order_id, user.id, kind, target.id,
+        )
+        return existing
+
+    if gateway == Payment.Gateway.RAZORPAY:
         # Razorpay receipts are capped at 40 chars — keep this reference short.
         receipt = f"{kind[:4]}-{target.id}-u{user.id}"[:40]
         order = payments.create_order(amount, receipt=receipt, notes=notes)
         order_id = order["id"]
-        gateway = Payment.Gateway.RAZORPAY
-    elif payments.dev_checkout_allowed():
+    else:
         order_id = _new_dev_order_id()
-        gateway = Payment.Gateway.DEV
         logger.warning(
             "Creating DEV payment (no real charge) for user=%s %s=%s",
             user.id, kind, target.id,
         )
-    else:
-        # No keys AND dev checkout disabled — refuse rather than grant for free.
-        raise CheckoutError("Online payments are not available right now.", "unavailable")
 
     return Payment.objects.create(
         user=user,
@@ -88,13 +132,46 @@ def _create_payment(user, *, kind, target, amount: Decimal, notes: dict) -> Paym
     )
 
 
+def _grant_free(user, *, kind, target) -> Payment:
+    """Grant a price-0 item outright: a PAID ``FREE`` payment (amount 0, no
+    gateway) plus the ownership row, in one transaction. Keeps free items on
+    the same Payment/Purchase rails as paid ones so the library, receipts and
+    stats need no special case."""
+    with transaction.atomic():
+        payment = Payment.objects.create(
+            user=user,
+            kind=kind,
+            book=target if kind == Payment.Kind.BOOK else None,
+            collection=target if kind == Payment.Kind.COLLECTION else None,
+            amount=Decimal("0"),
+            currency=payments.currency(),
+            gateway=Payment.Gateway.FREE,
+            status=Payment.Status.PAID,
+            gateway_order_id=f"order_free{uuid.uuid4().hex[:18]}",
+            gateway_payment_id=f"pay_free_{uuid.uuid4().hex[:12]}",
+        )
+        _grant(payment)
+    logger.info(
+        "Payment %s FREE; granted %s to user=%s",
+        payment.pk, payment.description, user.id,
+    )
+    return payment
+
+
 def start_book_checkout(user, book) -> Payment:
-    """Validate and begin checkout for a single book. Returns the Payment."""
+    """Validate and begin checkout for a single book. Returns the Payment —
+    already PAID (gateway ``FREE``) when the book costs nothing."""
     if user_can_read(user, book):
         # Already bought it, or it's free to them via an open collection.
         raise CheckoutError("You already have access to this book.", "owned")
+    if not book.is_published:
+        raise CheckoutError("This book isn't available.", "unavailable_item")
+    if not book.in_stock:
+        raise CheckoutError("This book is currently unavailable.", "unavailable_item")
     price = Decimal(book.price)
-    if price <= 0:
+    if price == 0:
+        return _grant_free(user, kind=Payment.Kind.BOOK, target=book)
+    if price < 0:
         raise CheckoutError("This book isn't for sale.", "not_for_sale")
     return _create_payment(
         user,
@@ -107,6 +184,8 @@ def start_book_checkout(user, book) -> Payment:
 
 def start_collection_checkout(user, collection) -> Payment:
     """Validate and begin checkout for a whole collection. Returns the Payment."""
+    if not collection.is_published:
+        raise CheckoutError("This collection isn't available.", "unavailable_item")
     if collection.is_open:
         raise CheckoutError("This collection is free — no purchase needed.", "free")
     if user.is_staff or CollectionPurchase.objects.filter(
@@ -190,4 +269,30 @@ def mark_failed(payment: Payment, message: str = "") -> Payment:
     payment.error_message = (message or "")[:300]
     payment.save(update_fields=["status", "error_message", "updated_at"])
     logger.info("Payment %s marked FAILED: %s", payment.pk, message)
+    return payment
+
+
+def mark_refunded(payment: Payment) -> Payment:
+    """Record that the gateway returned the money (``refund.processed``).
+
+    Only a PAID (or already REFUNDED) payment can be refunded; a CREATED or
+    FAILED one never took money, so the event is logged and ignored. Ownership
+    is deliberately KEPT: revoking access after a refund (goodwill refund vs.
+    chargeback, partial refunds, bundles) is a manual ops decision, not
+    something a webhook should do on its own.
+    """
+    if payment.status == Payment.Status.REFUNDED:
+        return payment  # idempotent: webhooks may be redelivered
+    if payment.status != Payment.Status.PAID:
+        logger.warning(
+            "Ignoring refund for payment %s in status %s (nothing was charged)",
+            payment.pk, payment.status,
+        )
+        return payment
+    payment.status = Payment.Status.REFUNDED
+    payment.save(update_fields=["status", "updated_at"])
+    logger.info(
+        "Payment %s REFUNDED (%s); access to %s kept for user=%s pending ops review",
+        payment.pk, payment.gateway_payment_id, payment.description, payment.user_id,
+    )
     return payment

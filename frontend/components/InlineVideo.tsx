@@ -26,7 +26,7 @@ export default function InlineVideo({
     return (
       <div className="max-w-md">
         <p className="mb-1 text-sm font-medium text-zinc-600 dark:text-zinc-400">Preview</p>
-        <div className="overflow-hidden rounded-lg bg-black shadow-sm ring-1 ring-zinc-200">
+        <div className="overflow-hidden rounded-lg bg-black shadow-sm ring-1 ring-zinc-200 dark:ring-zinc-800">
           <iframe
             src={ytEmbed}
             title="Video preview"
@@ -42,7 +42,7 @@ export default function InlineVideo({
   return (
     <div className="max-w-md">
       <p className="mb-1 text-sm font-medium text-zinc-600 dark:text-zinc-400">Preview</p>
-      <div className="overflow-hidden rounded-lg bg-black shadow-sm ring-1 ring-zinc-200">
+      <div className="overflow-hidden rounded-lg bg-black shadow-sm ring-1 ring-zinc-200 dark:ring-zinc-800">
         <video
           src={src}
           controls
@@ -57,7 +57,7 @@ export default function InlineVideo({
         </video>
       </div>
       {error && (
-        <p className="mt-1 text-xs text-red-600">
+        <p className="mt-1 text-xs text-red-600 dark:text-red-400">
           Couldn&apos;t load the video here. Try the full Watch page.
         </p>
       )}

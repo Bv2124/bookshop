@@ -37,11 +37,13 @@ export default function AdminCollectionsPage() {
   async function remove(c: Collection) {
     if (!window.confirm(`Delete collection “${c.title}”? Books are not deleted.`)) return;
     setBusySlug(c.slug);
+    setError(null);
     try {
       await deleteCollection(c.slug);
       load();
-    } catch {
-      setError("Couldn't delete that collection.");
+    } catch (err) {
+      // A 409 says how many readers bought it and to unpublish instead.
+      setError(err instanceof Error && err.message ? err.message : "Couldn't delete that collection.");
       setBusySlug(null);
     }
   }
@@ -86,7 +88,7 @@ export default function AdminCollectionsPage() {
             </thead>
             <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
               {collections.map((c) => (
-                <tr key={c.id} className="hover:bg-zinc-50/60">
+                <tr key={c.id} className="hover:bg-zinc-50/60 dark:hover:bg-zinc-800/40">
                   <td className="px-4 py-3">
                     <p className="font-medium text-zinc-900 dark:text-zinc-100">{c.title}</p>
                     <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">{c.tagline || c.slug}</p>
@@ -110,16 +112,16 @@ export default function AdminCollectionsPage() {
                   <td className="px-4 py-3">
                     <div className="flex items-center justify-end gap-2 text-xs">
                       <Link href={`/collections/${c.slug}`} target="_blank"
-                        className="font-medium text-zinc-700 dark:text-zinc-300 hover:text-zinc-900" title="Open public page">
+                        className="font-medium text-zinc-700 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100" title="Open public page">
                         View
                       </Link>
                       <span className="text-zinc-300">·</span>
                       <Link href={`/admin/collections/${c.slug}/edit`}
-                        className="font-medium text-zinc-700 dark:text-zinc-300 hover:text-zinc-900">
+                        className="font-medium text-zinc-700 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100">
                         Edit
                       </Link>
                       <span className="text-zinc-300">·</span>
-                      <button disabled={busySlug === c.slug} onClick={() => remove(c)}
+                      <button type="button" disabled={busySlug === c.slug} onClick={() => remove(c)}
                         className="font-medium text-red-600 hover:text-red-500 disabled:opacity-50">
                         Delete
                       </button>

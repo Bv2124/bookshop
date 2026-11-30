@@ -1,7 +1,7 @@
 "use client";
 
 import { PAGE_SIZE } from "@/lib/api";
-import { btnSecondary } from "./ui";
+import { btnSecondary, muted } from "./ui";
 
 export default function Pagination({
   count,
@@ -19,31 +19,35 @@ export default function Pagination({
   const end = Math.min(page * PAGE_SIZE, count);
 
   return (
-    <div className="flex items-center justify-between gap-4 pt-2">
-      <p className="text-sm text-zinc-500 dark:text-zinc-400">
+    <nav aria-label="Pagination" className="flex items-center justify-between gap-4 pt-2">
+      <p className={`text-sm ${muted}`}>
         Showing <span className="font-medium text-zinc-700 dark:text-zinc-300">{start}</span>–
         <span className="font-medium text-zinc-700 dark:text-zinc-300">{end}</span> of{" "}
         <span className="font-medium text-zinc-700 dark:text-zinc-300">{count}</span>
       </p>
       <div className="flex items-center gap-2">
         <button
+          type="button"
           className={btnSecondary}
           disabled={page <= 1}
+          aria-label="Previous page"
           onClick={() => onPageChange(page - 1)}
         >
           ← Prev
         </button>
-        <span className="text-sm text-zinc-600 dark:text-zinc-400">
+        <span className={`text-sm ${muted}`}>
           Page {page} / {totalPages}
         </span>
         <button
+          type="button"
           className={btnSecondary}
           disabled={page >= totalPages}
+          aria-label="Next page"
           onClick={() => onPageChange(page + 1)}
         >
           Next →
         </button>
       </div>
-    </div>
+    </nav>
   );
 }

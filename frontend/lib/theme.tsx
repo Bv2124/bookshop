@@ -7,6 +7,7 @@ import {
   useEffect,
   useState,
 } from "react";
+import { safeStorage } from "./storage";
 
 export type ThemePref = "light" | "dark" | "system";
 type Resolved = "light" | "dark";
@@ -27,6 +28,7 @@ export const THEME_KEY = "vaasi_theme";
 function systemDark(): boolean {
   return (
     typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
     window.matchMedia("(prefers-color-scheme: dark)").matches
   );
 }
@@ -42,7 +44,10 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   // Load the stored preference once on mount (the no-flash script in the
   // document head has already set the correct class before first paint).
   useEffect(() => {
-    const stored = (localStorage.getItem(THEME_KEY) as ThemePref) || "system";
+    // Via safeStorage: blocked storage (Safari private mode, extensions) must
+    // fall back to "system", not take down the whole tree.
+    const raw = safeStorage.get(THEME_KEY);
+    const stored: ThemePref = raw === "light" || raw === "dark" ? raw : "system";
     setThemeState(stored);
   }, []);
 
@@ -65,7 +70,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   }, [theme]);
 
   const setTheme = useCallback((t: ThemePref) => {
-    localStorage.setItem(THEME_KEY, t);
+    safeStorage.set(THEME_KEY, t);
     setThemeState(t);
   }, []);
 

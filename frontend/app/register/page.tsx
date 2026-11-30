@@ -1,19 +1,49 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/lib/auth";
 import { ApiError } from "@/lib/api";
+import { safeNext } from "@/lib/navigation";
 import Container from "@/components/Container";
-import { Alert, btnPrimary, card, input, label, Spinner } from "@/components/ui";
+import { Alert, btnPrimary, card, input, label, muted, Spinner } from "@/components/ui";
 
-export default function RegisterPage() {
+type Field = "username" | "email" | "password";
+const FIELDS: Field[] = ["username", "email", "password"];
+
+/** Split a DRF error into per-field messages and one form-level message, so a
+ *  400 never surfaces as the generic "Request failed (400)". */
+function splitErrors(err: unknown): {
+  fields: Partial<Record<Field, string>>;
+  form: string | null;
+} {
+  if (!(err instanceof ApiError)) return { fields: {}, form: "Something went wrong." };
+  const fe = err.fieldErrors;
+  const fields: Partial<Record<Field, string>> = {};
+  for (const f of FIELDS) if (fe[f]?.[0]) fields[f] = fe[f][0];
+  const form =
+    fe.non_field_errors?.[0] ??
+    fe.detail?.[0] ??
+    (Object.keys(fields).length
+      ? null
+      : Object.values(fe).find((m) => m?.[0])?.[0] ?? err.message);
+  return { fields, form };
+}
+
+// Mirrors Django's AUTH_PASSWORD_VALIDATORS so users see the rules up front.
+const PASSWORD_RULES =
+  "At least 8 characters, not just numbers, not too similar to your username.";
+
+function RegisterForm() {
   const { register } = useAuth();
   const router = useRouter();
+  const params = useSearchParams();
+  // Honour ?next= like the login page, but only for same-origin paths (FE-6).
+  const next = safeNext(params.get("next"));
 
   const [form, setForm] = useState({ username: "", email: "", password: "" });
-  const [errors, setErrors] = useState<Record<string, string[]>>({});
+  const [errors, setErrors] = useState<Partial<Record<Field, string>>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -28,20 +58,27 @@ export default function RegisterPage() {
     setBusy(true);
     try {
       await register(form.username, form.email, form.password);
-      router.push("/library");
+      router.push(next);
       router.refresh();
     } catch (err) {
-      if (err instanceof ApiError) {
-        setErrors(err.fieldErrors);
-        if (!Object.keys(err.fieldErrors).length) setFormError(err.message);
-      } else {
-        setFormError("Something went wrong.");
-      }
+      const { fields, form: message } = splitErrors(err);
+      setErrors(fields);
+      setFormError(message);
       setBusy(false);
     }
   }
 
-  const fieldError = (k: string) => errors[k]?.[0];
+  const loginHref =
+    next === "/library" ? "/login" : `/login?next=${encodeURIComponent(next)}`;
+
+  const errorText = (k: Field) =>
+    errors[k] && (
+      <p id={`${k}-error`} className="mt-1 text-sm text-red-600 dark:text-red-400">
+        {errors[k]}
+      </p>
+    );
+  const describedBy = (k: Field, ...extra: string[]) =>
+    [...extra, errors[k] ? `${k}-error` : ""].filter(Boolean).join(" ") || undefined;
 
   return (
     <Container>
@@ -56,7 +93,11 @@ export default function RegisterPage() {
           Create your account
         </h1>
       <form onSubmit={onSubmit} className={`${card} space-y-4 p-6`}>
-        {formError && <Alert>{formError}</Alert>}
+        {formError && (
+          <div role="alert">
+            <Alert>{formError}</Alert>
+          </div>
+        )}
         <div>
           <label className={label} htmlFor="username">
             Username
@@ -67,14 +108,15 @@ export default function RegisterPage() {
             value={form.username}
             onChange={(e) => set("username", e.target.value)}
             autoComplete="username"
+            required
+            aria-invalid={errors.username ? true : undefined}
+            aria-describedby={describedBy("username")}
           />
-          {fieldError("username") && (
-            <p className="mt-1 text-sm text-red-600">{fieldError("username")}</p>
-          )}
+          {errorText("username")}
         </div>
         <div>
           <label className={label} htmlFor="email">
-            Email
+            Email <span className={`font-normal ${muted}`}>(optional)</span>
           </label>
           <input
             id="email"
@@ -83,10 +125,10 @@ export default function RegisterPage() {
             value={form.email}
             onChange={(e) => set("email", e.target.value)}
             autoComplete="email"
+            aria-invalid={errors.email ? true : undefined}
+            aria-describedby={describedBy("email")}
           />
-          {fieldError("email") && (
-            <p className="mt-1 text-sm text-red-600">{fieldError("email")}</p>
-          )}
+          {errorText("email")}
         </div>
         <div>
           <label className={label} htmlFor="password">
@@ -99,10 +141,15 @@ export default function RegisterPage() {
             value={form.password}
             onChange={(e) => set("password", e.target.value)}
             autoComplete="new-password"
+            required
+            minLength={8}
+            aria-invalid={errors.password ? true : undefined}
+            aria-describedby={describedBy("password", "password-rules")}
           />
-          {fieldError("password") && (
-            <p className="mt-1 text-sm text-red-600">{fieldError("password")}</p>
-          )}
+          <p id="password-rules" className={`mt-1 text-xs ${muted}`}>
+            {PASSWORD_RULES}
+          </p>
+          {errorText("password")}
         </div>
         <button type="submit" className={`${btnPrimary} w-full`} disabled={busy}>
           {busy ? <Spinner /> : "Sign up"}
@@ -110,11 +157,19 @@ export default function RegisterPage() {
       </form>
       <p className="mt-4 text-center text-sm text-zinc-500 dark:text-zinc-400">
         Already have an account?{" "}
-        <Link href="/login" className="font-medium text-zinc-900 underline dark:text-zinc-100">
+        <Link href={loginHref} className="font-medium text-zinc-900 underline dark:text-zinc-100">
           Log in
         </Link>
         </p>
       </div>
     </Container>
+  );
+}
+
+export default function RegisterPage() {
+  return (
+    <Suspense fallback={null}>
+      <RegisterForm />
+    </Suspense>
   );
 }

@@ -23,7 +23,7 @@ function StatCard({
       <div className={`mb-2 h-1 w-10 rounded-full ${accent}`} />
       <p className="text-sm font-medium text-zinc-500 dark:text-zinc-400">{label}</p>
       <p className="mt-1 text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">{value}</p>
-      {hint && <p className="mt-1 text-xs text-zinc-400">{hint}</p>}
+      {hint && <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">{hint}</p>}
     </div>
   );
 }
@@ -92,7 +92,7 @@ export default function AdminDashboard() {
         <StatCard
           label="Revenue"
           value={formatPriceExact(stats.revenue)}
-          hint="Verified payments"
+          hint="Verified payments (excludes dev and free orders)"
           accent="bg-rose-500"
         />
       </div>
@@ -117,9 +117,16 @@ export default function AdminDashboard() {
                       {m.value} / {stats.books}
                     </span>
                   </div>
-                  <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
+                  <div
+                    className="h-2 w-full overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800"
+                    role="progressbar"
+                    aria-label={m.label}
+                    aria-valuenow={pct}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                  >
                     <div
-                      className="h-full rounded-full bg-zinc-900"
+                      className="h-full rounded-full bg-zinc-900 dark:bg-zinc-300"
                       style={{ width: `${pct}%` }}
                     />
                   </div>

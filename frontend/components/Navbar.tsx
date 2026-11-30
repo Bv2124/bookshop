@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth";
@@ -10,6 +11,21 @@ export default function Navbar() {
   const router = useRouter();
   const { user, loading, logout } = useAuth();
   const { resolved } = useTheme();
+  // The mobile menu remembers the path it was opened on, so navigating
+  // anywhere closes it without a setState-in-effect.
+  const [menuPath, setMenuPath] = useState<string | null>(null);
+  const menuOpen = menuPath === pathname;
+  const closeMenu = () => setMenuPath(null);
+
+  // Escape closes the mobile menu.
+  useEffect(() => {
+    if (!menuOpen) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") setMenuPath(null);
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [menuOpen]);
 
   // The navbar follows the active theme everywhere.
   const dark = resolved === "dark";
@@ -19,8 +35,15 @@ export default function Navbar() {
     { href: "/collections", label: "Collections" },
     ...(user ? [{ href: "/library", label: "My Library" }] : []),
   ];
+  // Phones get everything in one list: the primary links plus the user ones.
+  const mobileLinks = [
+    ...links,
+    ...(user ? [{ href: "/orders", label: "Orders" }] : []),
+    ...(user?.is_staff ? [{ href: "/admin", label: "Admin" }] : []),
+  ];
 
   async function handleLogout() {
+    closeMenu();
     await logout();
     router.push("/books");
   }
@@ -58,13 +81,16 @@ export default function Navbar() {
           <ThemeControl dark={dark} />
 
           {loading ? null : user ? (
-            <div className="flex items-center gap-3 text-sm">
+            <div className="hidden items-center gap-3 text-sm sm:flex">
               {user.is_staff && (
                 <Link href="/admin" className={navLink(pathname.startsWith("/admin"))}>
                   ⚙ Admin
                 </Link>
               )}
-              <span className={`hidden sm:inline ${dark ? "text-zinc-400" : "text-zinc-500"}`}>
+              <Link href="/orders" className={navLink(pathname.startsWith("/orders"))}>
+                Orders
+              </Link>
+              <span className={`hidden md:inline ${dark ? "text-zinc-400" : "text-zinc-500"}`}>
                 Hi,{" "}
                 <span className={dark ? "font-medium text-white" : "font-medium text-zinc-900"}>
                   {user.username}
@@ -82,7 +108,7 @@ export default function Navbar() {
               </button>
             </div>
           ) : (
-            <div className="flex items-center gap-2 text-sm">
+            <div className="hidden items-center gap-2 text-sm sm:flex">
               <Link href="/login" className={`rounded-md px-3 py-1.5 font-medium ${mutedLink}`}>
                 Log in
               </Link>
@@ -96,8 +122,87 @@ export default function Navbar() {
               </Link>
             </div>
           )}
+
+          {/* Mobile menu toggle (the links above are hidden below sm) */}
+          <button
+            type="button"
+            onClick={() => setMenuPath(menuOpen ? null : pathname)}
+            aria-expanded={menuOpen}
+            aria-controls="mobile-menu"
+            aria-label={menuOpen ? "Close menu" : "Open menu"}
+            className={`flex h-9 w-9 items-center justify-center rounded-md sm:hidden ${hoverBg}`}
+          >
+            {menuOpen ? <CloseIcon /> : <MenuIcon />}
+          </button>
         </div>
       </nav>
+
+      {menuOpen && (
+        <div
+          id="mobile-menu"
+          className={`border-t sm:hidden ${dark ? "border-white/10" : "border-zinc-200"}`}
+        >
+          <nav aria-label="Mobile" className="mx-auto flex max-w-6xl flex-col gap-1 px-4 py-3">
+            {mobileLinks.map((link) => (
+              <Link
+                key={link.href}
+                href={link.href}
+                onClick={closeMenu}
+                aria-current={pathname.startsWith(link.href) ? "page" : undefined}
+                className={navLink(pathname.startsWith(link.href))}
+              >
+                {link.label}
+              </Link>
+            ))}
+            {!loading && (
+              <div className={`mt-2 flex items-center gap-2 border-t pt-3 text-sm ${dark ? "border-white/10" : "border-zinc-200"}`}>
+                {user ? (
+                  <>
+                    <span className={`mr-auto truncate ${dark ? "text-zinc-400" : "text-zinc-500"}`}>
+                      Signed in as{" "}
+                      <span className={dark ? "font-medium text-white" : "font-medium text-zinc-900"}>
+                        {user.username}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleLogout}
+                      className={`rounded-md border px-3 py-1.5 font-medium ${
+                        dark
+                          ? "border-white/20 text-white hover:bg-white/10"
+                          : "border-zinc-300 text-zinc-700 hover:bg-zinc-100"
+                      }`}
+                    >
+                      Log out
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <Link
+                      href="/login"
+                      onClick={closeMenu}
+                      className={`flex-1 rounded-md border px-3 py-1.5 text-center font-medium ${
+                        dark ? "border-white/20 text-white hover:bg-white/10" : "border-zinc-300 text-zinc-700 hover:bg-zinc-100"
+                      }`}
+                    >
+                      Log in
+                    </Link>
+                    <Link
+                      href="/register"
+                      onClick={closeMenu}
+                      className={`flex-1 rounded-md px-3 py-1.5 text-center font-semibold ${
+                        dark ? "bg-white text-zinc-900 hover:bg-zinc-200" : "bg-zinc-900 text-white hover:bg-zinc-700"
+                      }`}
+                    >
+                      Sign up
+                    </Link>
+                  </>
+                )}
+              </div>
+            )}
+          </nav>
+        </div>
+      )}
     </header>
   );
 }
@@ -156,6 +261,22 @@ function MonitorIcon() {
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
       <rect x="2" y="3" width="20" height="14" rx="2" />
       <path d="M8 21h8M12 17v4" />
+    </svg>
+  );
+}
+
+function MenuIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+      <path d="M4 6h16M4 12h16M4 18h16" />
+    </svg>
+  );
+}
+
+function CloseIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+      <path d="M6 6l12 12M18 6L6 18" />
     </svg>
   );
 }

@@ -69,6 +69,8 @@ git push        # to a GitHub repo you own
 | `DJANGO_CSRF_TRUSTED_ORIGINS` | `https://your-api.onrender.com,https://your-app.vercel.app` |
 | `DJANGO_MEDIA_URL` | `https://your-api.onrender.com/media/` |
 | `DJANGO_SUPERUSER_PASSWORD` | *a password for the `admin` user* |
+| `DJANGO_NUM_PROXIES` | `1` — Render is one trusted proxy, so the IP rate limits read the real client address from `X-Forwarded-For` (unset = DRF default; login is also throttled per username, so brute force is covered either way) |
+| `DJANGO_THROTTLE_AUTH_USER` | *(optional)* login attempts allowed per username, default `10/min` |
 
 > **Order tip:** `.onrender.com` in `ALLOWED_HOSTS` lets the service boot before you know the
 > exact URL. Come back and fill `DJANGO_MEDIA_URL` and the Vercel host once you have them
@@ -85,11 +87,13 @@ Build Command `bash build.sh` · Start Command
 1. **vercel.com** → **Add New → Project** → import the same repo.
 2. **Root Directory: `frontend`** (important — the Next.js app is in that folder). Framework
    auto-detects as Next.js.
-3. Add one environment variable:
+3. Add the environment variables:
 
    | Key | Value |
    | --- | --- |
    | `DJANGO_API_URL` | `https://your-api.onrender.com` |
+   | `NEXT_PUBLIC_SITE_URL` | `https://your-app.vercel.app` — the canonical site URL, used for OpenGraph/Twitter preview images (fill it in once you know the URL, then Redeploy) |
+   | `NEXT_PUBLIC_SUPPORT_EMAIL` | the address shown on the Contact page, e.g. `support@example.com` |
 
 4. **Deploy.** Note your URL, e.g. `https://your-app.vercel.app`.
 

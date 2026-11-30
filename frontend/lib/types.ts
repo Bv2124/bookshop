@@ -24,8 +24,6 @@ export interface Book {
   average_rating: number | null;
   /** True when the current (authenticated) user owns the book. */
   is_owned: boolean;
-  /** Only present on the detail endpoint. */
-  reviews?: Review[];
   /** External video URL — only returned to owners on the detail endpoint. */
   video_url?: string;
 }
@@ -86,10 +84,15 @@ export interface Progress {
   updated_at: string;
 }
 
+/** How a library book was acquired; "purchase" wins over "collection" over
+ *  "free" when a book qualifies several ways. */
+export type LibrarySource = "purchase" | "collection" | "free";
+
 export interface LibraryEntry {
   book: Book;
   progress: Progress | null;
   purchased_at: string;
+  source: LibrarySource;
 }
 
 export interface Bookmark {
@@ -141,7 +144,8 @@ export interface Payment {
   /** Decimal string in the store currency, e.g. "199.00". */
   amount: string;
   currency: string;
-  gateway: "razorpay" | "dev";
+  /** "free" = a ₹0 item granted without a charge. */
+  gateway: "razorpay" | "dev" | "free";
   gateway_order_id: string;
   gateway_payment_id: string;
   status: "created" | "paid" | "failed" | "refunded";
@@ -153,10 +157,14 @@ export interface Payment {
  * POST /payments/checkout/. ``provider`` decides the flow:
  *   - "razorpay": open Razorpay Checkout with key_id + order_id.
  *   - "dev":      developer flow (no real charge) — confirm via /payments/verify/.
+ *   - "free":     a ₹0 item, already granted (status "paid") — skip verify and
+ *                 show success straight away.
  */
 export interface CheckoutSession {
   payment_id: number;
-  provider: "razorpay" | "dev";
+  provider: "razorpay" | "dev" | "free";
+  /** Present for "free" sessions ("paid"): the item is already yours. */
+  status?: Payment["status"];
   order_id: string;
   /** Amount in the smallest currency unit (paise) — what Razorpay expects. */
   amount: number;

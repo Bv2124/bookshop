@@ -25,6 +25,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
 
   // On first load, if we have a stored token, validate it by fetching /me.
+  // Only a 401 means the token is dead; a network blip (status 0) or a 5xx
+  // keeps it so the next load can sign the user straight back in.
   useEffect(() => {
     if (!api.getToken()) {
       setLoading(false);
@@ -33,8 +35,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     api
       .getMe()
       .then(setUser)
-      .catch(() => api.clearToken())
+      .catch((err) => {
+        if (err instanceof api.ApiError && err.status === 401) api.clearToken();
+      })
       .finally(() => setLoading(false));
+  }, []);
+
+  // Any request that comes back 401 (token deleted or expired server-side)
+  // already cleared the token in api.ts; drop the user so the UI follows.
+  useEffect(() => {
+    const onExpired = () => setUser(null);
+    window.addEventListener(api.AUTH_EXPIRED_EVENT, onExpired);
+    return () => window.removeEventListener(api.AUTH_EXPIRED_EVENT, onExpired);
   }, []);
 
   const login = useCallback(async (username: string, password: string) => {

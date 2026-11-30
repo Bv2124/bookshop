@@ -57,14 +57,22 @@ export default function AdminUsersPage() {
   }
 
   async function remove(u: AdminUser) {
-    if (!window.confirm(`Delete user “${u.username}”? This can't be undone.`)) return;
+    if (
+      !window.confirm(
+        `Delete user “${u.username}”? This can't be undone.\n\n` +
+          "Deactivate instead (the Disable action) if they have bought anything — " +
+          "accounts with order history can't be deleted."
+      )
+    )
+      return;
     setBusyId(u.id);
     setError(null);
     try {
       await deleteAdminUser(u.id);
       load();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Delete failed.");
+      // 409 → "This user has order history — deactivate the account instead."
+      setError(e instanceof Error && e.message ? e.message : "Delete failed.");
       setBusyId(null);
     }
   }
@@ -110,10 +118,10 @@ export default function AdminUsersPage() {
                 const isMe = me?.id === u.id;
                 const busy = busyId === u.id;
                 return (
-                  <tr key={u.id} className="hover:bg-zinc-50/60">
+                  <tr key={u.id} className="hover:bg-zinc-50/60 dark:hover:bg-zinc-800/40">
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-3">
-                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-900 text-xs font-semibold text-white">
+                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-900 text-xs font-semibold text-white dark:bg-zinc-100 dark:text-zinc-900" aria-hidden>
                           {u.username.slice(0, 2).toUpperCase()}
                         </span>
                         <div className="min-w-0">
@@ -146,25 +154,29 @@ export default function AdminUsersPage() {
                     <td className="px-4 py-3">
                       <div className="flex items-center justify-end gap-2 text-xs">
                         <button
+                          type="button"
                           disabled={busy || isMe || u.is_superuser}
                           onClick={() => patch(u, { is_staff: !u.is_staff })}
-                          className="font-medium text-zinc-700 dark:text-zinc-300 hover:text-zinc-900 disabled:opacity-40"
+                          className="font-medium text-zinc-700 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100 disabled:opacity-40"
                           title={isMe ? "You can't change your own role" : ""}
                         >
                           {u.is_staff ? "Revoke admin" : "Make admin"}
                         </button>
                         <span className="text-zinc-300">·</span>
                         <button
+                          type="button"
                           disabled={busy || isMe}
                           onClick={() => patch(u, { is_active: !u.is_active })}
-                          className="font-medium text-zinc-700 dark:text-zinc-300 hover:text-zinc-900 disabled:opacity-40"
+                          className="font-medium text-zinc-700 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100 disabled:opacity-40"
                         >
                           {u.is_active ? "Disable" : "Enable"}
                         </button>
                         <span className="text-zinc-300">·</span>
                         <button
+                          type="button"
                           disabled={busy || isMe || u.is_superuser}
                           onClick={() => remove(u)}
+                          title={u.purchase_count > 0 ? "Has order history — disable instead" : undefined}
                           className="font-medium text-red-600 hover:text-red-500 disabled:opacity-40"
                         >
                           Delete

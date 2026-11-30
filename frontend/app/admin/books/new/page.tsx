@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { bulkCreateBooks, getYouTubeInfo, importYouTube } from "@/lib/api";
+import { ApiError, bulkCreateBooks, getYouTubeInfo, importYouTube } from "@/lib/api";
 import type { BulkResult, YouTubeInfo } from "@/lib/types";
 import BookForm from "@/components/admin/BookForm";
 import {
@@ -20,13 +20,43 @@ type Tab = "single" | "multiple" | "youtube";
 
 const today = () => new Date().toISOString().slice(0, 10);
 
+/** Turn a DRF error body such as {"price": ["A valid number is required."]}
+ *  into readable text: "price: A valid number is required.". */
+function describeErrors(errors: unknown): string {
+  if (errors == null) return "Unknown error.";
+  if (typeof errors === "string") return errors;
+  if (Array.isArray(errors)) return errors.map(describeErrors).join(" ");
+  if (typeof errors === "object") {
+    return Object.entries(errors as Record<string, unknown>)
+      .map(([field, value]) => {
+        const text = describeErrors(value);
+        return field === "non_field_errors" || field === "detail" ? text : `${field}: ${text}`;
+      })
+      .join("; ");
+  }
+  return String(errors);
+}
+
+/** Readable message for a failed request, including DRF field errors that
+ *  ApiError only summarises as "Request failed (400)". */
+function apiMessage(err: unknown, fallback: string): string {
+  if (!(err instanceof ApiError)) return fallback;
+  if (err.status === 400 && Object.keys(err.fieldErrors).length > 0) {
+    return describeErrors(err.fieldErrors);
+  }
+  return err.message || fallback;
+}
+
 // ---------------------------------------------------------------------------
 // Single
 // ---------------------------------------------------------------------------
 
 function SingleTab() {
   const router = useRouter();
-  const [done, setDone] = useState(false);
+  // Bumped after every save: the new key remounts BookForm so book #3 doesn't
+  // start with book #2's title/author still filled in.
+  const [saves, setSaves] = useState(0);
+  const done = saves > 0;
   return (
     <div className={`${card} p-6`}>
       {done && (
@@ -35,10 +65,9 @@ function SingleTab() {
         </div>
       )}
       <BookForm
-        // Remount after each save so the form resets cleanly.
-        key={done ? "after" : "before"}
+        key={saves}
         onSaved={() => {
-          setDone(true);
+          setSaves((n) => n + 1);
           window.scrollTo({ top: 0, behavior: "smooth" });
           router.refresh();
         }}
@@ -57,11 +86,14 @@ interface Row {
   price: string;
 }
 const blankRow = (): Row => ({ title: "", author_name: "", price: "" });
+const blankRows = () => [blankRow(), blankRow(), blankRow()];
 
 function MultipleTab() {
-  const [rows, setRows] = useState<Row[]>([blankRow(), blankRow(), blankRow()]);
+  const [rows, setRows] = useState<Row[]>(blankRows);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<BulkResult | null>(null);
+  // Readable per-row messages, numbered by the rows still on screen.
+  const [rowErrors, setRowErrors] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   function setRow(i: number, patch: Partial<Row>) {
@@ -69,8 +101,8 @@ function MultipleTab() {
   }
 
   async function submit() {
-    const payload = rows
-      .filter((r) => r.title.trim())
+    const filled = rows.filter((r) => r.title.trim());
+    const payload = filled
       .map((r) => ({
         title: r.title.trim(),
         author_name: r.author_name.trim() || "Unknown",
@@ -82,11 +114,24 @@ function MultipleTab() {
       return;
     }
     setError(null);
+    setRowErrors([]);
     setBusy(true);
     try {
-      setResult(await bulkCreateBooks(payload));
-    } catch {
-      setError("Bulk create failed.");
+      const res = await bulkCreateBooks(payload);
+      setResult(res);
+      // Drop the rows that were created (a second click must not duplicate
+      // them) and keep only the failed ones, so they can be fixed and resent.
+      const failed = res.errors.filter((e) => e.index !== undefined && filled[e.index]);
+      if (failed.length === 0) {
+        setRows(blankRows());
+      } else {
+        setRows(failed.map((e) => filled[e.index!]));
+        setRowErrors(
+          failed.map((e, i) => `Row ${i + 1} — ${describeErrors(e.errors ?? e.error)}`)
+        );
+      }
+    } catch (err) {
+      setError(apiMessage(err, "Bulk create failed."));
     } finally {
       setBusy(false);
     }
@@ -104,7 +149,8 @@ function MultipleTab() {
         <div className="mb-4">
           <Alert kind="info">
             Created {result.created.length} book{result.created.length === 1 ? "" : "s"}.
-            {result.errors.length > 0 && ` ${result.errors.length} row(s) had errors.`}
+            {result.errors.length > 0 &&
+              ` ${result.errors.length} row(s) had errors — they're still below so you can fix them.`}
           </Alert>
         </div>
       )}
@@ -119,12 +165,15 @@ function MultipleTab() {
         {rows.map((row, i) => (
           <div key={i} className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1fr_120px_40px]">
             <input className={input} placeholder="Title" value={row.title}
+              aria-label={`Row ${i + 1} title`}
               onChange={(e) => setRow(i, { title: e.target.value })} />
             <input className={input} placeholder="Author" value={row.author_name}
+              aria-label={`Row ${i + 1} author`}
               onChange={(e) => setRow(i, { author_name: e.target.value })} />
             <input className={input} placeholder="0.00" inputMode="decimal" value={row.price}
+              aria-label={`Row ${i + 1} price`}
               onChange={(e) => setRow(i, { price: e.target.value })} />
-            <button type="button" aria-label="Remove row"
+            <button type="button" aria-label={`Remove row ${i + 1}`}
               className="rounded-md border border-zinc-200 dark:border-zinc-800 text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-red-600"
               onClick={() => setRows((prev) => prev.filter((_, idx) => idx !== i))}>
               ✕
@@ -143,10 +192,10 @@ function MultipleTab() {
         </button>
       </div>
 
-      {result && result.errors.length > 0 && (
-        <ul className="mt-4 space-y-1 text-xs text-red-600">
-          {result.errors.map((e, i) => (
-            <li key={i}>Row {(e.index ?? 0) + 1}: {JSON.stringify(e.errors ?? e.error)}</li>
+      {rowErrors.length > 0 && (
+        <ul className="mt-4 space-y-1 text-xs text-red-600 dark:text-red-400">
+          {rowErrors.map((msg, i) => (
+            <li key={i}>{msg}</li>
           ))}
         </ul>
       )}
@@ -166,7 +215,9 @@ interface Preview {
 
 function YouTubeTab() {
   const [text, setText] = useState("");
-  const [price, setPrice] = useState("0");
+  // No default: a pre-filled "0" imported every video free for everyone.
+  // The admin has to choose a price.
+  const [price, setPrice] = useState("");
   const [isPublished, setIsPublished] = useState(true);
   const [previews, setPreviews] = useState<Preview[] | null>(null);
   const [previewing, setPreviewing] = useState(false);
@@ -176,6 +227,9 @@ function YouTubeTab() {
 
   const urls = () =>
     text.split("\n").map((l) => l.trim()).filter(Boolean);
+  const hasUrls = text.trim() !== "";
+  const priceSet = price.trim() !== "";
+  const isFree = priceSet && Number(price) === 0;
 
   async function preview() {
     const list = urls();
@@ -202,17 +256,21 @@ function YouTubeTab() {
   async function doImport() {
     const list = urls();
     if (list.length === 0) return;
+    if (!priceSet) {
+      setError("Set a price for the imported videos (0 makes them free).");
+      return;
+    }
     setImporting(true);
     setError(null);
     try {
-      const res = await importYouTube(list, price || "0", isPublished);
+      const res = await importYouTube(list, price.trim(), isPublished);
       setResult(res);
       if (res.created.length > 0) {
         setText("");
         setPreviews(null);
       }
-    } catch {
-      setError("Import failed.");
+    } catch (err) {
+      setError(apiMessage(err, "Import failed."));
     } finally {
       setImporting(false);
     }
@@ -235,7 +293,9 @@ function YouTubeTab() {
         </div>
       )}
 
+      <label className="sr-only" htmlFor="yt-urls">YouTube links, one per line</label>
       <textarea
+        id="yt-urls"
         className={`${input} min-h-28 font-mono text-xs`}
         placeholder={"https://youtu.be/dQw4w9WgXcQ\nhttps://www.youtube.com/watch?v=…"}
         value={text}
@@ -244,8 +304,10 @@ function YouTubeTab() {
 
       <div className="mt-3 flex flex-wrap items-end gap-4">
         <div>
-          <label className={label} htmlFor="yt-price">Price for each (₹ INR)</label>
+          <label className={label} htmlFor="yt-price">Price for each (₹ INR) *</label>
           <input id="yt-price" className={`${input} w-32`} value={price} inputMode="decimal"
+            required placeholder="e.g. 199"
+            aria-describedby={isFree ? "yt-price-free" : undefined}
             onChange={(e) => setPrice(e.target.value)} />
         </div>
         <label className="flex items-center gap-2 pb-2 text-sm text-zinc-700 dark:text-zinc-300">
@@ -254,14 +316,23 @@ function YouTubeTab() {
           Publish immediately
         </label>
         <div className="ml-auto flex gap-2">
-          <button type="button" className={btnSecondary} onClick={preview} disabled={previewing}>
+          <button type="button" className={btnSecondary} onClick={preview}
+            disabled={previewing || !hasUrls}>
             {previewing ? <Spinner /> : "Preview"}
           </button>
-          <button type="button" className={btnPrimary} onClick={doImport} disabled={importing}>
+          <button type="button" className={btnPrimary} onClick={doImport}
+            disabled={importing || !hasUrls || !priceSet}
+            title={hasUrls && !priceSet ? "Set a price first" : undefined}>
             {importing ? <Spinner /> : `Import ${urls().length || ""}`}
           </button>
         </div>
       </div>
+
+      {isFree && (
+        <p id="yt-price-free" className="mt-2 text-xs font-medium text-amber-700 dark:text-amber-400">
+          ⚠ ₹0 makes the video free for everyone.
+        </p>
+      )}
 
       {previews && (
         <div className="mt-5 grid gap-3 sm:grid-cols-2">
@@ -305,7 +376,7 @@ export default function AddBooksPage() {
   return (
     <div className="max-w-3xl">
       <div className="mb-5">
-        <Link href="/admin/books" className="text-sm text-zinc-500 dark:text-zinc-400 hover:text-zinc-900">
+        <Link href="/admin/books" className="text-sm text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100">
           ← Back to books
         </Link>
         <h1 className="mt-1 text-2xl font-bold text-zinc-900 dark:text-zinc-100">Add books</h1>

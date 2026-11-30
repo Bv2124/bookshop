@@ -18,7 +18,7 @@ import {
   saveProgress,
 } from "@/lib/api";
 import type { Annotation, AnnotationColor, Bookmark, Book } from "@/lib/types";
-import { Spinner } from "./ui";
+import { Spinner, muted } from "./ui";
 
 // Point pdf.js at its worker (bundled with pdfjs-dist). Required for rendering.
 pdfjs.GlobalWorkerOptions.workerSrc = new URL(
@@ -47,6 +47,29 @@ const COLOR_HEX: Record<AnnotationColor, string> = {
   blue: "#bfdbfe",
   pink: "#fbcfe8",
 };
+// Continuous mode mounts a real <Page> only this many pages either side of the
+// current one; the rest are cheap placeholders (a 400-page PDF would otherwise
+// mount 400 canvases and freeze phones).
+const RENDER_WINDOW = 2;
+// Placeholder size (PDF points at scale 1) until the first page reports its own.
+const FALLBACK_PAGE_SIZE = { width: 612, height: 816 }; // 3:4 portrait
+const ACTIVE_TOGGLE = "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900";
+const IDLE_TOGGLE = "hover:bg-zinc-100 dark:hover:bg-zinc-800";
+
+/** True when a key event comes from a field the user is typing into. */
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  return (
+    target.isContentEditable ||
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement
+  );
+}
+
+function errorMessage(err: unknown, fallback: string): string {
+  return err instanceof Error && err.message ? err.message : fallback;
+}
 
 export default function PdfReader({ bookId }: { bookId: number }) {
   const [book, setBook] = useState<Book | null>(null);
@@ -58,6 +81,11 @@ export default function PdfReader({ bookId }: { bookId: number }) {
   const [panel, setPanel] = useState<Panel>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [ready, setReady] = useState(false); // progress loaded
+  // Uncommitted text in the page box; null shows the current page.
+  const [pageDraft, setPageDraft] = useState<string | null>(null);
+  // Natural page size (scale 1), measured from the first rendered page.
+  const [pageSize, setPageSize] = useState<{ width: number; height: number } | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
@@ -67,7 +95,11 @@ export default function PdfReader({ bookId }: { bookId: number }) {
 
   const containerRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const savedInitialPage = useRef(false);
+  // Latest page for effects that must not re-run on every page turn.
+  const pageRef = useRef(pageNumber);
+  useEffect(() => {
+    pageRef.current = pageNumber;
+  }, [pageNumber]);
 
   // Stable file descriptor so react-pdf doesn't refetch on every render.
   const file = useMemo(() => ({ url: mediaUrl(bookId, "pdf") }), [bookId]);
@@ -108,10 +140,12 @@ export default function PdfReader({ bookId }: { bookId: number }) {
     [numPages, viewMode]
   );
 
-  // Keyboard navigation (single-page mode).
+  // Keyboard navigation (single-page mode). Arrow keys inside the note box or
+  // the page-number field must move the caret, not turn the page.
   useEffect(() => {
     if (viewMode !== "single") return;
     const onKey = (e: KeyboardEvent) => {
+      if (isTypingTarget(e.target)) return;
       if (e.key === "ArrowRight") goTo(pageNumber + 1);
       else if (e.key === "ArrowLeft") goTo(pageNumber - 1);
     };
@@ -120,8 +154,12 @@ export default function PdfReader({ bookId }: { bookId: number }) {
   }, [goTo, pageNumber, viewMode]);
 
   // In scroll mode, track the most-visible page via IntersectionObserver.
+  // Every slot (rendered or placeholder) carries data-page, so tracking keeps
+  // working while pages outside the render window are placeholders.
   useEffect(() => {
     if (viewMode !== "scroll" || numPages === 0) return;
+    // Start at the page the reader was on, not at page 1.
+    document.getElementById(`pdf-page-${pageRef.current}`)?.scrollIntoView({ block: "start" });
     const observer = new IntersectionObserver(
       (entries) => {
         const visible = entries
@@ -143,7 +181,21 @@ export default function PdfReader({ bookId }: { bookId: number }) {
     setNumPages(numPages);
     // Clamp the resumed page to the actual document length.
     setPageNumber((p) => Math.min(Math.max(1, p), numPages));
-    if (!savedInitialPage.current) savedInitialPage.current = true;
+  }
+
+  function onPageLoad({ originalWidth, originalHeight }: { originalWidth: number; originalHeight: number }) {
+    if (!pageSize && originalWidth > 0 && originalHeight > 0) {
+      setPageSize({ width: originalWidth, height: originalHeight });
+    }
+  }
+
+  // Commit the page box on Enter/blur; an empty or invalid entry just resets it.
+  function commitPageDraft() {
+    if (pageDraft !== null) {
+      const n = parseInt(pageDraft, 10);
+      if (Number.isFinite(n)) goTo(n);
+    }
+    setPageDraft(null);
   }
 
   function toggleFullscreen() {
@@ -151,13 +203,28 @@ export default function PdfReader({ bookId }: { bookId: number }) {
     else document.exitFullscreen?.();
   }
 
-  async function addBookmark() {
-    const bm = await createBookmark({ book: bookId, page: pageNumber, label: "" });
-    setBookmarks((prev) => [...prev, bm].sort((a, b) => a.page - b.page));
+  const currentBookmark = bookmarks.find((b) => b.page === pageNumber);
+
+  // The bookmark button toggles: a second tap removes the bookmark instead of
+  // adding a duplicate.
+  async function toggleBookmark() {
+    if (currentBookmark) return removeBookmark(currentBookmark.id);
+    setActionError(null);
+    try {
+      const bm = await createBookmark({ book: bookId, page: pageNumber, label: "" });
+      setBookmarks((prev) => [...prev, bm].sort((a, b) => a.page - b.page));
+    } catch (err) {
+      setActionError(errorMessage(err, "Couldn't add the bookmark."));
+    }
   }
   async function removeBookmark(id: number) {
-    await deleteBookmark(id);
-    setBookmarks((prev) => prev.filter((b) => b.id !== id));
+    setActionError(null);
+    try {
+      await deleteBookmark(id);
+      setBookmarks((prev) => prev.filter((b) => b.id !== id));
+    } catch (err) {
+      setActionError(errorMessage(err, "Couldn't remove the bookmark."));
+    }
   }
 
   function captureSelection() {
@@ -167,19 +234,30 @@ export default function PdfReader({ bookId }: { bookId: number }) {
   }
   async function saveDraft() {
     if (!draft) return;
-    const a = await createAnnotation({
-      book: bookId,
-      page: pageNumber,
-      quoted_text: draft.quoted_text,
-      note: draft.note,
-      color: draft.color,
-    });
-    setAnnotations((prev) => [...prev, a]);
-    setDraft(null);
+    setActionError(null);
+    try {
+      const a = await createAnnotation({
+        book: bookId,
+        page: pageNumber,
+        quoted_text: draft.quoted_text,
+        note: draft.note,
+        color: draft.color,
+      });
+      setAnnotations((prev) => [...prev, a]);
+      setDraft(null);
+    } catch (err) {
+      // Keep the draft so the note isn't lost.
+      setActionError(errorMessage(err, "Couldn't save the note."));
+    }
   }
   async function removeAnnotation(id: number) {
-    await deleteAnnotation(id);
-    setAnnotations((prev) => prev.filter((a) => a.id !== id));
+    setActionError(null);
+    try {
+      await deleteAnnotation(id);
+      setAnnotations((prev) => prev.filter((a) => a.id !== id));
+    } catch (err) {
+      setActionError(errorMessage(err, "Couldn't delete the note."));
+    }
   }
 
   const pageProps = {
@@ -187,6 +265,8 @@ export default function PdfReader({ bookId }: { bookId: number }) {
     renderTextLayer: true,
     renderAnnotationLayer: false,
   };
+  const base = pageSize ?? FALLBACK_PAGE_SIZE;
+  const placeholderStyle = { width: base.width * scale, height: base.height * scale };
 
   return (
     <div ref={containerRef} className={`flex h-[calc(100vh-3.5rem)] flex-col ${THEME_BG[theme]}`}>
@@ -199,68 +279,94 @@ export default function PdfReader({ bookId }: { bookId: number }) {
         <div className="mx-2 h-5 w-px bg-zinc-200 dark:bg-zinc-800" />
 
         {/* Page nav */}
-        <button onClick={() => goTo(pageNumber - 1)} className="rounded px-2 py-1 hover:bg-zinc-100 dark:hover:bg-zinc-800" disabled={pageNumber <= 1}>
+        <button onClick={() => goTo(pageNumber - 1)} className="rounded px-2 py-1 hover:bg-zinc-100 dark:hover:bg-zinc-800" disabled={pageNumber <= 1} aria-label="Previous page">
           ‹
         </button>
         <span className="tabular-nums text-zinc-600 dark:text-zinc-400">
           <input
             type="number"
-            value={pageNumber}
+            value={pageDraft ?? String(pageNumber)}
             min={1}
             max={numPages || 1}
-            onChange={(e) => goTo(Number(e.target.value))}
+            aria-label="Page number"
+            onChange={(e) => setPageDraft(e.target.value)}
+            onBlur={commitPageDraft}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") commitPageDraft();
+              else if (e.key === "Escape") setPageDraft(null);
+            }}
             className="w-12 rounded border border-zinc-300 dark:border-zinc-700 px-1 py-0.5 text-center"
           />{" "}
           / {numPages || "…"}
         </span>
-        <button onClick={() => goTo(pageNumber + 1)} className="rounded px-2 py-1 hover:bg-zinc-100 dark:hover:bg-zinc-800" disabled={pageNumber >= numPages}>
+        <button onClick={() => goTo(pageNumber + 1)} className="rounded px-2 py-1 hover:bg-zinc-100 dark:hover:bg-zinc-800" disabled={pageNumber >= numPages} aria-label="Next page">
           ›
         </button>
 
         <div className="mx-2 h-5 w-px bg-zinc-200 dark:bg-zinc-800" />
 
         {/* Zoom */}
-        <button onClick={() => setScale((s) => Math.max(0.5, +(s - 0.2).toFixed(1)))} className="rounded px-2 py-1 hover:bg-zinc-100 dark:hover:bg-zinc-800">
+        <button onClick={() => setScale((s) => Math.max(0.5, +(s - 0.2).toFixed(1)))} className="rounded px-2 py-1 hover:bg-zinc-100 dark:hover:bg-zinc-800" aria-label="Zoom out" title="Zoom out">
           −
         </button>
         <span className="w-10 text-center text-zinc-600 dark:text-zinc-400">{Math.round(scale * 100)}%</span>
-        <button onClick={() => setScale((s) => Math.min(3, +(s + 0.2).toFixed(1)))} className="rounded px-2 py-1 hover:bg-zinc-100 dark:hover:bg-zinc-800">
+        <button onClick={() => setScale((s) => Math.min(3, +(s + 0.2).toFixed(1)))} className="rounded px-2 py-1 hover:bg-zinc-100 dark:hover:bg-zinc-800" aria-label="Zoom in" title="Zoom in">
           +
         </button>
 
         <div className="mx-2 h-5 w-px bg-zinc-200 dark:bg-zinc-800" />
 
         {/* Theme */}
-        <select value={theme} onChange={(e) => setTheme(e.target.value as Theme)} className="rounded border border-zinc-300 dark:border-zinc-700 px-2 py-1">
+        <select value={theme} aria-label="Page theme" onChange={(e) => setTheme(e.target.value as Theme)} className="rounded border border-zinc-300 dark:border-zinc-700 px-2 py-1">
           <option value="light">Light</option>
           <option value="sepia">Sepia</option>
           <option value="dark">Dark</option>
         </select>
 
         {/* View mode */}
-        <select value={viewMode} onChange={(e) => setViewMode(e.target.value as ViewMode)} className="rounded border border-zinc-300 dark:border-zinc-700 px-2 py-1">
+        <select value={viewMode} aria-label="View mode" onChange={(e) => setViewMode(e.target.value as ViewMode)} className="rounded border border-zinc-300 dark:border-zinc-700 px-2 py-1">
           <option value="single">Single page</option>
           <option value="scroll">Continuous</option>
         </select>
 
         <div className="ml-auto flex items-center gap-2">
-          <button onClick={captureSelection} className="rounded bg-amber-100 px-2 py-1 font-medium text-amber-800 hover:bg-amber-200" title="Highlight the selected text">
-            🖍 Highlight
+          <button
+            onClick={captureSelection}
+            className="rounded bg-amber-100 px-2 py-1 font-medium text-amber-800 hover:bg-amber-200 dark:bg-amber-900/40 dark:text-amber-200 dark:hover:bg-amber-900/60"
+            title="Highlight the selected text"
+            aria-label="Highlight the selected text"
+          >
+            <span aria-hidden="true">🖍</span> Highlight
           </button>
-          <button onClick={addBookmark} className="rounded px-2 py-1 hover:bg-zinc-100 dark:hover:bg-zinc-800" title="Bookmark this page">
-            🔖
+          <button
+            onClick={toggleBookmark}
+            className={`rounded px-2 py-1 ${currentBookmark ? ACTIVE_TOGGLE : IDLE_TOGGLE}`}
+            title={currentBookmark ? "Remove the bookmark on this page" : "Bookmark this page"}
+            aria-label={currentBookmark ? "Remove the bookmark on this page" : "Bookmark this page"}
+            aria-pressed={!!currentBookmark}
+          >
+            <span aria-hidden="true">🔖</span>
           </button>
-          <button onClick={() => setPanel(panel === "bookmarks" ? null : "bookmarks")} className={`rounded px-2 py-1 ${panel === "bookmarks" ? "bg-zinc-900 text-white" : "hover:bg-zinc-100 dark:hover:bg-zinc-800"}`}>
+          <button onClick={() => setPanel(panel === "bookmarks" ? null : "bookmarks")} aria-pressed={panel === "bookmarks"} className={`rounded px-2 py-1 ${panel === "bookmarks" ? ACTIVE_TOGGLE : IDLE_TOGGLE}`}>
             Bookmarks
           </button>
-          <button onClick={() => setPanel(panel === "notes" ? null : "notes")} className={`rounded px-2 py-1 ${panel === "notes" ? "bg-zinc-900 text-white" : "hover:bg-zinc-100 dark:hover:bg-zinc-800"}`}>
+          <button onClick={() => setPanel(panel === "notes" ? null : "notes")} aria-pressed={panel === "notes"} className={`rounded px-2 py-1 ${panel === "notes" ? ACTIVE_TOGGLE : IDLE_TOGGLE}`}>
             Notes
           </button>
-          <button onClick={toggleFullscreen} className="rounded px-2 py-1 hover:bg-zinc-100 dark:hover:bg-zinc-800" title="Fullscreen">
-            ⛶
+          <button onClick={toggleFullscreen} className={`rounded px-2 py-1 ${IDLE_TOGGLE}`} title="Fullscreen" aria-label="Toggle fullscreen">
+            <span aria-hidden="true">⛶</span>
           </button>
         </div>
       </div>
+
+      {actionError && (
+        <div role="alert" className="flex items-center gap-2 border-b border-red-200 bg-red-50 px-3 py-1.5 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/60 dark:text-red-300">
+          <span className="flex-1">{actionError}</span>
+          <button onClick={() => setActionError(null)} className="rounded px-1 hover:bg-red-100 dark:hover:bg-red-900/60" aria-label="Dismiss error">
+            ✕
+          </button>
+        </div>
+      )}
 
       <div className="flex min-h-0 flex-1">
         {/* Viewer */}
@@ -282,15 +388,22 @@ export default function PdfReader({ bookId }: { bookId: number }) {
             {numPages > 0 &&
               (viewMode === "single" ? (
                 <div className="flex justify-center" style={{ filter: THEME_PAGE_FILTER[theme] }}>
-                  <Page pageNumber={pageNumber} {...pageProps} className="shadow-lg" />
+                  <Page pageNumber={pageNumber} {...pageProps} onLoadSuccess={onPageLoad} className="shadow-lg" />
                 </div>
               ) : (
                 <div className="flex flex-col items-center gap-4" style={{ filter: THEME_PAGE_FILTER[theme] }}>
-                  {Array.from({ length: numPages }, (_, i) => (
-                    <div key={i + 1} id={`pdf-page-${i + 1}`} data-page={i + 1}>
-                      <Page pageNumber={i + 1} {...pageProps} className="shadow-lg" />
-                    </div>
-                  ))}
+                  {Array.from({ length: numPages }, (_, i) => {
+                    const n = i + 1;
+                    return (
+                      <div key={n} id={`pdf-page-${n}`} data-page={n}>
+                        {Math.abs(n - pageNumber) <= RENDER_WINDOW ? (
+                          <Page pageNumber={n} {...pageProps} onLoadSuccess={onPageLoad} className="shadow-lg" />
+                        ) : (
+                          <div style={placeholderStyle} className="bg-white shadow-lg" aria-hidden="true" />
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               ))}
           </Document>
@@ -332,7 +445,7 @@ function BookmarksPanel({
     <div>
       <h3 className="mb-3 font-semibold text-zinc-900 dark:text-zinc-100">Bookmarks</h3>
       {bookmarks.length === 0 ? (
-        <p className="text-sm text-zinc-400">No bookmarks yet. Tap 🔖 to add one.</p>
+        <p className={`text-sm ${muted}`}>No bookmarks yet. Tap 🔖 to add one.</p>
       ) : (
         <ul className="space-y-1">
           {bookmarks.map((b) => (
@@ -340,7 +453,7 @@ function BookmarksPanel({
               <button onClick={() => onJump(b.page)} className="text-sm text-zinc-700 dark:text-zinc-300 hover:underline">
                 Page {b.page}
               </button>
-              <button onClick={() => onRemove(b.id)} className="text-xs text-red-500 hover:text-red-700">
+              <button onClick={() => onRemove(b.id)} className="text-xs text-red-500 hover:text-red-700" aria-label={`Remove bookmark on page ${b.page}`}>
                 ✕
               </button>
             </li>
@@ -377,7 +490,7 @@ function NotesPanel({
               “{draft.quoted_text}”
             </p>
           ) : (
-            <p className="mb-2 text-xs text-zinc-400">
+            <p className={`mb-2 text-xs ${muted}`}>
               Tip: select text in the page first to quote it.
             </p>
           )}
@@ -385,6 +498,7 @@ function NotesPanel({
             value={draft.note}
             onChange={(e) => setDraft({ ...draft, note: e.target.value })}
             placeholder="Add a note…"
+            aria-label="Note"
             rows={2}
             className="w-full rounded border border-zinc-300 dark:border-zinc-700 p-2 text-sm"
           />
@@ -393,12 +507,13 @@ function NotesPanel({
               <button
                 key={c}
                 onClick={() => setDraft({ ...draft, color: c })}
-                className={`h-5 w-5 rounded-full ${draft.color === c ? "ring-2 ring-zinc-900" : ""}`}
+                className={`h-5 w-5 rounded-full ${draft.color === c ? "ring-2 ring-zinc-900 dark:ring-zinc-100" : ""}`}
                 style={{ backgroundColor: COLOR_HEX[c] }}
-                aria-label={c}
+                aria-label={`${c} highlight`}
+                aria-pressed={draft.color === c}
               />
             ))}
-            <button onClick={onSaveDraft} className="ml-auto rounded bg-zinc-900 px-2 py-1 text-xs text-white">
+            <button onClick={onSaveDraft} className="ml-auto rounded bg-zinc-900 px-2 py-1 text-xs text-white hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white">
               Save
             </button>
             <button onClick={() => setDraft(null)} className="rounded px-2 py-1 text-xs text-zinc-500 dark:text-zinc-400">
@@ -409,7 +524,7 @@ function NotesPanel({
       )}
 
       {annotations.length === 0 ? (
-        <p className="text-sm text-zinc-400">No notes yet. Select text and tap 🖍 Highlight.</p>
+        <p className={`text-sm ${muted}`}>No notes yet. Select text and tap 🖍 Highlight.</p>
       ) : (
         <ul className="space-y-2">
           {annotations.map((a) => (
@@ -418,7 +533,7 @@ function NotesPanel({
                 <button onClick={() => onJump(a.page)} className="text-xs font-medium text-zinc-700 hover:underline">
                   Page {a.page}
                 </button>
-                <button onClick={() => onRemove(a.id)} className="text-xs text-zinc-600 hover:text-red-700">
+                <button onClick={() => onRemove(a.id)} className="text-xs text-zinc-600 hover:text-red-700" aria-label={`Delete note on page ${a.page}`}>
                   ✕
                 </button>
               </div>

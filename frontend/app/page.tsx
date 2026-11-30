@@ -42,42 +42,67 @@ const NEWS = [
   },
 ];
 
+type Shelves = {
+  newArrivals: Book[];
+  topRated: Book[];
+  audiobooks: Book[];
+  videos: Book[];
+  ebooks: Book[];
+};
+
+const EMPTY_SHELVES: Shelves = {
+  newArrivals: [],
+  topRated: [],
+  audiobooks: [],
+  videos: [],
+  ebooks: [],
+};
+
 export default function Home() {
   const { user } = useAuth();
-  const [books, setBooks] = useState<Book[]>([]);
+  const [shelves, setShelves] = useState<Shelves>(EMPTY_SHELVES);
   const [library, setLibrary] = useState<LibraryEntry[]>([]);
   const [loading, setLoading] = useState(true);
 
+  // Each shelf is its own server query (FE-18): filtering the 20 newest books
+  // client-side hid older top-rated titles and most of the audio/video catalogue.
   useEffect(() => {
-    listBooks({ ordering: "-created_at" })
-      .then((d) => setBooks(d.results))
+    Promise.all([
+      listBooks({ ordering: "-created_at" }),
+      listBooks({ ordering: "-avg_rating" }),
+      listBooks({ ordering: "-created_at", has_audio: true }),
+      listBooks({ ordering: "-created_at", has_video: true }),
+      listBooks({ ordering: "-created_at", has_pdf: true }),
+    ])
+      .then(([fresh, rated, audio, video, pdf]) =>
+        setShelves({
+          newArrivals: fresh.results,
+          // -avg_rating still lists unrated books (null) at the end; drop them.
+          topRated: rated.results.filter((b) => b.average_rating != null),
+          audiobooks: audio.results,
+          videos: video.results,
+          ebooks: pdf.results,
+        })
+      )
       .catch(() => {})
       .finally(() => setLoading(false));
   }, []);
 
   useEffect(() => {
     if (user) getLibrary().then(setLibrary).catch(() => {});
-    else setLibrary([]);
   }, [user]);
 
-  const shelves = useMemo(() => {
-    const topRated = [...books]
-      .filter((b) => b.average_rating != null)
-      .sort((a, b) => (b.average_rating ?? 0) - (a.average_rating ?? 0));
-    const continueBooks = library
-      .filter((e) => (e.progress?.percent ?? 0) > 0)
-      .map((e) => e.book);
-    return {
-      newArrivals: books,
-      topRated,
-      audiobooks: books.filter((b) => b.has_audio),
-      ebooks: books.filter((b) => b.has_pdf),
-      videos: books.filter((b) => b.has_video),
-      continueBooks,
-    };
-  }, [books, library]);
+  // A signed-out visitor has no shelf, even if a previous user's library is
+  // still in state.
+  const continueBooks = useMemo(
+    () =>
+      user
+        ? library.filter((e) => (e.progress?.percent ?? 0) > 0).map((e) => e.book)
+        : [],
+    [user, library]
+  );
 
-  const featured = shelves.topRated[0] ?? books[0] ?? null;
+  const featured = shelves.topRated[0] ?? shelves.newArrivals[0] ?? null;
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-violet-50 via-white to-zinc-50 text-zinc-900 dark:from-[#1c1430] dark:via-zinc-950 dark:to-black dark:text-white">
@@ -175,28 +200,42 @@ export default function Home() {
           <div className="flex items-center justify-center gap-2 py-20 text-zinc-500 dark:text-zinc-400">
             <Spinner /> Loading the shelves…
           </div>
-        ) : books.length === 0 ? (
+        ) : shelves.newArrivals.length === 0 ? (
           <div className="rounded-2xl border border-zinc-200 bg-white p-12 text-center shadow-sm dark:border-white/10 dark:bg-white/5">
             <p className="text-lg text-zinc-700 dark:text-zinc-300">The store is empty right now.</p>
-            <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-              {user?.is_staff
-                ? "Add your first book from the Django admin to fill these shelves."
-                : "Check back soon — new books are on the way."}
-            </p>
-            <Link
-              href="/books"
-              className="mt-5 inline-block rounded-full bg-zinc-900 px-5 py-2.5 font-semibold text-white dark:bg-white dark:text-zinc-900"
-            >
-              Go to store
-            </Link>
+            {user?.is_staff ? (
+              <>
+                <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
+                  Add a book and it will show up on these shelves.
+                </p>
+                <Link
+                  href="/admin/books/new"
+                  className="mt-5 inline-block rounded-full bg-zinc-900 px-5 py-2.5 font-semibold text-white dark:bg-white dark:text-zinc-900"
+                >
+                  Add your first book in the admin console
+                </Link>
+              </>
+            ) : (
+              <>
+                <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
+                  Check back soon — new books are on the way.
+                </p>
+                <Link
+                  href="/books"
+                  className="mt-5 inline-block rounded-full bg-zinc-900 px-5 py-2.5 font-semibold text-white dark:bg-white dark:text-zinc-900"
+                >
+                  Go to store
+                </Link>
+              </>
+            )}
           </div>
         ) : (
           <>
-            {shelves.continueBooks.length > 0 && (
+            {continueBooks.length > 0 && (
               <BookShelf
                 title="Continue reading"
                 subtitle="Jump back in"
-                books={shelves.continueBooks}
+                books={continueBooks}
               />
             )}
             <BookShelf title="New arrivals" subtitle="Fresh on the shelves" books={shelves.newArrivals} />

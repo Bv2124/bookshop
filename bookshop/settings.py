@@ -110,8 +110,21 @@ REST_FRAMEWORK = {
         "anon": os.environ.get("DJANGO_THROTTLE_ANON", "60/min"),
         "user": os.environ.get("DJANGO_THROTTLE_USER", "1000/hour"),
         "auth": os.environ.get("DJANGO_THROTTLE_AUTH", "30/min"),
+        # Login attempts per *target username* (store/throttles.py). Unlike the
+        # IP-keyed "auth" bucket this can't be dodged by spoofing
+        # X-Forwarded-For, so it is the real brute-force defence.
+        "auth_user": os.environ.get("DJANGO_THROTTLE_AUTH_USER", "10/min"),
         "payments": os.environ.get("DJANGO_THROTTLE_PAYMENTS", "20/min"),
     },
+    # How many reverse proxies sit in front of the app, so the IP throttles
+    # read the right hop of X-Forwarded-For. Unset = DRF's default (None),
+    # which trusts the header's first address when present. Set
+    # DJANGO_NUM_PROXIES=1 on Render (one trusted proxy).
+    "NUM_PROXIES": (
+        int(os.environ["DJANGO_NUM_PROXIES"])
+        if os.environ.get("DJANGO_NUM_PROXIES", "").strip()
+        else None
+    ),
 }
 
 # Auth-token lifetime. DRF tokens don't expire by default, so a leaked token is

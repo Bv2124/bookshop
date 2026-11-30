@@ -4,6 +4,9 @@ media, progress, reviews. Run with:  python manage.py test
 import hashlib
 import hmac
 import json
+import os
+import shutil
+import tempfile
 from datetime import date, timedelta
 from decimal import Decimal
 from io import BytesIO
@@ -51,6 +54,26 @@ RZP_KEYS = {
 
 
 class BaseAPITest(APITestCase):
+    """Shared fixtures. Uploads (covers, PDFs) go to a throw-away temp directory
+    so a test run never writes into the repo's real media/ and protected_media/
+    (ProtectedStorage reads PROTECTED_MEDIA_ROOT lazily, so the override works)."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls._media_tmp = tempfile.mkdtemp(prefix="bookshop-test-")
+        cls._media_override = override_settings(
+            MEDIA_ROOT=os.path.join(cls._media_tmp, "media"),
+            PROTECTED_MEDIA_ROOT=os.path.join(cls._media_tmp, "protected"),
+        )
+        cls._media_override.enable()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._media_override.disable()
+        shutil.rmtree(cls._media_tmp, ignore_errors=True)
+        super().tearDownClass()
+
     def setUp(self):
         # Reset DRF's throttle counters (stored in the cache) between tests so
         # one test's requests can't trip another's rate limit.

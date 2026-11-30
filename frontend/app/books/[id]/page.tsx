@@ -3,9 +3,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { getBook } from "@/lib/api";
+import { ApiError, getBook, isNotFound } from "@/lib/api";
 import type { Book } from "@/lib/types";
-import { formatPrice } from "@/lib/format";
+import { formatDuration, priceLabel } from "@/lib/format";
 import BookCover from "@/components/BookCover";
 import BuyButton from "@/components/BuyButton";
 import RatingStars from "@/components/RatingStars";
@@ -25,7 +25,16 @@ export default function BookDetailPage() {
   const load = useCallback(() => {
     getBook(id)
       .then(setBook)
-      .catch((err) => setError(err.message))
+      .catch((err) =>
+        // DRF's "No Book matches the given query." isn't for customers.
+        setError(
+          isNotFound(err)
+            ? "Book not found."
+            : err instanceof ApiError && err.status === 0
+              ? err.message
+              : "Couldn't load this book. Please try again."
+        )
+      )
       .finally(() => setLoading(false));
   }, [id]);
 
@@ -52,6 +61,9 @@ export default function BookDetailPage() {
       </Container>
     );
 
+  const audioLength = formatDuration(book.audio_duration);
+  const videoLength = formatDuration(book.video_duration);
+
   return (
     <Container className="space-y-8">
       <Link href="/books" className="text-sm text-zinc-500 dark:text-zinc-400 hover:underline">
@@ -77,9 +89,24 @@ export default function BookDetailPage() {
           </div>
 
           <div className="mt-2 flex flex-wrap items-center gap-2">
-            {book.has_pdf && <Badge>📖 PDF</Badge>}
-            {book.has_audio && <Badge>🎧 Audiobook</Badge>}
-            {book.has_video && <Badge>🎬 Video</Badge>}
+            {book.has_pdf && (
+              <Badge>
+                <span aria-hidden="true">📖</span>&nbsp;PDF
+                {book.page_count ? ` · ${book.page_count} pages` : ""}
+              </Badge>
+            )}
+            {book.has_audio && (
+              <Badge>
+                <span aria-hidden="true">🎧</span>&nbsp;Audiobook
+                {audioLength && ` · ${audioLength}`}
+              </Badge>
+            )}
+            {book.has_video && (
+              <Badge>
+                <span aria-hidden="true">🎬</span>&nbsp;Video
+                {videoLength && ` · ${videoLength}`}
+              </Badge>
+            )}
             {book.is_owned && <Badge tone="green">In your library</Badge>}
           </div>
 
@@ -125,9 +152,9 @@ export default function BookDetailPage() {
             ) : (
               <div>
                 <p className="mb-2 text-2xl font-bold text-zinc-900 dark:text-zinc-100">
-                  {formatPrice(book.price)}
+                  {priceLabel(book.price)}
                 </p>
-                <BuyButton bookId={book.id} price={book.price} />
+                <BuyButton bookId={book.id} price={book.price} inStock={book.in_stock} />
               </div>
             )}
           </div>

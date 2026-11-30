@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { listBooks } from "@/lib/api";
 import type { Book } from "@/lib/types";
-import { formatPrice } from "@/lib/format";
+import { priceLabel } from "@/lib/format";
 import SearchBar from "@/components/SearchBar";
 import Pagination from "@/components/Pagination";
 import BookCover from "@/components/BookCover";
@@ -15,34 +16,77 @@ import { Alert, Badge, card, Spinner } from "@/components/ui";
 const ORDERINGS = [
   { value: "title", label: "Title (A→Z)" },
   { value: "-published", label: "Newest" },
+  { value: "-avg_rating", label: "Top rated" },
   { value: "price", label: "Price (low→high)" },
   { value: "-price", label: "Price (high→low)" },
 ];
+const DEFAULT_ORDERING = "title";
 
-export default function StorePage() {
-  const [books, setBooks] = useState<Book[]>([]);
-  const [count, setCount] = useState(0);
-  const [page, setPage] = useState(1);
-  const [search, setSearch] = useState("");
-  const [ordering, setOrdering] = useState("title");
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+/** Positive integer from the query string, else 1. */
+function pageParam(raw: string | null): number {
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 ? n : 1;
+}
 
-  const load = useCallback(() => {
-    setLoading(true);
-    setError(null);
-    listBooks({ page, search, ordering })
-      .then((data) => {
-        setBooks(data.results);
-        setCount(data.count);
-      })
-      .catch((err) => setError(err.message))
-      .finally(() => setLoading(false));
-  }, [page, search, ordering]);
+function StoreInner() {
+  // Page/search/sort live in the URL (not component state) so Back from a
+  // book restores exactly the list the reader came from.
+  const params = useSearchParams();
+  const router = useRouter();
+  const page = pageParam(params.get("page"));
+  const search = params.get("q") ?? "";
+  const rawOrdering = params.get("ordering");
+  const ordering = ORDERINGS.some((o) => o.value === rawOrdering)
+    ? (rawOrdering as string)
+    : DEFAULT_ORDERING;
+
+  // Each response is tagged with the query it answers, so "loading" is simply
+  // "the latest result is for a different query" and a slow, stale response
+  // can't overwrite a newer one.
+  const key = `${page}|${search}|${ordering}`;
+  const [result, setResult] = useState<{
+    key: string;
+    books: Book[];
+    count: number;
+    error: string | null;
+  } | null>(null);
+  const loading = result?.key !== key;
+  const books = result?.books ?? [];
+  const count = result?.count ?? 0;
+  const error = loading ? null : result.error;
+
+  /** Merge changes into the query string; defaults are left out. */
+  const setQuery = useCallback(
+    (next: { page?: number; q?: string; ordering?: string }) => {
+      const qs = new URLSearchParams(params.toString());
+      for (const [name, value] of Object.entries(next)) {
+        const isDefault =
+          value === undefined ||
+          value === "" ||
+          (name === "page" && value === 1) ||
+          (name === "ordering" && value === DEFAULT_ORDERING);
+        if (isDefault) qs.delete(name);
+        else qs.set(name, String(value));
+      }
+      const query = qs.toString();
+      router.replace(query ? `/books?${query}` : "/books", { scroll: false });
+    },
+    [params, router]
+  );
 
   useEffect(() => {
-    load();
-  }, [load]);
+    let cancelled = false;
+    listBooks({ page, search, ordering })
+      .then((data) => {
+        if (!cancelled) setResult({ key, books: data.results, count: data.count, error: null });
+      })
+      .catch((err) => {
+        if (!cancelled) setResult({ key, books: [], count: 0, error: err.message });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [key, page, search, ordering]);
 
   return (
     <Container className="space-y-5">
@@ -50,19 +94,16 @@ export default function StorePage() {
 
       <div className="flex flex-wrap items-center gap-3">
         <SearchBar
+          initial={search}
           placeholder="Search by title or author…"
-          onSearch={(v) => {
-            setPage(1);
-            setSearch(v);
-          }}
+          label="Search books"
+          onSearch={(v) => setQuery({ q: v, page: 1 })}
         />
         <select
-          className="rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm text-zinc-700 dark:text-zinc-300 shadow-sm outline-none focus:border-zinc-900"
+          aria-label="Sort books"
+          className="rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm text-zinc-700 dark:text-zinc-300 shadow-sm outline-none focus:border-zinc-900 dark:focus:border-zinc-400"
           value={ordering}
-          onChange={(e) => {
-            setPage(1);
-            setOrdering(e.target.value);
-          }}
+          onChange={(e) => setQuery({ ordering: e.target.value, page: 1 })}
         >
           {ORDERINGS.map((o) => (
             <option key={o.value} value={o.value}>
@@ -103,14 +144,18 @@ export default function StorePage() {
                 <div className="mt-1 flex items-center gap-1.5">
                   <RatingStars value={book.average_rating} size="sm" />
                   <span className="flex gap-1">
-                    {book.has_pdf && <span title="PDF available">📖</span>}
-                    {book.has_audio && <span title="Audiobook available">🎧</span>}
-                    {book.has_video && <span title="Video available">🎬</span>}
+                    {book.has_pdf && <span title="PDF available" role="img" aria-label="PDF available">📖</span>}
+                    {book.has_audio && <span title="Audiobook available" role="img" aria-label="Audiobook available">🎧</span>}
+                    {book.has_video && <span title="Video available" role="img" aria-label="Video available">🎬</span>}
                   </span>
                 </div>
                 <div className="mt-auto flex items-center justify-between pt-2">
-                  <span className="font-semibold text-zinc-900 dark:text-zinc-100">{formatPrice(book.price)}</span>
-                  {book.is_owned && <Badge tone="green">Owned</Badge>}
+                  <span className="font-semibold text-zinc-900 dark:text-zinc-100">{priceLabel(book.price)}</span>
+                  {book.is_owned ? (
+                    <Badge tone="green">Owned</Badge>
+                  ) : (
+                    !book.in_stock && <Badge>Unavailable</Badge>
+                  )}
                 </div>
               </div>
             </Link>
@@ -118,7 +163,26 @@ export default function StorePage() {
         </div>
       )}
 
-      {!loading && <Pagination count={count} page={page} onPageChange={setPage} />}
+      {!loading && (
+        <Pagination count={count} page={page} onPageChange={(p) => setQuery({ page: p })} />
+      )}
     </Container>
+  );
+}
+
+export default function StorePage() {
+  // useSearchParams requires a Suspense boundary during static rendering.
+  return (
+    <Suspense
+      fallback={
+        <Container>
+          <div className="flex items-center gap-2 py-12 text-zinc-500 dark:text-zinc-400">
+            <Spinner /> Loading books…
+          </div>
+        </Container>
+      }
+    >
+      <StoreInner />
+    </Suspense>
   );
 }

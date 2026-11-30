@@ -46,9 +46,25 @@ export function formatPriceExact(value: string | number | null | undefined): str
   });
 }
 
-/** Convert a rupee amount to integer paise (Razorpay's smallest unit). Mirrors
- *  payments.to_paise on the backend; used only as a display/sanity helper since
- *  the server is authoritative for the charged amount. */
-export function toPaise(value: string | number): number {
-  return Math.round(Number(value) * 100);
+/**
+ * Price as shown on a Buy button or card: "Free" for a ₹0 item (the backend
+ * grants these without a payment), otherwise the same as formatPrice.
+ */
+export function priceLabel(value: string | number | null | undefined): string {
+  return Number(value) === 0 ? "Free" : formatPrice(value);
+}
+
+/**
+ * Human length for audio/video, e.g. 2880 -> "48 min", 18720 -> "5 h 12 min".
+ * Returns "" when the duration is unknown (null/undefined/NaN) or zero, so
+ * callers can render it conditionally without their own guard.
+ */
+export function formatDuration(seconds: number | null | undefined): string {
+  if (seconds == null || !Number.isFinite(seconds) || seconds <= 0) return "";
+  const totalMinutes = Math.round(seconds / 60);
+  if (totalMinutes < 1) return "1 min";
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (hours === 0) return `${minutes} min`;
+  return minutes === 0 ? `${hours} h` : `${hours} h ${minutes} min`;
 }

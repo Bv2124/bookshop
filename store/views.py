@@ -7,7 +7,7 @@ from datetime import date
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
-from django.db.models import Avg, Count, Q, Sum
+from django.db.models import Avg, Count, Prefetch, ProtectedError, Q, Sum
 from django.http import (
     FileResponse,
     Http404,
@@ -15,7 +15,7 @@ from django.http import (
     StreamingHttpResponse,
 )
 from django.shortcuts import get_object_or_404
-from rest_framework import filters, permissions, status, viewsets
+from rest_framework import filters, permissions, serializers, status, viewsets
 from rest_framework.authtoken.models import Token
 from rest_framework.authtoken.views import ObtainAuthToken
 from rest_framework.decorators import (
@@ -26,7 +26,7 @@ from rest_framework.decorators import (
 )
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
-from rest_framework.throttling import AnonRateThrottle, ScopedRateThrottle
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from . import commerce, payments
@@ -47,6 +47,7 @@ from .models import (
     Review,
 )
 from .serializers import (
+    MAX_YOUTUBE_IMPORT_URLS,
     AdminUserSerializer,
     AnnotationSerializer,
     AuthorSerializer,
@@ -54,6 +55,7 @@ from .serializers import (
     BookListSerializer,
     BookWriteSerializer,
     BookmarkSerializer,
+    CheckoutRequestSerializer,
     CollectionDetailSerializer,
     CollectionListSerializer,
     CollectionWriteSerializer,
@@ -63,7 +65,10 @@ from .serializers import (
     RegisterSerializer,
     ReviewSerializer,
     UserSerializer,
+    YouTubeImportRequestSerializer,
 )
+# Re-exported: `from store.views import AuthRateThrottle` predates throttles.py.
+from .throttles import AuthRateThrottle, LoginUsernameThrottle
 from .youtube import download_bytes, fetch_oembed
 
 User = get_user_model()
@@ -71,8 +76,8 @@ logger = logging.getLogger("store.payments")
 
 # Upper bounds on batch/admin endpoints so a single request can't tie up a
 # worker with unbounded work (see audit M3). Generous enough for real bulk use.
+# (MAX_YOUTUBE_IMPORT_URLS lives with its request serializer.)
 MAX_BULK_BOOKS = 500
-MAX_YOUTUBE_IMPORT_URLS = 50
 
 
 # ---- Helpers --------------------------------------------------------------
@@ -80,6 +85,47 @@ MAX_YOUTUBE_IMPORT_URLS = 50
 # Books are readable via direct purchase, a purchased collection, or a free
 # (open) collection — see store/access.py.
 user_owns_book = user_can_read
+
+
+def int_param(request, name):
+    """An integer query param: None when missing/blank, else int. Garbage is a
+    400 rather than a ValueError 500 deep inside the ORM (ROB-2)."""
+    raw = request.query_params.get(name)
+    if raw is None or not raw.strip():
+        return None
+    try:
+        return int(raw)
+    except ValueError:
+        raise serializers.ValidationError({name: "Must be an integer."})
+
+
+def ratings_for(book_ids) -> dict:
+    """{book_id: average rating rounded to 1dp} for many books in ONE query."""
+    return {
+        row["book_id"]: round(row["avg"], 1)
+        for row in Review.objects.filter(book_id__in=book_ids)
+        .values("book_id")
+        .annotate(avg=Avg("rating"))
+    }
+
+
+class _ProtectedDestroyMixin:
+    """destroy() that turns a PROTECT-ed delete into HTTP 409 with a hint at
+    the safe alternative, instead of a 500 (DATA-4/5/6)."""
+
+    def protected_delete_message(self, instance) -> str:
+        raise NotImplementedError
+
+    def destroy(self, request, *args, **kwargs):
+        instance = self.get_object()
+        try:
+            self.perform_destroy(instance)
+        except ProtectedError:
+            return Response(
+                {"detail": self.protected_delete_message(instance)},
+                status=status.HTTP_409_CONFLICT,
+            )
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 def resolve_media_user(request):
@@ -141,8 +187,14 @@ def stream_protected_file(request, file_field, download_name):
         )
 
     start_s, end_s = match.groups()
-    start = int(start_s) if start_s else 0
-    end = int(end_s) if end_s else size - 1
+    if not start_s and end_s:
+        # Suffix range "bytes=-N" = the LAST N bytes (RFC 9110), clamped to
+        # the file size (ROB-8).
+        start = max(size - int(end_s), 0)
+        end = size - 1
+    else:
+        start = int(start_s) if start_s else 0
+        end = int(end_s) if end_s else size - 1
     end = min(end, size - 1)
     if start > end:
         resp = Response(status=status.HTTP_416_REQUESTED_RANGE_NOT_SATISFIABLE)
@@ -173,13 +225,6 @@ def stream_protected_file(request, file_field, download_name):
 
 # ---- Auth -----------------------------------------------------------------
 
-class AuthRateThrottle(AnonRateThrottle):
-    """Tighter, dedicated limit for login/registration (brute-force defence).
-    Rate comes from DEFAULT_THROTTLE_RATES['auth'] in settings."""
-
-    scope = "auth"
-
-
 @api_view(["POST"])
 @permission_classes([permissions.AllowAny])
 @throttle_classes([AuthRateThrottle])
@@ -198,7 +243,9 @@ class LoginView(ObtainAuthToken):
     """Username + password -> {token, user}. Built on DRF's ObtainAuthToken."""
 
     permission_classes = [permissions.AllowAny]
-    throttle_classes = [AuthRateThrottle]
+    # Per-IP AND per-username buckets: rotating (or spoofing) IPs doesn't buy
+    # more guesses at one account (SEC-4).
+    throttle_classes = [AuthRateThrottle, LoginUsernameThrottle]
 
     def post(self, request, *args, **kwargs):
         serializer = self.serializer_class(
@@ -206,11 +253,11 @@ class LoginView(ObtainAuthToken):
         )
         serializer.is_valid(raise_exception=True)
         user = serializer.validated_data["user"]
-        token, created = Token.objects.get_or_create(user=user)
-        # Rotate a stale token so re-login always returns a usable one.
-        if not created and token_expired(token):
-            token.delete()
-            token = Token.objects.create(user=user)
+        # Always rotate: a fresh token restarts the expiry window, so an
+        # active user isn't logged out N days after their FIRST login (UX-4).
+        # (One token per user, so this also signs out other devices.)
+        Token.objects.filter(user=user).delete()
+        token = Token.objects.create(user=user)
         return Response({"token": token.key, "user": UserSerializer(user).data})
 
 
@@ -239,8 +286,7 @@ class IsAdminOrReadOnly(permissions.BasePermission):
         return bool(request.user and request.user.is_staff)
 
 
-class AuthorViewSet(viewsets.ModelViewSet):
-    queryset = Author.objects.all().order_by("name")
+class AuthorViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
     serializer_class = AuthorSerializer
     permission_classes = [IsAdminOrReadOnly]
     filter_backends = [filters.SearchFilter, filters.OrderingFilter]
@@ -248,20 +294,85 @@ class AuthorViewSet(viewsets.ModelViewSet):
     ordering_fields = ["name", "id"]
     ordering = ["name"]
 
+    def get_queryset(self):
+        # Prefetch the nested books in one query; non-staff only ever see
+        # published ones (SEC-2).
+        books = Book.objects.select_related("author").order_by("title")
+        if not (self.request.user and self.request.user.is_staff):
+            books = books.filter(is_published=True)
+        return Author.objects.prefetch_related(Prefetch("books", queryset=books)).order_by("name")
 
-class BookViewSet(viewsets.ModelViewSet):
+    def _books_context(self, authors) -> dict:
+        """Serializer context with ratings + ownership for every nested book,
+        resolved in bulk so the query count doesn't grow with the catalogue
+        (PERF-2)."""
+        book_ids = [book.id for author in authors for book in author.books.all()]
+        ctx = self.get_serializer_context()
+        ctx["ratings_by_book"] = ratings_for(book_ids)
+        ctx["owned_book_ids"] = owned_book_ids(self.request.user, book_ids)
+        return ctx
+
+    def list(self, request, *args, **kwargs):
+        queryset = self.filter_queryset(self.get_queryset())
+        page = self.paginate_queryset(queryset)
+        authors = list(page) if page is not None else list(queryset)
+        serializer = AuthorSerializer(authors, many=True, context=self._books_context(authors))
+        if page is not None:
+            return self.get_paginated_response(serializer.data)
+        return Response(serializer.data)
+
+    def retrieve(self, request, *args, **kwargs):
+        author = self.get_object()
+        return Response(AuthorSerializer(author, context=self._books_context([author])).data)
+
+    def protected_delete_message(self, instance) -> str:
+        n = instance.books.count()
+        return f"{n} book(s) by this author exist — reassign or delete them first."
+
+
+_TRUTHY = {"1", "true"}
+
+
+class BookViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
     permission_classes = [IsAdminOrReadOnly]
     filter_backends = [filters.SearchFilter, filters.OrderingFilter]
     search_fields = ["title", "author__name"]
-    ordering_fields = ["title", "price", "published", "created_at", "id"]
+    ordering_fields = ["title", "price", "published", "created_at", "id", "avg_rating"]
     ordering = ["title"]
 
     def get_queryset(self):
         qs = Book.objects.select_related("author").all()
-        # Non-staff only ever see published books in the catalogue.
-        if not (self.request.user and self.request.user.is_staff):
+        user = self.request.user
+        if not (user and user.is_authenticated):
+            # The public only ever sees published books.
             qs = qs.filter(is_published=True)
-        return qs.order_by("title")
+        elif not user.is_staff:
+            # Readers also keep what they own after it's unpublished — the
+            # library, detail page and progress must agree (UX-2). Subqueries,
+            # not joins: joining purchases would multiply the review rows the
+            # avg_rating annotation below aggregates over (and need DISTINCT).
+            qs = qs.filter(
+                Q(is_published=True)
+                | Q(id__in=Purchase.objects.filter(user=user).values("book_id"))
+                | Q(
+                    id__in=CollectionItem.objects.filter(
+                        collection__purchases__user=user
+                    ).values("book_id")
+                )
+            )
+
+        # Catalogue filters for the home page rows (?has_pdf=1 etc.).
+        params = self.request.query_params
+        if params.get("has_pdf", "").lower() in _TRUTHY:
+            qs = qs.exclude(pdf_file="")
+        if params.get("has_audio", "").lower() in _TRUTHY:
+            qs = qs.exclude(audio_file="")
+        if params.get("has_video", "").lower() in _TRUTHY:
+            qs = qs.exclude(Q(video_file="") & Q(video_url=""))
+
+        # avg_rating: sortable (?ordering=-avg_rating) and read by the
+        # serializer, so no per-book rating query.
+        return qs.annotate(avg_rating=Avg("reviews__rating")).order_by("title")
 
     def get_serializer_class(self):
         if self.action in ("create", "update", "partial_update", "bulk"):
@@ -285,11 +396,11 @@ class BookViewSet(viewsets.ModelViewSet):
 
         book_ids = [book.id for book in objects]
         ctx = self.get_serializer_context()
+        # Ratings come from the avg_rating annotation (no extra query).
         ctx["ratings_by_book"] = {
-            row["book_id"]: round(row["avg"], 1)
-            for row in Review.objects.filter(book_id__in=book_ids)
-            .values("book_id")
-            .annotate(avg=Avg("rating"))
+            book.id: round(book.avg_rating, 1)
+            for book in objects
+            if book.avg_rating is not None
         }
         ctx["owned_book_ids"] = owned_book_ids(request.user, book_ids)
 
@@ -298,7 +409,11 @@ class BookViewSet(viewsets.ModelViewSet):
             return self.get_paginated_response(serializer.data)
         return Response(serializer.data)
 
-    # -- Bulk add (admin) --------------------------------------------------
+    def protected_delete_message(self, instance) -> str:
+        n = instance.purchases.count()
+        return f"{n} reader(s) own this book — unpublish it instead of deleting."
+
+    # -- Bulk add (admin)--------------------------------------------------
 
     @action(detail=False, methods=["post"], permission_classes=[permissions.IsAdminUser])
     def bulk(self, request):
@@ -398,23 +513,43 @@ class LibraryView(APIView):
 
     permission_classes = [permissions.IsAuthenticated]
 
+    # When a book qualifies several ways, the stronger claim wins.
+    _SOURCE_RANK = {"purchase": 0, "collection": 1, "free": 2}
+
     def get(self, request):
         user = request.user
-        # book_id -> (book, earliest acquisition date). A book can be acquired
-        # directly OR by buying a collection that contains it.
+        # book_id -> (book, acquired_at, source). A book can be bought
+        # directly, come with a purchased collection, or sit in a free (open)
+        # collection (UX-3) — the same rules as store/access.py.
         acquired = {}
+
+        def offer(book, acquired_at, source):
+            current = acquired.get(book.id)
+            if current is not None:
+                rank, cur_rank = self._SOURCE_RANK[source], self._SOURCE_RANK[current[2]]
+                # Keep the better source; within one source, the earliest date.
+                if rank > cur_rank or (rank == cur_rank and acquired_at >= current[1]):
+                    return
+            acquired[book.id] = (book, acquired_at, source)
+
         for p in Purchase.objects.filter(user=user).select_related(
             "book", "book__author"
         ):
-            acquired[p.book_id] = (p.book, p.purchased_at)
+            offer(p.book, p.purchased_at, "purchase")
 
-        for cp in CollectionPurchase.objects.filter(user=user).prefetch_related(
-            "collection__items__book__author"
-        ):
+        for cp in CollectionPurchase.objects.filter(user=user).select_related(
+            "collection"
+        ).prefetch_related("collection__items__book__author"):
             for item in cp.collection.items.all():
-                current = acquired.get(item.book_id)
-                if current is None or cp.purchased_at < current[1]:
-                    acquired[item.book_id] = (item.book, cp.purchased_at)
+                offer(item.book, cp.purchased_at, "collection")
+
+        for shelf in Collection.objects.filter(
+            is_published=True, is_open=True
+        ).prefetch_related("items__book__author"):
+            for item in shelf.items.all():
+                # Drafts in a free shelf aren't browsable, so don't list them.
+                if item.book.is_published:
+                    offer(item.book, shelf.created_at, "free")
 
         progress_by_book = {
             p.book_id: p for p in ReadingProgress.objects.filter(user=user)
@@ -424,13 +559,19 @@ class LibraryView(APIView):
                 "book": book,
                 "progress": progress_by_book.get(book_id),
                 "purchased_at": acquired_at,
+                "source": source,
             }
-            for book_id, (book, acquired_at) in acquired.items()
+            for book_id, (book, acquired_at, source) in acquired.items()
         ]
         entries.sort(key=lambda e: e["purchased_at"], reverse=True)
-        serializer = LibraryEntrySerializer(
-            entries, many=True, context={"request": request}
-        )
+        # Bulk ratings, and every listed book is readable by definition, so
+        # the nested BookListSerializer runs no per-book query (PERF-1).
+        context = {
+            "request": request,
+            "ratings_by_book": ratings_for(list(acquired)),
+            "owned_book_ids": set(acquired),
+        }
+        serializer = LibraryEntrySerializer(entries, many=True, context=context)
         return Response(serializer.data)
 
 
@@ -446,18 +587,24 @@ class _OwnedByUserViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         qs = self.queryset.filter(user=self.request.user)
-        book_id = self.request.query_params.get("book")
-        if book_id:
+        book_id = int_param(self.request, "book")
+        if book_id is not None:
             qs = qs.filter(book_id=book_id)
         return qs
 
     def perform_create(self, serializer):
         book = serializer.validated_data["book"]
         if not user_owns_book(self.request.user, book):
-            from rest_framework.exceptions import PermissionDenied
-
             raise PermissionDenied("You do not own this book.")
         serializer.save(user=self.request.user)
+
+    def perform_update(self, serializer):
+        # Re-check ownership: a PATCH could otherwise move the item onto a
+        # book the user doesn't own (SEC-6).
+        book = serializer.validated_data.get("book", serializer.instance.book)
+        if not user_owns_book(self.request.user, book):
+            raise PermissionDenied("You do not own this book.")
+        serializer.save()
 
 
 class BookmarkViewSet(_OwnedByUserViewSet):
@@ -478,29 +625,40 @@ class ReviewViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         qs = super().get_queryset()
-        book_id = self.request.query_params.get("book")
-        if book_id:
+        book_id = int_param(self.request, "book")
+        if book_id is not None:
             qs = qs.filter(book_id=book_id)
         return qs
+
+    def _is_owner_or_staff(self, review) -> bool:
+        user = self.request.user
+        return review.user_id == user.id or user.is_staff
 
     def perform_create(self, serializer):
         book = serializer.validated_data["book"]
         if not user_owns_book(self.request.user, book):
-            from rest_framework.exceptions import PermissionDenied
-
             raise PermissionDenied("You can only review books you own.")
-        serializer.save(user=self.request.user)
+        # user comes from the serializer's HiddenField (CurrentUserDefault).
+        serializer.save()
 
     def perform_update(self, serializer):
-        # A user may only edit their own review.
-        if serializer.instance.user != self.request.user:
+        # Authors edit their own review; staff may moderate any.
+        if not self._is_owner_or_staff(serializer.instance):
             raise PermissionDenied("You can only edit your own review.")
-        serializer.save()
+        # Keep the original author even when staff edit it (the HiddenField
+        # would otherwise hand the review to the editor on a PUT).
+        serializer.save(user=serializer.instance.user)
+
+    def perform_destroy(self, instance):
+        # Without this anyone signed in could delete anyone's review (SEC-1).
+        if not self._is_owner_or_staff(instance):
+            raise PermissionDenied("You can only delete your own review.")
+        instance.delete()
 
 
 # ---- Collections ----------------------------------------------------------
 
-class CollectionViewSet(viewsets.ModelViewSet):
+class CollectionViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
     """Public, openly-browsable collections. Anyone can list/read them; only
     staff can create/edit (IsAdminOrReadOnly). Buying a collection grants every
     book inside it (see store/access.py)."""
@@ -516,10 +674,21 @@ class CollectionViewSet(viewsets.ModelViewSet):
         # items__book__author so the detail page's get_books can read author
         # names straight from the prefetch cache (no per-book query).
         qs = Collection.objects.prefetch_related("items__book__author").all()
-        # Non-staff never see draft (unpublished) collections.
-        if not (self.request.user and self.request.user.is_staff):
+        user = self.request.user
+        if not (user and user.is_authenticated):
+            # The public never sees draft (unpublished) collections.
             qs = qs.filter(is_published=True)
+        elif not user.is_staff:
+            # ...but a buyer keeps a bundle that was unpublished later (UX-2).
+            qs = qs.filter(
+                Q(is_published=True)
+                | Q(id__in=CollectionPurchase.objects.filter(user=user).values("collection_id"))
+            )
         return qs
+
+    def protected_delete_message(self, instance) -> str:
+        n = instance.purchases.count()
+        return f"{n} reader(s) bought this collection — unpublish it instead."
 
     def get_serializer_context(self):
         ctx = super().get_serializer_context()
@@ -599,6 +768,8 @@ class CheckoutView(APIView):
     the response ``provider`` is ``"razorpay"`` (open Razorpay Checkout with the
     given ``order_id``/``key_id``); otherwise it's ``"dev"`` (the developer flow,
     completed without a real charge — never available once live keys exist).
+    A ₹0 book is granted on the spot: ``provider`` is ``"free"`` with
+    ``status: "paid"`` and there is nothing to verify.
     """
 
     permission_classes = [permissions.IsAuthenticated]
@@ -606,21 +777,18 @@ class CheckoutView(APIView):
     throttle_scope = "payments"
 
     def post(self, request):
-        item_type = request.data.get("item_type")
+        body = CheckoutRequestSerializer(data=request.data)
+        body.is_valid(raise_exception=True)  # junk ids -> 400, not 500 (ROB-3)
+        data = body.validated_data
+        # Unfiltered lookups on purpose: the publish / in-stock / price rules
+        # live in commerce (SEC-3, DATA-8) so every entry point shares them.
         try:
-            if item_type == "book":
-                book = get_object_or_404(Book, pk=request.data.get("book_id"))
+            if data["item_type"] == "book":
+                book = get_object_or_404(Book, pk=data["book_id"])
                 payment = commerce.start_book_checkout(request.user, book)
-            elif item_type == "collection":
-                collection = get_object_or_404(
-                    Collection, slug=request.data.get("collection_slug")
-                )
-                payment = commerce.start_collection_checkout(request.user, collection)
             else:
-                return Response(
-                    {"detail": "item_type must be 'book' or 'collection'."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
+                collection = get_object_or_404(Collection, slug=data["collection_slug"])
+                payment = commerce.start_collection_checkout(request.user, collection)
         except CheckoutError as exc:
             code = (
                 status.HTTP_503_SERVICE_UNAVAILABLE
@@ -660,6 +828,9 @@ class CheckoutView(APIView):
                     "email": request.user.email or "",
                 },
             }
+        if payment.gateway == Payment.Gateway.FREE:
+            # ₹0 item: already granted — the browser skips verify (UX-1).
+            return {**common, "provider": "free", "status": "paid"}
         return {**common, "provider": "dev"}
 
 
@@ -779,6 +950,25 @@ class RazorpayWebhookView(APIView):
                 # Unknown order — ack with 200 so Razorpay stops retrying.
                 logger.warning("Webhook for unknown order %s", order_id)
 
+        elif event_type == "payment.failed" and order_id:
+            # Declined / abandoned: close the row instead of leaving it
+            # CREATED forever (PAY-1). Never downgrades a PAID payment.
+            payment = Payment.objects.filter(gateway_order_id=order_id).first()
+            if payment and payment.status == Payment.Status.CREATED:
+                pay_entity = event.get("payload", {}).get("payment", {}).get("entity", {})
+                reason = (pay_entity.get("error_description") or "Payment failed")[:300]
+                commerce.mark_failed(payment, reason)
+            elif not payment:
+                logger.warning("payment.failed webhook for unknown order %s", order_id)
+
+        elif event_type == "refund.processed":
+            # Money went back; commerce keeps access (an ops decision).
+            payment = self._payment_for_refund(event)
+            if payment:
+                commerce.mark_refunded(payment)
+            else:
+                logger.warning("refund.processed webhook for an unknown payment")
+
         # Always 200 for a validly-signed event so Razorpay doesn't keep retrying.
         return Response({"status": "ok"})
 
@@ -790,6 +980,22 @@ class RazorpayWebhookView(APIView):
         order_id = pay_entity.get("order_id") or order_entity.get("id") or ""
         payment_id = pay_entity.get("id", "")
         return order_id, payment_id
+
+    @staticmethod
+    def _payment_for_refund(event: dict) -> Payment | None:
+        """The Payment a refund event refers to: by the embedded payment's
+        order id when present, else by the refund's ``payment_id``."""
+        payload = event.get("payload", {})
+        pay_entity = payload.get("payment", {}).get("entity", {})
+        refund_entity = payload.get("refund", {}).get("entity", {})
+        if pay_entity.get("order_id"):
+            payment = Payment.objects.filter(gateway_order_id=pay_entity["order_id"]).first()
+            if payment:
+                return payment
+        gateway_payment_id = refund_entity.get("payment_id") or pay_entity.get("id")
+        if not gateway_payment_id:
+            return None
+        return Payment.objects.filter(gateway_payment_id=gateway_payment_id).first()
 
     @staticmethod
     def _extract_amount(event: dict) -> tuple[int | None, str]:
@@ -821,7 +1027,7 @@ class PaymentHistoryView(APIView):
 
 # ---- Admin console --------------------------------------------------------
 
-class AdminUserViewSet(viewsets.ModelViewSet):
+class AdminUserViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
     """Staff-only user management: list/search, promote/demote, (de)activate,
     and delete. Several guards prevent an admin from locking themselves out."""
 
@@ -835,8 +1041,14 @@ class AdminUserViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         return User.objects.annotate(purchase_count=Count("purchases"))
 
+    def _guard_superuser(self, target):
+        # Plain staff can't demote, deactivate or delete a superuser (SEC-5).
+        if target.is_superuser and not self.request.user.is_superuser:
+            raise PermissionDenied("Only a superuser can change a superuser.")
+
     def perform_update(self, serializer):
         target = serializer.instance
+        self._guard_superuser(target)
         # Don't let admins strip their OWN admin/active status (lock-out guard).
         if target == self.request.user:
             will_be_staff = serializer.validated_data.get("is_staff", target.is_staff)
@@ -854,12 +1066,17 @@ class AdminUserViewSet(viewsets.ModelViewSet):
                 {"detail": "You can't delete your own account."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        self._guard_superuser(target)
         if target.is_superuser:
             return Response(
                 {"detail": "Superusers can't be deleted from the admin console."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        # Payments are PROTECTed: the mixin turns that into a 409 (DATA-6).
         return super().destroy(request, *args, **kwargs)
+
+    def protected_delete_message(self, instance) -> str:
+        return "This user has order history — deactivate the account instead."
 
 
 class AdminStatsView(APIView):
@@ -873,12 +1090,12 @@ class AdminStatsView(APIView):
             .order_by("-purchased_at")[:8]
         )
         # Revenue is the authoritative money record: PAID payments through a
-        # real gateway (exclude the no-charge developer checkout). Reading it
-        # from Payment (not Purchase.price_paid) keeps dev/free grants out of the
-        # figure and reflects refunds once that status is used. (Audit L2.)
+        # real gateway (exclude the no-charge developer checkout and ₹0 free
+        # grants). Reading it from Payment (not Purchase.price_paid) keeps
+        # them out of the figure and drops refunded payments. (Audit L2.)
         revenue = (
             Payment.objects.filter(status=Payment.Status.PAID)
-            .exclude(gateway=Payment.Gateway.DEV)
+            .exclude(gateway__in=[Payment.Gateway.DEV, Payment.Gateway.FREE])
             .aggregate(s=Sum("amount"))["s"]
             or 0
         )
@@ -940,14 +1157,16 @@ class YouTubeImportView(APIView):
     permission_classes = [permissions.IsAdminUser]
 
     def post(self, request):
-        urls = request.data.get("urls") or []
-        if len(urls) > MAX_YOUTUBE_IMPORT_URLS:
-            return Response(
-                {"detail": f"Too many URLs in one request (max {MAX_YOUTUBE_IMPORT_URLS})."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        price = request.data.get("price", "0") or "0"
-        is_published = bool(request.data.get("is_published", True))
+        # Validate the whole body before any network call (ROB-7): bad price,
+        # empty or over-long url list (max MAX_YOUTUBE_IMPORT_URLS) -> 400.
+        data = request.data.copy()  # QueryDict.copy() is mutable; dicts copy too
+        if data.get("price") in ("", None):
+            data.pop("price", None)  # the form sends "" for "free"
+        body = YouTubeImportRequestSerializer(data=data)
+        body.is_valid(raise_exception=True)
+        urls = body.validated_data["urls"]
+        price = body.validated_data["price"]
+        is_published = body.validated_data["is_published"]
         created, errors = [], []
 
         for raw in urls:
@@ -963,7 +1182,11 @@ class YouTubeImportView(APIView):
                 errors.append({"url": url, "error": "Couldn't reach YouTube."})
                 continue
 
-            author, _ = Author.objects.get_or_create(name=info["author_name"])
+            # Author.name isn't unique — reuse the oldest match (ROB-6).
+            author = (
+                Author.objects.filter(name__iexact=info["author_name"]).order_by("id").first()
+                or Author.objects.create(name=info["author_name"])
+            )
             book = Book(
                 title=info["title"],
                 author=author,

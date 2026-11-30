@@ -3,14 +3,14 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { getCollection } from "@/lib/api";
+import { ApiError, getCollection, isNotFound } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import type { Collection } from "@/lib/types";
-import { formatPrice } from "@/lib/format";
+import { priceLabel } from "@/lib/format";
 import Container from "@/components/Container";
 import BookCover from "@/components/BookCover";
 import RatingStars from "@/components/RatingStars";
-import { Alert, btnPrimary, Badge, Spinner } from "@/components/ui";
+import { Alert, btnPrimary, btnSecondary, Badge, Spinner } from "@/components/ui";
 
 /* eslint-disable @next/next/no-img-element */
 
@@ -26,22 +26,36 @@ export default function CollectionDetailPage() {
   const load = useCallback(() => {
     getCollection(slug)
       .then(setCollection)
-      .catch(() => setError("Couldn't load this collection."));
+      .catch((err) =>
+        setError(
+          isNotFound(err)
+            ? "Collection not found."
+            : err instanceof ApiError && err.status === 0
+              ? err.message
+              : "Couldn't load this collection. Please try again."
+        )
+      );
   }, [slug]);
 
   useEffect(load, [load]);
 
   function buyBundle() {
-    if (!user) {
-      router.push(`/login?next=/collections/${slug}`);
-      return;
-    }
     // Hand off to the checkout screen, which runs the real Razorpay flow and
-    // returns here (or to the library) once the payment is verified.
-    router.push(`/checkout?type=collection&slug=${slug}`);
+    // returns here once the payment is verified. Logged-out buyers go through
+    // login straight to checkout — the same path BuyButton uses.
+    const checkout = `/checkout?type=collection&slug=${encodeURIComponent(slug)}`;
+    router.push(user ? checkout : `/login?next=${encodeURIComponent(checkout)}`);
   }
 
-  if (error && !collection) return <Container><Alert>{error}</Alert></Container>;
+  if (error && !collection)
+    return (
+      <Container className="space-y-4">
+        <Alert>{error}</Alert>
+        <Link href="/collections" className={btnSecondary}>
+          ← All collections
+        </Link>
+      </Container>
+    );
   if (!collection)
     return (
       <Container>
@@ -55,14 +69,14 @@ export default function CollectionDetailPage() {
 
   return (
     <Container>
-      <Link href="/collections" className="text-sm text-zinc-500 dark:text-zinc-400 hover:text-zinc-900">
+      <Link href="/collections" className="text-sm text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100">
         ← All collections
       </Link>
 
       {/* Header */}
       <header className="mt-3 overflow-hidden rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900">
         <div className="grid gap-6 p-6 sm:grid-cols-[200px_1fr]">
-          <div className="overflow-hidden rounded-xl shadow-md ring-1 ring-black/5">
+          <div className="overflow-hidden rounded-xl shadow-md ring-1 ring-black/5 dark:ring-white/10">
             {collection.cover_image ? (
               <img src={collection.cover_image} alt="" className="aspect-[3/4] w-full object-cover" />
             ) : (
@@ -92,17 +106,17 @@ export default function CollectionDetailPage() {
 
             <div className="mt-5 flex flex-wrap items-center gap-3">
               {collection.is_open ? (
-                <span className="text-sm font-medium text-emerald-600">
+                <span className="text-sm font-medium text-emerald-600 dark:text-emerald-400">
                   ✓ All {collection.book_count} books are free — open any book below.
                 </span>
               ) : collection.is_owned ? (
-                <span className="text-sm font-medium text-emerald-600">
+                <span className="text-sm font-medium text-emerald-600 dark:text-emerald-400">
                   ✓ You own this collection — read any book below.
                 </span>
               ) : canBuyBundle ? (
                 <>
                   <button onClick={buyBundle} className={btnPrimary}>
-                    {`Buy whole collection · ${formatPrice(collection.price)}`}
+                    {`Buy whole collection · ${priceLabel(collection.price)}`}
                   </button>
                   <span className="text-sm text-zinc-500 dark:text-zinc-400">
                     or buy books individually below
@@ -114,7 +128,7 @@ export default function CollectionDetailPage() {
                 </span>
               )}
             </div>
-            {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
+            {error && <p className="mt-3 text-sm text-red-600 dark:text-red-400">{error}</p>}
           </div>
         </div>
       </header>
@@ -127,7 +141,7 @@ export default function CollectionDetailPage() {
         <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-4">
           {books.map((book, i) => (
             <Link key={book.id} href={`/books/${book.id}`} className="group">
-              <div className="relative overflow-hidden rounded-xl shadow-sm ring-1 ring-zinc-200 transition-transform group-hover:-translate-y-1 group-hover:shadow-lg">
+              <div className="relative overflow-hidden rounded-xl shadow-sm ring-1 ring-zinc-200 transition-transform dark:ring-zinc-800 group-hover:-translate-y-1 group-hover:shadow-lg">
                 <span className="absolute left-2 top-2 z-10 flex h-6 w-6 items-center justify-center rounded-full bg-zinc-900/80 text-xs font-semibold text-white">
                   {i + 1}
                 </span>
@@ -143,7 +157,7 @@ export default function CollectionDetailPage() {
               <div className="mt-0.5 flex items-center justify-between">
                 <RatingStars value={book.average_rating} size="sm" />
                 <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
-                  {book.is_owned ? "Included" : formatPrice(book.price)}
+                  {book.is_owned ? "Included" : priceLabel(book.price)}
                 </span>
               </div>
             </Link>

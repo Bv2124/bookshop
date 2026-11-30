@@ -21,6 +21,40 @@ can seek and resume).
 
 ---
 
+## Quick start (TL;DR)
+
+Already have Python 3.12+ and Node 18.18+? Copy-paste this from the repo root
+(**Windows PowerShell**). Use two terminals, one per server.
+
+```powershell
+# ── Terminal 1: backend (one-time setup, then it runs) ─────────────────────
+python -m venv venv
+.\venv\Scripts\python.exe -m pip install -r requirements.txt
+copy .env.example .env                                   # REQUIRED: turns on dev mode
+.\venv\Scripts\python.exe manage.py migrate
+.\venv\Scripts\python.exe manage.py shell -c "exec(open('seed_demo.py').read())"
+.\venv\Scripts\python.exe manage.py runserver            # → http://127.0.0.1:8000
+
+# ── Terminal 2: frontend ───────────────────────────────────────────────────
+cd frontend
+npm install
+npm run dev                                              # → http://localhost:3000
+```
+
+Then open **http://localhost:3000**. You'll see a catalogue of demo books. Register an
+account and buy something: with no payment keys set, checkout is free.
+
+**Every time after that**, you only need these two commands:
+
+```powershell
+.\venv\Scripts\python.exe manage.py runserver     # terminal 1, repo root
+cd frontend; npm run dev                          # terminal 2
+```
+
+[Setup & run (step by step)](#setup--run-step-by-step) below explains each step and covers macOS/Linux.
+
+---
+
 ## Architecture at a glance
 
 ```
@@ -97,77 +131,121 @@ bookshop/
 
 ## Prerequisites
 
-- **Python 3.12+** (Django 6 requires it)
-- **Node.js 18.18+** (Next.js 16 requirement; Node 20 LTS recommended)
-- No external database needed for local dev — SQLite is the default.
+| Tool | Version | Check with |
+| --- | --- | --- |
+| **Python** | 3.12 or newer (Django 6 needs it) | `python --version` |
+| **Node.js** | 18.18 or newer (Node 20/22 LTS recommended) | `node --version` |
+| **npm** | ships with Node | `npm --version` |
+| **Git** | any | `git --version` |
+
+You don't need a database server. Local dev uses SQLite, a single `db.sqlite3` file
+that gets created for you.
 
 ---
 
-## Setup & run
+## Setup & run (step by step)
 
-You need **two terminals**: one for the Django API, one for the Next.js frontend.
+Run the API and the website in **two separate terminals**. Every command below runs
+from the **repo root** (the folder that contains `manage.py`) unless it says otherwise.
 
-### 1. Backend (Django) — port 8000
+### 1. Backend (Django API): port 8000
+
+**Step 1: create a virtual environment and install dependencies** (one time)
 
 ```powershell
-# From the repo root: d:\Sources\bookshop
-
-# Create & activate a virtualenv (PowerShell)
+# Windows (PowerShell)
 python -m venv venv
-.\venv\Scripts\Activate.ps1
-
-# Install dependencies
-pip install -r requirements.txt
-
-# Configure environment (optional for dev — sane defaults are built in)
-copy .env.example .env        # then edit if you want Postgres / a real secret key
-
-# Apply database migrations
-python manage.py migrate
-
-# Create an admin user (lets you upload books at /admin/ and preview any title)
-python manage.py createsuperuser
-
-# (Optional) Seed demo data so the catalogue isn't empty
-python manage.py shell -c "exec(open('seed_demo.py').read())"
-python manage.py shell -c "exec(open('seed_videos.py').read())"
-python manage.py shell -c "exec(open('seed_extras.py').read())"
-
-# (Optional) Generate attractive covers for any book that lacks one
-python manage.py seed_covers                 # only books with no cover
-# python manage.py seed_covers --force --collections   # redo all + collection art
-
-# Run the API
-python manage.py runserver        # http://127.0.0.1:8000
+.\venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-> **Quick start (no activation needed).** Once the venv exists and deps are installed,
-> you can run the backend directly from the repo root with the venv's Python — no need
-> to activate first:
->
-> ```powershell
-> .\venv\Scripts\python.exe manage.py runserver        # http://127.0.0.1:8000
-> ```
+```bash
+# macOS / Linux
+python3 -m venv venv
+./venv/bin/python -m pip install -r requirements.txt
+```
 
-> Bash/macOS/Linux equivalent: `source venv/bin/activate` and `cp .env.example .env`
-> (or run directly with `./venv/bin/python manage.py runserver`).
+> You don't have to *activate* the venv. Calling `.\venv\Scripts\python.exe`
+> (or `./venv/bin/python`) directly always uses the right interpreter, and it avoids
+> PowerShell's "running scripts is disabled" error. If you'd rather activate it, run
+> `.\venv\Scripts\Activate.ps1` (or `source venv/bin/activate`) and then use plain
+> `python ...` in place of the full path everywhere below.
 
-### 2. Frontend (Next.js) — port 3000
+**Step 2: create your `.env` file** (one time, **required**)
+
+```powershell
+copy .env.example .env       # Windows
+```
+
+```bash
+cp .env.example .env         # macOS / Linux
+```
+
+This step matters. The settings are **secure by default**: without a `.env` that
+contains `DJANGO_DEBUG=True`, Django refuses to start with
+`ImproperlyConfigured: DJANGO_SECRET_KEY must be set when DEBUG is off.`
+The example file already has dev-friendly values, so you don't need to edit it. The
+`.env` file is gitignored.
+
+**Step 3: create the database** (one time, and again after anyone adds migrations)
+
+```powershell
+.\venv\Scripts\python.exe manage.py migrate
+```
+
+**Step 4: load demo content** (optional, but without it the shop is empty)
+
+```powershell
+.\venv\Scripts\python.exe manage.py shell -c "exec(open('seed_demo.py').read())"         # 8 books + reviews
+.\venv\Scripts\python.exe manage.py shell -c "exec(open('seed_videos.py').read())"       # 12 video books
+.\venv\Scripts\python.exe manage.py shell -c "exec(open('seed_extras.py').read())"       # 2 extra books
+.\venv\Scripts\python.exe manage.py shell -c "exec(open('seed_collections.py').read())"  # themed bundles (run last)
+.\venv\Scripts\python.exe manage.py seed_covers                                          # covers for any book missing one
+```
+
+All seed scripts are safe to re-run. They skip anything that already exists.
+
+**Step 5: create an admin account** (optional)
+
+```powershell
+.\venv\Scripts\python.exe manage.py createsuperuser
+```
+
+It prompts for a username, email and password. An admin can upload books, manage
+users, and read, listen to or watch any book without buying it.
+
+**Step 6: start the API**
+
+```powershell
+.\venv\Scripts\python.exe manage.py runserver
+```
+
+Leave this terminal open. To check that it works, open http://127.0.0.1:8000/api/books/
+in a browser. You should see JSON.
+
+### 2. Frontend (Next.js website): port 3000
+
+Open a **second terminal**:
 
 ```powershell
 cd frontend
-
-# Install dependencies
-npm install
-
-# (Optional) point the proxy at a non-default backend
-copy .env.local.example .env.local    # DJANGO_API_URL=http://127.0.0.1:8000
-
-# Run the dev server
-npm run dev        # http://localhost:3000
+npm install        # one time (and again whenever package.json changes)
+npm run dev
 ```
 
-Open **http://localhost:3000**, register an account, and start browsing.
+Open **http://localhost:3000**. That's it.
+
+> The frontend forwards every `/api/*` call to `http://127.0.0.1:8000` by default.
+> If your backend runs somewhere else, create `frontend/.env.local` containing
+> `DJANGO_API_URL=http://<host>:<port>` and restart `npm run dev`.
+
+### 3. Using the app
+
+1. **Register** an account on the site. Or log in with your `createsuperuser` account.
+2. **Browse** books and collections, then click **Buy**. With no Razorpay keys
+   configured, a clearly labelled *developer checkout* gives you the book instantly
+   with **no real charge**.
+3. Open the book from **My Library** to **read** the PDF, **listen** to the
+   audiobook, or **watch** the video.
 
 **Admin console.** Sign in as a **staff** user (your `createsuperuser` account) and an
 **⚙ Admin** link appears in the navbar, opening the in-app console at `/admin`:
@@ -370,13 +448,15 @@ be force-disabled with `PAYMENTS_DEV_CHECKOUT=False`.
 
 ## Configuration (`.env`)
 
-Copy `.env.example` → `.env`. Defaults are dev-friendly; for production you **must**
-set a real `DJANGO_SECRET_KEY` and turn `DJANGO_DEBUG=False`.
+Copy `.env.example` → `.env`. This is **required**: without it `DEBUG` is off and
+the app refuses to start without a secret key. The example values are
+dev-friendly. For production you **must** set a real `DJANGO_SECRET_KEY` and
+`DJANGO_DEBUG=False`.
 
 | Variable | Default | Notes |
 | --- | --- | --- |
 | `DJANGO_SECRET_KEY` | dev throwaway (DEBUG only) | Required when `DEBUG=False` |
-| `DJANGO_DEBUG` | `True` | `False` in production |
+| `DJANGO_DEBUG` | `False` (`.env.example` sets `True`) | Must be `True` for local dev; `False` in production |
 | `DJANGO_ALLOWED_HOSTS` | localhost (DEBUG) | Comma-separated; required in prod |
 | `DJANGO_CSRF_TRUSTED_ORIGINS` | — | e.g. `https://example.com` |
 | `DJANGO_DB_ENGINE` | `sqlite` | Set to `postgresql` to use the `DJANGO_DB_*` vars |
@@ -385,7 +465,7 @@ set a real `DJANGO_SECRET_KEY` and turn `DJANGO_DEBUG=False`.
 | `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` | — | Razorpay API keys; both required for real charges |
 | `RAZORPAY_WEBHOOK_SECRET` | — | Secret for verifying Razorpay webhooks |
 | `PAYMENTS_CURRENCY` | `INR` | ISO-4217 currency charged at checkout |
-| `PAYMENTS_BUSINESS_NAME` | `Bookshop` | Merchant name on the Razorpay modal |
+| `PAYMENTS_BUSINESS_NAME` | `Vaasi` | Merchant name on the Razorpay modal |
 | `PAYMENTS_DEV_CHECKOUT` | auto | No-charge dev checkout; auto-on only when no keys set. Never `True` in prod |
 | `DJANGO_THROTTLE_ANON/USER/AUTH/PAYMENTS` | `60/min` · `1000/hour` · `30/min` · `20/min` | DRF rate limits |
 | `DJANGO_LOG_LEVEL` | `INFO` | App log verbosity |
@@ -467,8 +547,23 @@ place — this is mostly configuration.
 
 ## Troubleshooting
 
+- **`ImproperlyConfigured: DJANGO_SECRET_KEY must be set when DEBUG is off`** → you
+  have no `.env` file. Run `copy .env.example .env` (or `cp` on macOS/Linux) in the
+  repo root and start the server again.
+- **`Activate.ps1 cannot be loaded because running scripts is disabled`** → skip
+  activation and call `.\venv\Scripts\python.exe` directly (as this README does), or
+  run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once.
+- **`'python' is not recognized`** → install Python 3.12+ from python.org and tick
+  *Add python.exe to PATH*, or use `py -3 -m venv venv`.
+- **`no such table: ...`** → the database isn't set up yet. Run
+  `.\venv\Scripts\python.exe manage.py migrate`.
+- **"Port is already in use" / `EADDRINUSE`** → another copy is already running. Close
+  it, or use another port: `manage.py runserver 8001` (and set
+  `DJANGO_API_URL=http://127.0.0.1:8001` in `frontend/.env.local`), or
+  `npm run dev -- -p 3001`.
+- **`'next' is not recognized`** → you skipped `npm install` in `frontend/`.
 - **"Could not reach the server"** in the UI → the Django backend isn't running on
-  port 8000. Start it with `python manage.py runserver`.
+  port 8000. Start it with `.\venv\Scripts\python.exe manage.py runserver`.
 - **403 on read/listen/watch** → you don't own that book. Purchase it first, or sign in
   as a staff user (staff preview everything).
 - **Empty catalogue** → run the seed scripts above, or add books via `/admin/`.

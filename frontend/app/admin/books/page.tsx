@@ -6,6 +6,7 @@ import { deleteBook, listBooks, updateBook } from "@/lib/api";
 import type { Book } from "@/lib/types";
 import { formatPrice } from "@/lib/format";
 import { youtubeThumb } from "@/lib/youtube";
+import BookCover from "@/components/BookCover";
 import Pagination from "@/components/Pagination";
 import { Alert, Badge, btnPrimary, card, input, Spinner } from "@/components/ui";
 
@@ -16,7 +17,7 @@ function MediaTags({ book }: { book: Book }) {
       {book.has_audio && <Badge tone="zinc">Audio</Badge>}
       {book.has_video && <Badge tone="zinc">Video</Badge>}
       {!book.has_pdf && !book.has_audio && !book.has_video && (
-        <span className="text-xs text-zinc-400">— none —</span>
+        <span className="text-xs text-zinc-500 dark:text-zinc-400">— none —</span>
       )}
     </div>
   );
@@ -65,11 +66,14 @@ export default function AdminBooksPage() {
   async function remove(book: Book) {
     if (!window.confirm(`Delete “${book.title}”? This can't be undone.`)) return;
     setBusyId(book.id);
+    setError(null);
     try {
       await deleteBook(book.id);
       load();
-    } catch {
-      setError("Couldn't delete that book.");
+    } catch (err) {
+      // A 409 explains why (e.g. "3 reader(s) own this book — unpublish it
+      // instead of deleting."), so show the server's text.
+      setError(err instanceof Error && err.message ? err.message : "Couldn't delete that book.");
       setBusyId(null);
     }
   }
@@ -96,7 +100,9 @@ export default function AdminBooksPage() {
 
       {error && <div className="mb-4"><Alert>{error}</Alert></div>}
 
-      <div className={`${card} overflow-hidden`}>
+      {/* overflow-x-auto (not hidden) so the Actions column stays reachable
+          on a phone. */}
+      <div className={`${card} overflow-x-auto`}>
         {loading ? (
           <div className="flex justify-center py-16 text-zinc-400"><Spinner /></div>
         ) : books.length === 0 ? (
@@ -116,15 +122,11 @@ export default function AdminBooksPage() {
               {books.map((book) => {
                 const thumb = book.cover_image || youtubeThumb(book.video_url);
                 return (
-                  <tr key={book.id} className="hover:bg-zinc-50/60">
+                  <tr key={book.id} className="hover:bg-zinc-50/60 dark:hover:bg-zinc-800/40">
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-3">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={thumb || "/file.svg"}
-                          alt=""
-                          className="h-12 w-9 shrink-0 rounded bg-zinc-100 dark:bg-zinc-800 object-cover"
-                        />
+                        <BookCover src={thumb} title={book.title}
+                          className="h-9 w-7 shrink-0 overflow-hidden rounded" />
                         <div className="min-w-0">
                           <p className="truncate font-medium text-zinc-900 dark:text-zinc-100">{book.title}</p>
                           <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">{book.author_name}</p>
@@ -145,7 +147,7 @@ export default function AdminBooksPage() {
                         <Link
                           href={`/books/${book.id}`}
                           target="_blank"
-                          className="font-medium text-zinc-700 dark:text-zinc-300 hover:text-zinc-900"
+                          className="font-medium text-zinc-700 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100"
                           title="Open the public page"
                         >
                           View
@@ -153,12 +155,13 @@ export default function AdminBooksPage() {
                         <span className="text-zinc-300">·</span>
                         <Link
                           href={`/admin/books/${book.id}/edit`}
-                          className="font-medium text-zinc-700 dark:text-zinc-300 hover:text-zinc-900"
+                          className="font-medium text-zinc-700 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100"
                         >
                           Edit
                         </Link>
                         <span className="text-zinc-300">·</span>
                         <button
+                          type="button"
                           disabled={busyId === book.id}
                           onClick={() => togglePublished(book)}
                           className="font-medium text-zinc-700 dark:text-zinc-300 hover:text-zinc-900 disabled:opacity-50"
@@ -167,6 +170,7 @@ export default function AdminBooksPage() {
                         </button>
                         <span className="text-zinc-300">·</span>
                         <button
+                          type="button"
                           disabled={busyId === book.id}
                           onClick={() => remove(book)}
                           className="font-medium text-red-600 hover:text-red-500 disabled:opacity-50"

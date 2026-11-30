@@ -1,8 +1,11 @@
 // Client-side YouTube URL helpers — mirror store/youtube.py so the player and
 // admin previews can recognise links without a round-trip.
 
+// Accepted forms (keep in sync with _VIDEO_ID_RE in store/youtube.py):
+//   youtube.com/watch?v=ID (v= may follow other params, e.g. ?feature=share&v=ID),
+//   youtu.be/ID, /embed/ID, /shorts/ID, /live/ID
 const VIDEO_ID_RE =
-  /(?:youtube\.com\/(?:watch\?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/;
+  /(?:youtube\.com\/(?:watch\?(?:[^#]*&)?v=|embed\/|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})/;
 
 export function youtubeId(url?: string | null): string | null {
   if (!url) return null;

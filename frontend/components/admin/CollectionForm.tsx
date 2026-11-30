@@ -9,6 +9,7 @@ import {
 } from "@/lib/api";
 import type { Book, Collection } from "@/lib/types";
 import { isYouTube } from "@/lib/youtube";
+import BookCover from "@/components/BookCover";
 import {
   Alert,
   btnPrimary,
@@ -17,7 +18,15 @@ import {
   Spinner,
 } from "@/components/ui";
 
-/* eslint-disable @next/next/no-img-element */
+/** ApiError only summarises a 400 as "Request failed (400)"; spell out the
+ *  field errors (e.g. "book_ids: Unknown book id(s): 9") instead. */
+function describeApiError(err: ApiError): string {
+  const fields = Object.entries(err.fieldErrors).filter(([k]) => k !== "detail");
+  if (err.status !== 400 || fields.length === 0) return err.message;
+  return fields
+    .map(([k, msgs]) => (k === "non_field_errors" ? msgs.join(" ") : `${k}: ${msgs.join(" ")}`))
+    .join("; ");
+}
 
 export default function CollectionForm({
   collection,
@@ -152,7 +161,7 @@ export default function CollectionForm({
   function rowClass(i: number): string {
     const b = selected[i];
     if (dragIndex !== null && isMoving(i)) return "border-zinc-300 dark:border-zinc-700 opacity-40";
-    if (b && picked.has(b.id)) return "border-emerald-300 bg-emerald-50/40";
+    if (b && picked.has(b.id)) return "border-emerald-300 bg-emerald-50/40 dark:border-emerald-800 dark:bg-emerald-950/30";
     return "border-zinc-200 dark:border-zinc-800";
   }
 
@@ -171,6 +180,9 @@ export default function CollectionForm({
     form.append("is_featured", String(isFeatured));
     form.append("promo_video_url", promoVideoUrl.trim());
     selected.forEach((b) => form.append("book_ids", String(b.id)));
+    // Multipart can't express an empty list: with no book_ids key the API
+    // leaves the books unchanged. "" is the agreed "clear them all" sentinel.
+    if (selected.length === 0) form.append("book_ids", "");
     if (coverRef.current?.files?.[0]) form.append("cover_image", coverRef.current.files[0]);
     if (promoImageRef.current?.files?.[0]) form.append("promo_image", promoImageRef.current.files[0]);
     if (promoAudioRef.current?.files?.[0]) form.append("promo_audio", promoAudioRef.current.files[0]);
@@ -181,7 +193,8 @@ export default function CollectionForm({
         : await createCollection(form);
       onSaved(saved);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Couldn't save the collection.");
+      setError(err instanceof ApiError ? describeApiError(err) : "Couldn't save the collection.");
+    } finally {
       setBusy(false);
     }
   }
@@ -281,8 +294,8 @@ export default function CollectionForm({
         ) : (
           <>
             {picked.size > 0 ? (
-              <div className="mb-2 flex flex-wrap items-center gap-3 rounded-md bg-emerald-50 px-3 py-1.5 text-xs">
-                <span className="font-semibold text-emerald-700">{picked.size} selected</span>
+              <div className="mb-2 flex flex-wrap items-center gap-3 rounded-md bg-emerald-50 px-3 py-1.5 text-xs dark:bg-emerald-950/40">
+                <span className="font-semibold text-emerald-700 dark:text-emerald-300">{picked.size} selected</span>
                 <button type="button" onClick={removePicked}
                   className="font-medium text-red-600 hover:underline">Remove selected</button>
                 <button type="button" onClick={clearPicked}
@@ -341,19 +354,21 @@ export default function CollectionForm({
                     ⠿
                   </span>
                   <span className="w-5 text-center text-xs font-semibold text-zinc-400">{i + 1}</span>
-                  {/* draggable={false} so grabbing the cover drags the ROW, not the image. */}
-                  <img src={b.cover_image || "/file.svg"} alt="" draggable={false}
-                    className="h-9 w-7 rounded object-cover" />
+                  {/* pointer-events-none so grabbing the cover drags the ROW, not the image. */}
+                  <span className="pointer-events-none shrink-0">
+                    <BookCover src={b.cover_image} title={b.title}
+                      className="h-9 w-7 overflow-hidden rounded" />
+                  </span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">{b.title}</span>
                     <span className="block truncate text-xs text-zinc-500 dark:text-zinc-400">{b.author_name}</span>
                   </span>
                   <button type="button" onClick={() => move(i, -1)} disabled={i === 0}
-                    className="px-1 text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 disabled:opacity-30" aria-label="Move up">↑</button>
+                    className="px-1 text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 disabled:opacity-30" aria-label={`Move ${b.title} up`}>↑</button>
                   <button type="button" onClick={() => move(i, 1)} disabled={i === selected.length - 1}
-                    className="px-1 text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 disabled:opacity-30" aria-label="Move down">↓</button>
+                    className="px-1 text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 disabled:opacity-30" aria-label={`Move ${b.title} down`}>↓</button>
                   <button type="button" onClick={() => removeAt(i)}
-                    className="px-1 text-zinc-400 hover:text-red-600" aria-label="Remove">✕</button>
+                    className="px-1 text-zinc-400 hover:text-red-600" aria-label={`Remove ${b.title}`}>✕</button>
                 </li>
               ))}
             </ol>
@@ -371,12 +386,13 @@ export default function CollectionForm({
               <li key={b.id}>
                 <button type="button" onClick={() => add(b)}
                   className="flex w-full items-center gap-3 px-2 py-1.5 text-left hover:bg-zinc-50 dark:hover:bg-zinc-800/60">
-                  <img src={b.cover_image || "/file.svg"} alt="" className="h-9 w-7 rounded object-cover" />
+                  <BookCover src={b.cover_image} title={b.title}
+                    className="h-9 w-7 shrink-0 overflow-hidden rounded" />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">{b.title}</span>
                     <span className="block truncate text-xs text-zinc-500 dark:text-zinc-400">{b.author_name}</span>
                   </span>
-                  <span className="text-lg text-emerald-600">＋</span>
+                  <span className="text-lg text-emerald-600" aria-hidden>＋</span>
                 </button>
               </li>
             ))}

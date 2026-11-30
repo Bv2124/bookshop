@@ -17,6 +17,7 @@ import type {
   VerifyResult,
   YouTubeInfo,
 } from "./types";
+import { safeStorage } from "./storage";
 
 // All requests go to the same Next.js origin under /api and are proxied to
 // Django by the rewrite in next.config.mjs — so no CORS handling is needed.
@@ -27,19 +28,22 @@ export const PAGE_SIZE = 20;
 
 const TOKEN_KEY = "bookshop_token";
 
-// ---- Token storage (localStorage; guarded for SSR) ------------------------
+/** Fired on window when the API answers 401 — AuthProvider listens and drops
+ *  the signed-in user so the UI stops pretending the session is alive. */
+export const AUTH_EXPIRED_EVENT = "vaasi:auth-expired";
+
+// ---- Token storage (safeStorage: SSR- and blocked-storage-safe) -----------
 
 export function getToken(): string | null {
-  if (typeof window === "undefined") return null;
-  return window.localStorage.getItem(TOKEN_KEY);
+  return safeStorage.get(TOKEN_KEY);
 }
 
 export function setToken(token: string): void {
-  if (typeof window !== "undefined") window.localStorage.setItem(TOKEN_KEY, token);
+  safeStorage.set(TOKEN_KEY, token);
 }
 
 export function clearToken(): void {
-  if (typeof window !== "undefined") window.localStorage.removeItem(TOKEN_KEY);
+  safeStorage.remove(TOKEN_KEY);
 }
 
 /** Field-aware error so forms can show per-field messages from DRF. */
@@ -59,6 +63,20 @@ export class ApiError extends Error {
   }
 }
 
+/** True for an ApiError with status 404 — lets pages say "Book not found."
+ *  instead of DRF's "No Book matches the given query.". */
+export function isNotFound(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 404;
+}
+
+// Customers see the first sentence; the port hint only helps a developer who
+// forgot to start Django, so it stays out of production builds.
+const NETWORK_ERROR =
+  "Can't reach the server. Check your connection and try again." +
+  (process.env.NODE_ENV === "development"
+    ? " (Is the Django backend running on port 8000?)"
+    : "");
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const token = getToken();
   // For file uploads we send FormData and must let the browser set the
@@ -77,15 +95,16 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       cache: "no-store",
     });
   } catch {
-    throw new ApiError(
-      0,
-      "Could not reach the server. Is the Django backend running on port 8000?"
-    );
+    throw new ApiError(0, NETWORK_ERROR);
   }
 
   if (res.status === 401) {
-    // Token is missing/invalid — drop it so the UI can send the user to login.
+    // Token is missing/invalid — drop it and tell AuthProvider, so the navbar
+    // doesn't keep saying "Hi, alice" while every request fails.
     clearToken();
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent(AUTH_EXPIRED_EVENT));
+    }
   }
 
   if (res.status === 204) return undefined as T;
@@ -156,11 +175,41 @@ export function logout(): Promise<void> {
 
 // ---- Catalogue ------------------------------------------------------------
 
+/** Sort keys /books/ understands (see BookViewSet.ordering_fields); a
+ *  leading "-" means descending. */
+export type BookOrdering =
+  | "title"
+  | "-title"
+  | "price"
+  | "-price"
+  | "published"
+  | "-published"
+  | "created_at"
+  | "-created_at"
+  | "avg_rating"
+  | "-avg_rating";
+
 export function listBooks(
-  opts: { page?: number; search?: string; ordering?: string } = {}
+  opts: {
+    page?: number;
+    search?: string;
+    ordering?: BookOrdering | string;
+    /** Only books with that medium (sent as "1"; false/undefined = no filter). */
+    has_pdf?: boolean;
+    has_audio?: boolean;
+    has_video?: boolean;
+  } = {}
 ): Promise<Paginated<Book>> {
+  const flag = (on?: boolean) => (on ? "1" : undefined);
   return request(
-    `/books/${buildQuery({ page: opts.page, search: opts.search, ordering: opts.ordering })}`
+    `/books/${buildQuery({
+      page: opts.page,
+      search: opts.search,
+      ordering: opts.ordering,
+      has_pdf: flag(opts.has_pdf),
+      has_audio: flag(opts.has_audio),
+      has_video: flag(opts.has_video),
+    })}`
   );
 }
 
@@ -268,20 +317,48 @@ export function deleteCollection(slug: string): Promise<void> {
 
 // ---- Reading progress -----------------------------------------------------
 
+type ProgressUpdate = Partial<
+  Pick<Progress, "last_page" | "audio_position" | "video_position" | "percent">
+>;
+
 export function getProgress(bookId: number): Promise<Progress> {
   return request(`/books/${bookId}/progress/`);
 }
 
 export function saveProgress(
   bookId: number,
-  data: Partial<
-    Pick<Progress, "last_page" | "audio_position" | "video_position" | "percent">
-  >
+  data: ProgressUpdate
 ): Promise<Progress> {
   return request(`/books/${bookId}/progress/`, {
     method: "PUT",
     body: JSON.stringify(data),
   });
+}
+
+/**
+ * Last-chance progress save for ``pagehide``/``visibilitychange``: a plain
+ * keepalive fetch survives the page unloading, which request() can't promise.
+ * Fire-and-forget — it never throws and the result is ignored.
+ */
+export function saveProgressKeepalive(bookId: number, data: ProgressUpdate): void {
+  try {
+    const token = getToken();
+    if (!token || typeof fetch === "undefined") return;
+    void fetch(`${API_BASE}/books/${bookId}/progress/`, {
+      method: "PUT",
+      keepalive: true,
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        Authorization: `Token ${token}`,
+      },
+      body: JSON.stringify(data),
+    }).catch(() => {
+      // Unloading or offline — the periodic saves already cover most of it.
+    });
+  } catch {
+    // Never let an unload handler throw.
+  }
 }
 
 // ---- Bookmarks ------------------------------------------------------------
@@ -334,6 +411,18 @@ export function createReview(data: {
   comment?: string;
 }): Promise<Review> {
   return request("/reviews/", { method: "POST", body: JSON.stringify(data) });
+}
+
+/** Edit your own review (staff may edit any). */
+export function updateReview(
+  id: number,
+  data: { rating?: number; comment?: string }
+): Promise<Review> {
+  return request(`/reviews/${id}/`, { method: "PATCH", body: JSON.stringify(data) });
+}
+
+export function deleteReview(id: number): Promise<void> {
+  return request(`/reviews/${id}/`, { method: "DELETE" });
 }
 
 // ---- Protected media URLs -------------------------------------------------

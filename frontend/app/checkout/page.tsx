@@ -7,16 +7,17 @@ import {
   ApiError,
   getBook,
   getCollection,
+  isNotFound,
   startCheckout,
   verifyPayment,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { formatPrice } from "@/lib/format";
+import { priceLabel } from "@/lib/format";
 import { loadRazorpay, type RazorpaySuccessResponse } from "@/lib/razorpay";
 import type { Book, Collection } from "@/lib/types";
 import BookCover from "@/components/BookCover";
 import Container from "@/components/Container";
-import { Alert, btnPrimary, btnSecondary, card, Spinner } from "@/components/ui";
+import { Alert, btnPrimary, btnSecondary, card, muted, Spinner } from "@/components/ui";
 
 /* eslint-disable @next/next/no-img-element */
 
@@ -55,8 +56,9 @@ function CheckoutInner() {
 
   const target = parseTarget(params);
   const [summary, setSummary] = useState<Summary | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [payError, setPayError] = useState<string | null>(null);
+  const [fetchError, setFetchError] = useState<string | null>(null);
+  // A node, not a string: confirmation failures carry a "contact us" link.
+  const [payError, setPayError] = useState<React.ReactNode>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
 
@@ -71,16 +73,18 @@ function CheckoutInner() {
 
   // Load the item being purchased so we can show an order summary.
   useEffect(() => {
-    if (!target) {
-      setLoadError("Nothing to check out — the link is missing an item.");
-      return;
-    }
+    if (!target) return; // reported below, during render
     const load = async () => {
       try {
         if (target.kind === "book") {
           const book: Book = await getBook(target.id);
           if (book.is_owned) {
             router.replace(`/books/${book.id}`);
+            return;
+          }
+          if (!book.in_stock) {
+            // The server would refuse the order anyway (unavailable_item).
+            setFetchError("This book is currently unavailable.");
             return;
           }
           setSummary({
@@ -104,14 +108,24 @@ function CheckoutInner() {
             itemUrl: `/collections/${c.slug}`,
           });
         }
-      } catch {
-        setLoadError("Couldn't load this item. It may no longer be available.");
+      } catch (err) {
+        setFetchError(
+          isNotFound(err)
+            ? "This item doesn't exist any more."
+            : err instanceof ApiError && err.status === 0
+              ? err.message
+              : "Couldn't load this item. It may no longer be available."
+        );
       }
     };
     load();
     // target is derived from params; depend on the stable query string.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params.toString()]);
+
+  const loadError = target
+    ? fetchError
+    : "Nothing to check out — the link is missing an item.";
 
   // After a successful payment, head to the item so the buyer can read it.
   const finish = useCallback(() => {
@@ -129,6 +143,12 @@ function CheckoutInner() {
           ? { item_type: "book", book_id: target.id }
           : { item_type: "collection", collection_slug: target.slug }
       );
+
+      if (session.provider === "free") {
+        // A ₹0 item: the server has already granted it — nothing to confirm.
+        finish();
+        return;
+      }
 
       if (session.provider === "dev") {
         // Developer flow: no real gateway configured. Confirm directly.
@@ -157,10 +177,19 @@ function CheckoutInner() {
             });
             finish();
           } catch (err) {
+            // The money may have moved even though verification failed, so
+            // always point the buyer at a human.
             setPayError(
-              err instanceof ApiError
-                ? err.message
-                : "We couldn't confirm your payment. If you were charged, contact support."
+              <>
+                {err instanceof ApiError
+                  ? err.message
+                  : "We couldn't confirm your payment."}{" "}
+                If you were charged,{" "}
+                <Link href="/contact" className="font-medium underline">
+                  contact us
+                </Link>
+                .
+              </>
             );
             setBusy(false);
           }
@@ -198,14 +227,18 @@ function CheckoutInner() {
       </Container>
     );
 
+  const free = Number(summary.price) === 0;
+
   if (done)
     return (
       <Container>
         <div className={`${card} mx-auto max-w-md p-8 text-center`}>
-          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-2xl">
+          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-2xl text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300" aria-hidden="true">
             ✓
           </div>
-          <h1 className="text-xl font-bold text-zinc-900 dark:text-zinc-100">Payment successful</h1>
+          <h1 className="text-xl font-bold text-zinc-900 dark:text-zinc-100">
+            {free ? "It's yours" : "Payment successful"}
+          </h1>
           <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
             “{summary.title}” is now in your library. Taking you there…
           </p>
@@ -220,7 +253,9 @@ function CheckoutInner() {
     <Container>
       <div className="mx-auto max-w-md">
         <h1 className="text-2xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">Checkout</h1>
-        <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">Review your order and pay securely.</p>
+        <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
+          {free ? "Review your order — there's nothing to pay." : "Review your order and pay securely."}
+        </p>
 
         {/* Order summary */}
         <div className={`${card} mt-5 p-5`}>
@@ -243,11 +278,11 @@ function CheckoutInner() {
           <dl className="mt-5 space-y-2 border-t border-zinc-100 dark:border-zinc-800 pt-4 text-sm">
             <div className="flex justify-between text-zinc-600 dark:text-zinc-400">
               <dt>Subtotal</dt>
-              <dd>{formatPrice(summary.price)}</dd>
+              <dd>{priceLabel(summary.price)}</dd>
             </div>
             <div className="flex justify-between border-t border-zinc-100 dark:border-zinc-800 pt-2 text-base font-semibold text-zinc-900 dark:text-zinc-100">
               <dt>Total</dt>
-              <dd>{formatPrice(summary.price)}</dd>
+              <dd>{priceLabel(summary.price)}</dd>
             </div>
           </dl>
         </div>
@@ -258,14 +293,16 @@ function CheckoutInner() {
           </div>
         )}
 
-        <button onClick={pay} className={`${btnPrimary} mt-5 w-full`} disabled={busy}>
-          {busy ? <Spinner /> : `Pay ${formatPrice(summary.price)}`}
+        <button type="button" onClick={pay} className={`${btnPrimary} mt-5 w-full`} disabled={busy}>
+          {busy ? <Spinner /> : free ? "Get it free" : `Pay ${priceLabel(summary.price)}`}
         </button>
 
-        <p className="mt-3 text-center text-xs text-zinc-400">
-          Payments are processed securely by Razorpay. You can pay by UPI, card,
-          net-banking, or wallet.
-        </p>
+        {!free && (
+          <p className={`mt-3 text-center text-xs ${muted}`}>
+            Payments are processed securely by Razorpay. You can pay by UPI, card,
+            net-banking, or wallet.
+          </p>
+        )}
 
         <div className="mt-4 text-center">
           <Link href={summary.itemUrl} className="text-sm text-zinc-500 dark:text-zinc-400 hover:underline">

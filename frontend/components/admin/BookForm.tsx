@@ -63,6 +63,9 @@ export default function BookForm({
   const [audioDuration, setAudioDuration] = useState(
     book?.audio_duration?.toString() ?? ""
   );
+  const [videoDuration, setVideoDuration] = useState(
+    book?.video_duration?.toString() ?? ""
+  );
   const [isPublished, setIsPublished] = useState(book?.is_published ?? true);
   const [inStock, setInStock] = useState(book?.in_stock ?? true);
 
@@ -103,6 +106,7 @@ export default function BookForm({
     form.append("in_stock", String(inStock));
     if (pageCount) form.append("page_count", pageCount);
     if (audioDuration) form.append("audio_duration", audioDuration);
+    if (videoDuration) form.append("video_duration", videoDuration);
     form.append("video_url", videoUrl.trim());
     appendFile(form, "cover_image", coverRef);
     appendFile(form, "pdf_file", pdfRef);
@@ -119,6 +123,9 @@ export default function BookForm({
       } else {
         setError("Something went wrong saving the book.");
       }
+    } finally {
+      // Always release the button — after a successful edit the form stays
+      // mounted and must be usable for the next save.
       setBusy(false);
     }
   }
@@ -149,6 +156,7 @@ export default function BookForm({
             {authors.map((a) => <option key={a.id} value={a.name} />)}
           </datalist>
           {err("author")}
+          {err("author_name")}
         </div>
 
         <div>
@@ -169,6 +177,7 @@ export default function BookForm({
           <label className={label} htmlFor="pages">Page count</label>
           <input id="pages" className={input} value={pageCount} inputMode="numeric"
             placeholder="e.g. 320" onChange={(e) => setPageCount(e.target.value)} />
+          {err("page_count")}
         </div>
 
         <div className="sm:col-span-2">
@@ -191,8 +200,22 @@ export default function BookForm({
             alreadyHas={book?.has_pdf} />
           <FileField id="audio" text="Audiobook (listen)" accept="audio/*" inputRef={audioRef}
             alreadyHas={book?.has_audio} />
+          {/* Lengths sit next to their upload so they're always editable;
+              the store shows them as "5 h 12 min" on the book page. */}
+          <div>
+            <label className={label} htmlFor="aud-dur">Audio length (seconds)</label>
+            <input id="aud-dur" className={input} value={audioDuration} inputMode="numeric"
+              placeholder="optional, e.g. 18720" onChange={(e) => setAudioDuration(e.target.value)} />
+            {err("audio_duration")}
+          </div>
           <FileField id="video" text="Video file (watch)" accept="video/*" inputRef={videoRef}
             alreadyHas={Boolean(book?.video_url) ? false : book?.has_video} />
+          <div>
+            <label className={label} htmlFor="vid-dur">Video length (seconds)</label>
+            <input id="vid-dur" className={input} value={videoDuration} inputMode="numeric"
+              placeholder="optional, e.g. 2880" onChange={(e) => setVideoDuration(e.target.value)} />
+            {err("video_duration")}
+          </div>
           <div className="sm:col-span-2">
             <label className={label} htmlFor="vurl">
               …or video URL (YouTube or CDN)
@@ -207,14 +230,8 @@ export default function BookForm({
                   : "Will be served as a direct video source."}
               </p>
             )}
+            {err("video_url")}
           </div>
-          {videoUrl.trim() && (
-            <div>
-              <label className={label} htmlFor="aud-dur">Audio length (seconds)</label>
-              <input id="aud-dur" className={input} value={audioDuration} inputMode="numeric"
-                placeholder="optional" onChange={(e) => setAudioDuration(e.target.value)} />
-            </div>
-          )}
         </div>
       </fieldset>
 
@@ -227,7 +244,7 @@ export default function BookForm({
         <label className="flex items-center gap-2 text-sm text-zinc-700 dark:text-zinc-300">
           <input type="checkbox" checked={inStock}
             onChange={(e) => setInStock(e.target.checked)} />
-          In stock
+          Available for purchase
         </label>
       </div>
 

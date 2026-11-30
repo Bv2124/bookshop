@@ -3,15 +3,44 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { getLibrary, getMyCollections } from "@/lib/api";
-import type { Collection, LibraryEntry } from "@/lib/types";
+import type { Book, Collection, LibraryEntry, Progress } from "@/lib/types";
 import ProtectedRoute from "@/components/ProtectedRoute";
 import BookCover from "@/components/BookCover";
 import CollectionCard from "@/components/CollectionCard";
 import ProgressBar from "@/components/ProgressBar";
 import Container from "@/components/Container";
-import { Alert, btnPrimary, btnSecondary, card, Spinner } from "@/components/ui";
+import { Alert, Badge, btnPrimary, btnSecondary, card, muted, Spinner } from "@/components/ui";
 
 type Tab = "books" | "collections";
+
+type Medium = "read" | "listen" | "watch";
+
+const MEDIA: Record<Medium, { href: string; icon: string; start: string; resume: string }> = {
+  read: { href: "/read", icon: "📖", start: "Start reading", resume: "Continue reading" },
+  listen: { href: "/listen", icon: "🎧", start: "Start listening", resume: "Continue listening" },
+  watch: { href: "/watch", icon: "🎬", start: "Start watching", resume: "Continue watching" },
+};
+
+/** The book's media in display order. */
+function mediaOf(book: Book): Medium[] {
+  return [
+    book.has_pdf && "read",
+    book.has_audio && "listen",
+    book.has_video && "watch",
+  ].filter(Boolean) as Medium[];
+}
+
+/**
+ * Whether the reader has got past the start of this medium. Progress rows
+ * default to last_page 1 and zero positions, so only values past those
+ * defaults count — an audiobook must not say "Continue reading" (FE-15).
+ */
+function hasProgress(m: Medium, progress: Progress | null): boolean {
+  if (!progress) return false;
+  if (m === "read") return progress.last_page > 1;
+  if (m === "listen") return progress.audio_position > 0;
+  return progress.video_position > 0;
+}
 
 function BooksTab() {
   const [entries, setEntries] = useState<LibraryEntry[]>([]);
@@ -42,37 +71,48 @@ function BooksTab() {
 
   return (
     <div className="space-y-4">
-      {entries.map(({ book, progress }) => {
+      {entries.map(({ book, progress, source }) => {
         const pct = progress?.percent ?? 0;
-        const started = pct > 0;
+        const media = mediaOf(book);
+        // The medium with progress gets the primary button; otherwise the first one.
+        const primary = media.find((m) => hasProgress(m, progress)) ?? media[0] ?? null;
         return (
           <div key={book.id} className={`${card} flex gap-4 p-4`}>
             <Link href={`/books/${book.id}`} className="shrink-0">
               <BookCover src={book.cover_image} title={book.title} className="h-32 w-24 rounded-md" />
             </Link>
             <div className="flex min-w-0 flex-1 flex-col">
-              <Link href={`/books/${book.id}`} className="font-semibold text-zinc-900 dark:text-zinc-100 hover:underline">
-                {book.title}
-              </Link>
-              <p className="text-sm text-zinc-500 dark:text-zinc-400">{book.author_name}</p>
+              <div className="flex flex-wrap items-center gap-2">
+                <Link href={`/books/${book.id}`} className="font-semibold text-zinc-900 dark:text-zinc-100 hover:underline">
+                  {book.title}
+                </Link>
+                {source === "free" && <Badge tone="green">Free</Badge>}
+              </div>
+              <p className={`text-sm ${muted}`}>{book.author_name}</p>
+              {source === "collection" && (
+                <p className={`mt-0.5 text-xs ${muted}`}>In a collection you own</p>
+              )}
               <div className="mt-3 max-w-sm">
-                <ProgressBar percent={pct} />
-                {progress?.last_page ? (
-                  <p className="mt-1 text-xs text-zinc-400">Last on page {progress.last_page}</p>
+                <ProgressBar percent={pct} label={`Progress in ${book.title}`} />
+                {book.has_pdf && progress && progress.last_page > 1 ? (
+                  <p className={`mt-1 text-xs ${muted}`}>Last on page {progress.last_page}</p>
                 ) : null}
               </div>
               <div className="mt-auto flex flex-wrap gap-2 pt-3">
-                {book.has_pdf && (
-                  <Link href={`/read/${book.id}`} className={btnPrimary}>
-                    {started ? "📖 Continue reading" : "📖 Start reading"}
-                  </Link>
-                )}
-                {book.has_audio && (
-                  <Link href={`/listen/${book.id}`} className={btnSecondary}>🎧 Listen</Link>
-                )}
-                {book.has_video && (
-                  <Link href={`/watch/${book.id}`} className={btnSecondary}>🎬 Watch</Link>
-                )}
+                {media.map((m) => {
+                  const info = MEDIA[m];
+                  const isPrimary = m === primary;
+                  return (
+                    <Link
+                      key={m}
+                      href={`${info.href}/${book.id}`}
+                      className={isPrimary ? btnPrimary : btnSecondary}
+                    >
+                      <span aria-hidden>{info.icon}</span>{" "}
+                      {hasProgress(m, progress) ? info.resume : info.start}
+                    </Link>
+                  );
+                })}
               </div>
             </div>
           </div>
@@ -131,8 +171,9 @@ function LibraryTabs() {
           <button
             key={t.key}
             onClick={() => setTab(t.key)}
+            aria-pressed={tab === t.key}
             className={`rounded-md px-4 py-1.5 text-sm font-medium transition-colors ${
-              tab === t.key ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-sm" : "text-zinc-500 dark:text-zinc-400 hover:text-zinc-900"
+              tab === t.key ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-sm" : "text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
             }`}
           >
             {t.label}
