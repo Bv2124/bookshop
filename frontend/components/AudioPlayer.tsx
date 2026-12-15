@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
-import { getBook, mediaUrl } from "@/lib/api";
+import { getBook } from "@/lib/api";
+import { useMediaSrc } from "@/lib/useMediaSrc";
 import type { Book } from "@/lib/types";
 import { useMediaProgress } from "@/lib/useMediaProgress";
 import BookCover from "./BookCover";
@@ -30,7 +31,8 @@ export default function AudioPlayer({ bookId }: { bookId: number }) {
   const [speed, setSpeed] = useState(1);
   const [error, setError] = useState<string | null>(null);
 
-  const src = useMemo(() => mediaUrl(bookId, "audio"), [bookId]);
+  // Short-lived signed ticket rather than the account token (see useMediaSrc).
+  const { src, error: srcError } = useMediaSrc(bookId, "audio");
 
   useEffect(() => {
     getBook(bookId).then(setBook).catch(() => {});
@@ -82,9 +84,9 @@ export default function AudioPlayer({ bookId }: { bookId: number }) {
             </h1>
             <p className="text-center text-sm text-zinc-500 dark:text-zinc-400">{book?.author_name}</p>
 
-            {error && (
+            {(error || srcError) && (
               <p className="mt-3 rounded bg-red-50 px-3 py-2 text-center text-sm text-red-700 dark:bg-red-950/40 dark:text-red-300">
-                {error}
+                {error || srcError}
               </p>
             )}
 
@@ -160,7 +162,7 @@ export default function AudioPlayer({ bookId }: { bookId: number }) {
 
         <audio
           ref={audioRef}
-          src={src}
+          src={src ?? undefined}
           preload="metadata"
           {...mediaProps}
           onTimeUpdate={(e) => {

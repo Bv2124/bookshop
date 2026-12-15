@@ -8,6 +8,8 @@ from .models import (
     Collection,
     CollectionItem,
     CollectionPurchase,
+    EmailOTP,
+    EmailVerification,
     Payment,
     Purchase,
     ReadingProgress,
@@ -139,6 +141,37 @@ class ReviewAdmin(admin.ModelAdmin):
     list_display = ["user", "book", "rating", "created_at"]
     list_filter = ["rating"]
     search_fields = ["user__username", "book__title"]
+
+
+@admin.register(EmailOTP)
+class EmailOTPAdmin(admin.ModelAdmin):
+    """One-time codes, read-only.
+
+    Nothing here reveals a live code — only its salted hash is stored — but the
+    attempt counts and timestamps are useful when investigating a suspected
+    account-takeover attempt. Editing would only ever corrupt the audit trail.
+    """
+
+    list_display = ["user", "purpose", "attempts", "created_at", "expires_at", "consumed_at"]
+    list_filter = ["purpose", "created_at"]
+    search_fields = ["user__username", "user__email"]
+    readonly_fields = [
+        "user", "purpose", "code_hash", "attempts",
+        "created_at", "expires_at", "consumed_at",
+    ]
+
+    def has_add_permission(self, request):
+        return False  # codes only ever originate from the auth flows
+
+
+@admin.register(EmailVerification)
+class EmailVerificationAdmin(admin.ModelAdmin):
+    list_display = ["user", "email", "verified_at"]
+    search_fields = ["user__username", "email"]
+    readonly_fields = ["user", "email", "verified_at"]
+
+    def has_add_permission(self, request):
+        return False  # set by the verify endpoint, not by hand
 
 
 admin.site.register(Bookmark)

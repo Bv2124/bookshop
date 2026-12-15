@@ -18,9 +18,14 @@ from .views import (
     VerifyPaymentView,
     YouTubeImportView,
     YouTubeInfoView,
+    change_password,
+    confirm_password_reset,
     logout,
     me,
     register,
+    request_password_reset,
+    send_email_code,
+    verify_email,
 )
 
 router = DefaultRouter()
@@ -38,6 +43,18 @@ urlpatterns = [
     path("auth/login/", LoginView.as_view(), name="login"),
     path("auth/me/", me, name="me"),
     path("auth/logout/", logout, name="logout"),
+    # Email verification (signed in)
+    path("auth/email/send-code/", send_email_code, name="email-send-code"),
+    path("auth/email/verify/", verify_email, name="email-verify"),
+    # Password reset (forgotten password — unauthenticated)
+    path("auth/password/reset/", request_password_reset, name="password-reset"),
+    path(
+        "auth/password/reset/confirm/",
+        confirm_password_reset,
+        name="password-reset-confirm",
+    ),
+    # Password change (signed in)
+    path("auth/password/change/", change_password, name="password-change"),
     # Library
     path("library/", LibraryView.as_view(), name="library"),
     # Payments (Razorpay). See store/views.py "Payments" section.

@@ -74,6 +74,10 @@ export interface User {
   username: string;
   email: string;
   is_staff: boolean;
+  /** Superusers additionally manage accounts; staff can only view them. */
+  is_superuser: boolean;
+  /** Whether the CURRENT email address has been confirmed by code. */
+  email_verified: boolean;
 }
 
 export interface Progress {

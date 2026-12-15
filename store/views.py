@@ -8,6 +8,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
 from django.db.models import Avg, Count, Prefetch, ProtectedError, Q, Sum
+from django.utils import timezone
 from django.http import (
     FileResponse,
     Http404,
@@ -15,6 +16,7 @@ from django.http import (
     StreamingHttpResponse,
 )
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework import filters, permissions, serializers, status, viewsets
 from rest_framework.authtoken.models import Token
 from rest_framework.authtoken.views import ObtainAuthToken
@@ -29,10 +31,10 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
-from . import commerce, payments
+from . import commerce, emails, lockout, payments
 from .access import owned_book_ids, user_can_read
-from .authentication import token_expired
 from .commerce import CheckoutError
+from .signing import make_media_ticket, read_media_ticket, ttl_seconds
 from .models import (
     Annotation,
     Author,
@@ -41,6 +43,8 @@ from .models import (
     Collection,
     CollectionItem,
     CollectionPurchase,
+    EmailOTP,
+    EmailVerification,
     Payment,
     Purchase,
     ReadingProgress,
@@ -60,12 +64,16 @@ from .serializers import (
     CollectionListSerializer,
     CollectionWriteSerializer,
     LibraryEntrySerializer,
+    PasswordChangeSerializer,
+    PasswordResetConfirmSerializer,
     PaymentSerializer,
     ReadingProgressSerializer,
     RegisterSerializer,
+    RequestEmailCodeSerializer,
     ReviewSerializer,
     UserSerializer,
     YouTubeImportRequestSerializer,
+    VerifyEmailSerializer,
 )
 # Re-exported: `from store.views import AuthRateThrottle` predates throttles.py.
 from .throttles import AuthRateThrottle, LoginUsernameThrottle
@@ -73,6 +81,9 @@ from .youtube import download_bytes, fetch_oembed
 
 User = get_user_model()
 logger = logging.getLogger("store.payments")
+# Auth events (failed logins, lockouts, OTP issue/verify) so ops can spot an
+# attack in progress. Never log codes, tokens, or passwords.
+logger_auth = logging.getLogger("store.auth")
 
 # Upper bounds on batch/admin endpoints so a single request can't tie up a
 # worker with unbounded work (see audit M3). Generous enough for real bulk use.
@@ -129,22 +140,43 @@ class _ProtectedDestroyMixin:
 
 
 def resolve_media_user(request):
-    """Authenticate a media request via the DRF auth header OR a ?token= query
-    param. The query param is needed because HTML <audio>/<img> elements and the
-    PDF worker can't always send an Authorization header."""
+    """Authenticate a media request via the DRF auth header OR a short-lived
+    ``?ticket=`` query param.
+
+    The query param exists because HTML <audio>/<video> elements and the PDF
+    worker can't attach an Authorization header. It carries a *scoped, minutes-
+    long ticket* (see store/signing.py) rather than the account token — a ticket
+    that leaks into a log or browser history grants one book for a few minutes,
+    not the whole account for a month (audit H3).
+
+    ``?token=`` (the raw account token) is no longer accepted.
+    """
     if request.user and request.user.is_authenticated:
         return request.user
-    key = request.GET.get("token")
-    if key:
-        try:
-            token = Token.objects.select_related("user").get(key=key)
-        except Token.DoesNotExist:
-            return None
-        if token_expired(token):
-            token.delete()
-            return None
-        return token.user
-    return None
+
+    raw = request.GET.get("ticket")
+    if not raw:
+        return None
+    claim = read_media_ticket(raw)
+    if not claim:
+        return None
+    # A ticket is bound to one book + medium; refuse to let it unlock another.
+    view_book_id = getattr(request, "_media_book_id", None)
+    view_kind = getattr(request, "_media_kind", None)
+    if view_book_id is not None and claim["book_id"] != view_book_id:
+        return None
+    if view_kind is not None and claim["kind"] != view_kind:
+        return None
+
+    try:
+        user = User.objects.get(pk=claim["user_id"])
+    except User.DoesNotExist:
+        return None
+    # Mirror DRF's TokenAuthentication: a deactivated account authenticates
+    # nowhere, including here (audit H2).
+    if not user.is_active:
+        return None
+    return user
 
 
 RANGE_RE = re.compile(r"bytes=(\d*)-(\d*)")
@@ -187,16 +219,25 @@ def stream_protected_file(request, file_field, download_name):
         )
 
     start_s, end_s = match.groups()
-    if not start_s and end_s:
-        # Suffix range "bytes=-N" = the LAST N bytes (RFC 9110), clamped to
-        # the file size (ROB-8).
-        start = max(size - int(end_s), 0)
-        end = size - 1
+    if not start_s and not end_s:
+        # "bytes=-" is malformed; serve the whole body.
+        return _harden_media_headers(
+            FileResponse(file_field.open("rb"), content_type=content_type)
+        )
+    if start_s:
+        start = int(start_s)
+        end = min(int(end_s), size - 1) if end_s else size - 1
     else:
-        start = int(start_s) if start_s else 0
-        end = int(end_s) if end_s else size - 1
-    end = min(end, size - 1)
-    if start > end:
+        # Suffix range: "bytes=-500" means the LAST 500 bytes, not 0-500
+        # (audit L3 — this used to be parsed as bytes=0-500).
+        suffix = int(end_s)
+        if suffix == 0:
+            resp = Response(status=status.HTTP_416_REQUESTED_RANGE_NOT_SATISFIABLE)
+            resp["Content-Range"] = f"bytes */{size}"
+            return resp
+        start = max(0, size - suffix)
+        end = size - 1
+    if start >= size or start > end:
         resp = Response(status=status.HTTP_416_REQUESTED_RANGE_NOT_SATISFIABLE)
         resp["Content-Range"] = f"bytes */{size}"
         return resp
@@ -232,6 +273,9 @@ def register(request):
     serializer = RegisterSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
     user = serializer.save()
+    # Mail a verification code. The account is usable immediately (we still
+    # return a token) — verification is recorded, not enforced.
+    emails.send_signup_code(user)
     token = Token.objects.get(user=user)
     return Response(
         {"token": token.key, "user": UserSerializer(user).data},
@@ -240,7 +284,12 @@ def register(request):
 
 
 class LoginView(ObtainAuthToken):
-    """Username + password -> {token, user}. Built on DRF's ObtainAuthToken."""
+    """Username + password -> {token, user}. Built on DRF's ObtainAuthToken.
+
+    Two layers of brute-force defence: the per-IP ``AuthRateThrottle`` above,
+    and a per-account failure counter (store/lockout.py) that the IP throttle
+    can't provide — see audit M4.
+    """
 
     permission_classes = [permissions.AllowAny]
     # Per-IP AND per-username buckets: rotating (or spoofing) IPs doesn't buy
@@ -248,11 +297,38 @@ class LoginView(ObtainAuthToken):
     throttle_classes = [AuthRateThrottle, LoginUsernameThrottle]
 
     def post(self, request, *args, **kwargs):
+        username = str(request.data.get("username") or "")
+        if lockout.is_locked(username):
+            logger_auth.warning("Login blocked: account %r is locked out.", username)
+            return Response(
+                {
+                    "detail": (
+                        "Too many failed sign-in attempts for this account. "
+                        "Please try again later."
+                    )
+                },
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+                headers={"Retry-After": str(lockout.retry_after())},
+            )
+
         serializer = self.serializer_class(
             data=request.data, context={"request": request}
         )
-        serializer.is_valid(raise_exception=True)
+        try:
+            serializer.is_valid(raise_exception=True)
+        except Exception:
+            # Wrong password, unknown user, or inactive account all land here.
+            # Count it against the account before re-raising DRF's generic error
+            # (which deliberately doesn't say which of the three it was).
+            count = lockout.record_failure(username)
+            logger_auth.info(
+                "Failed login for %r (%s/%s before lockout).",
+                username, count, getattr(settings, "LOGIN_MAX_FAILURES", 10),
+            )
+            raise
+
         user = serializer.validated_data["user"]
+        lockout.clear(username)
         # Always rotate: a fresh token restarts the expiry window, so an
         # active user isn't logged out N days after their FIRST login (UX-4).
         # (One token per user, so this also signs out other devices.)
@@ -273,6 +349,146 @@ def logout(request):
     # Invalidate the current token so it can't be reused.
     Token.objects.filter(user=request.user).delete()
     return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+# ---- Email verification ---------------------------------------------------
+
+@api_view(["POST"])
+@permission_classes([permissions.IsAuthenticated])
+@throttle_classes([AuthRateThrottle])
+def send_email_code(request):
+    """Email the signed-in user a fresh verification code for their address."""
+    user = request.user
+    if not user.email:
+        return Response(
+            {"detail": "Add an email address to your account first."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    record = getattr(user, "email_verification", None)
+    if record and record.is_current_for(user):
+        return Response({"detail": "That address is already verified."})
+    if emails.throttled(user, EmailOTP.Purpose.SIGNUP):
+        return Response(
+            {"detail": "A code was just sent. Please wait a moment before asking again."},
+            status=status.HTTP_429_TOO_MANY_REQUESTS,
+        )
+    emails.send_signup_code(user)
+    return Response({"detail": "Verification code sent."})
+
+
+@api_view(["POST"])
+@permission_classes([permissions.IsAuthenticated])
+@throttle_classes([AuthRateThrottle])
+def verify_email(request):
+    """Confirm the signed-in user's address with the emailed code."""
+    serializer = VerifyEmailSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    user = request.user
+    ok, reason = emails.verify(
+        user, EmailOTP.Purpose.SIGNUP, serializer.validated_data["code"]
+    )
+    if not ok:
+        return Response({"detail": reason}, status=status.HTTP_400_BAD_REQUEST)
+    EmailVerification.objects.update_or_create(
+        user=user, defaults={"email": user.email}
+    )
+    logger_auth.info("Email verified for user=%s.", user.pk)
+    return Response({"detail": "Email verified.", "user": UserSerializer(user).data})
+
+
+# ---- Password reset (forgotten password) -----------------------------------
+
+@api_view(["POST"])
+@permission_classes([permissions.AllowAny])
+@throttle_classes([AuthRateThrottle])
+def request_password_reset(request):
+    """Start a reset. Always responds identically whether or not the address is
+    registered — otherwise this endpoint becomes an account-enumeration oracle.
+    """
+    serializer = RequestEmailCodeSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    email = serializer.validated_data.get("email") or ""
+    generic = Response(
+        {"detail": "If that address has an account, we've sent a reset code."}
+    )
+    if not email:
+        return generic
+
+    user = User.objects.filter(email__iexact=email, is_active=True).first()
+    if user is None:
+        logger_auth.info("Password reset requested for an unknown address.")
+        return generic
+    if emails.throttled(user, EmailOTP.Purpose.RESET):
+        # Still generic: revealing "wait a minute" would confirm the account.
+        return generic
+    emails.send_reset_code(user)
+    return generic
+
+
+@api_view(["POST"])
+@permission_classes([permissions.AllowAny])
+@throttle_classes([AuthRateThrottle])
+def confirm_password_reset(request):
+    """Finish a reset with the emailed code and set the new password."""
+    serializer = PasswordResetConfirmSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    data = serializer.validated_data
+    invalid = Response(
+        {"detail": "That code is invalid or has expired. Request a new one."},
+        status=status.HTTP_400_BAD_REQUEST,
+    )
+
+    user = User.objects.filter(email__iexact=data["email"], is_active=True).first()
+    if user is None:
+        return invalid
+    ok, reason = emails.verify(user, EmailOTP.Purpose.RESET, data["code"])
+    if not ok:
+        return Response({"detail": reason}, status=status.HTTP_400_BAD_REQUEST)
+
+    _apply_new_password(user, data["new_password"])
+    # Completing a reset proves control of the address, so record it as verified.
+    EmailVerification.objects.update_or_create(
+        user=user, defaults={"email": user.email}
+    )
+    logger_auth.info("Password reset completed for user=%s.", user.pk)
+    return Response(
+        {"detail": "Password updated. Please sign in with your new password."}
+    )
+
+
+# ---- Password change (signed in) ------------------------------------------
+
+@api_view(["POST"])
+@permission_classes([permissions.IsAuthenticated])
+@throttle_classes([AuthRateThrottle])
+def change_password(request):
+    """Change your own password. Requires the current one."""
+    serializer = PasswordChangeSerializer(
+        data=request.data, context={"request": request}
+    )
+    serializer.is_valid(raise_exception=True)
+    _apply_new_password(request.user, serializer.validated_data["new_password"])
+    logger_auth.info("Password changed for user=%s.", request.user.pk)
+    return Response(
+        {"detail": "Password updated. Please sign in again."},
+        status=status.HTTP_200_OK,
+    )
+
+
+def _apply_new_password(user, raw_password: str) -> None:
+    """Set a new password and invalidate everything the old one authorised.
+
+    Dropping the auth token matters: otherwise a session stolen before the change
+    keeps working afterwards, which defeats the point of changing it. Outstanding
+    reset codes are burned for the same reason.
+    """
+    user.set_password(raw_password)
+    user.save(update_fields=["password"])
+    Token.objects.filter(user=user).delete()
+    EmailOTP.objects.filter(
+        user=user, purpose=EmailOTP.Purpose.RESET, consumed_at__isnull=True
+    ).update(consumed_at=timezone.now())
+    lockout.clear(user.get_username())
 
 
 # ---- Catalogue ------------------------------------------------------------
@@ -484,10 +700,58 @@ class BookViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
     def video(self, request, pk=None):
         return self._stream(request, pk, "video")
 
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="media-ticket",
+        permission_classes=[permissions.IsAuthenticated],
+    )
+    def media_ticket(self, request, pk=None):
+        """Mint a short-lived, scoped ticket for streaming one medium.
+
+        Body/query: ``kind`` in {pdf, audio, video}. The caller must already own
+        the book — this is the ownership gate; the streaming endpoint then only
+        has to verify the signature (audit H3).
+        """
+        book = get_object_or_404(self.get_queryset(), pk=pk)
+        kind = request.data.get("kind") or request.query_params.get("kind") or "pdf"
+        if kind not in ("pdf", "audio", "video"):
+            return Response(
+                {"detail": "kind must be 'pdf', 'audio' or 'video'."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if not user_owns_book(request.user, book):
+            return Response(
+                {"detail": "You do not own this book."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        return Response(
+            {
+                "ticket": make_media_ticket(request.user, book.id, kind),
+                "expires_in": ttl_seconds(),
+            }
+        )
+
     def _stream(self, request, pk, kind):
-        # AllowAny on the action so we can resolve a ?token= param ourselves.
-        book = get_object_or_404(Book, pk=pk)
+        # AllowAny on the action so we can resolve a ?ticket= param ourselves.
+        try:
+            book_id = int(pk)
+        except (TypeError, ValueError):
+            raise Http404("No such book.")
+        # Tell resolve_media_user what this request is for, so a ticket minted
+        # for book A / audio can't be replayed against book B / pdf. Set from the
+        # URL (not a DB row) because we need the resolved user *before* we can
+        # decide whether a draft is visible.
+        request._media_book_id = book_id
+        request._media_kind = kind
+
         user = resolve_media_user(request)
+        # Non-staff only ever reach published books (audit M1) — a draft must not
+        # be streamable even by someone who managed to buy it.
+        qs = Book.objects.all()
+        if not (user and user.is_staff):
+            qs = qs.filter(is_published=True)
+        book = get_object_or_404(qs, pk=book_id)
         if not user_owns_book(user, book):
             return Response(
                 {"detail": "You do not own this book."},
@@ -495,7 +759,9 @@ class BookViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
             )
         # Video may be hosted externally — redirect owners to the CDN URL.
         if kind == "video" and book.video_url:
-            return HttpResponseRedirect(book.video_url)
+            # Harden the redirect too: without this the ticket-bearing URL is the
+            # Referer for the cross-origin hop (audit L5).
+            return _harden_media_headers(HttpResponseRedirect(book.video_url))
         field = {
             "pdf": book.pdf_file,
             "audio": book.audio_file,
@@ -645,6 +911,10 @@ class ReviewViewSet(viewsets.ModelViewSet):
         # Authors edit their own review; staff may moderate any.
         if not self._is_owner_or_staff(serializer.instance):
             raise PermissionDenied("You can only edit your own review.")
+        # ...and may not re-point it at a book they don't own (audit M5).
+        book = serializer.validated_data.get("book")
+        if book is not None and not user_owns_book(self.request.user, book):
+            raise PermissionDenied("You can only review books you own.")
         # Keep the original author even when staff edit it (the HiddenField
         # would otherwise hand the review to the editor on a PUT).
         serializer.save(user=serializer.instance.user)
@@ -654,7 +924,6 @@ class ReviewViewSet(viewsets.ModelViewSet):
         if not self._is_owner_or_staff(instance):
             raise PermissionDenied("You can only delete your own review.")
         instance.delete()
-
 
 # ---- Collections ----------------------------------------------------------
 
@@ -1027,16 +1296,45 @@ class PaymentHistoryView(APIView):
 
 # ---- Admin console --------------------------------------------------------
 
+class IsSuperUser(permissions.BasePermission):
+    """Only superusers. Managing accounts is a strictly higher privilege than
+    editing the catalogue — see IsSuperUserOrStaffReadOnly."""
+
+    def has_permission(self, request, view):
+        return bool(request.user and request.user.is_superuser)
+
+
+class IsSuperUserOrStaffReadOnly(permissions.BasePermission):
+    """Staff may *view* the user list; only superusers may change it.
+
+    Previously any ``is_staff`` account could promote itself and others, delete
+    users, and thereby take the whole platform — one flag conflated "catalogue
+    editor" with "account administrator" (audit M7). Splitting it means a
+    compromised editor account can't escalate.
+    """
+
+    def has_permission(self, request, view):
+        if not (request.user and request.user.is_authenticated):
+            return False
+        if request.user.is_superuser:
+            return True
+        return bool(request.user.is_staff and request.method in permissions.SAFE_METHODS)
+
+
 class AdminUserViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
     """Staff-only user management: list/search, promote/demote, (de)activate,
     and delete. Several guards prevent an admin from locking themselves out."""
 
     serializer_class = AdminUserSerializer
-    permission_classes = [permissions.IsAdminUser]
+    permission_classes = [IsSuperUserOrStaffReadOnly]
     filter_backends = [filters.SearchFilter, filters.OrderingFilter]
     search_fields = ["username", "email"]
     ordering_fields = ["username", "date_joined", "id"]
     ordering = ["-date_joined"]
+    # No create: AdminUserSerializer has no password field, so POST could only
+    # ever mint a login-less account with an unusable password (audit L2).
+    # Accounts are created by registration or `createsuperuser`.
+    http_method_names = ["get", "patch", "put", "delete", "head", "options"]
 
     def get_queryset(self):
         return User.objects.annotate(purchase_count=Count("purchases"))

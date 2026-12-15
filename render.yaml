@@ -27,3 +27,19 @@ services:
         sync: false                  # e.g. https://your-api.onrender.com/media/
       - key: DJANGO_SUPERUSER_PASSWORD
         sync: false                  # sets the admin password on deploy
+      # Rate-limit throttles AND the per-account login lockout keep their
+      # counters in the cache. This service runs 2 workers, so WITHOUT a shared
+      # cache each worker counts separately and both limits are effectively
+      # doubled. Point this at a Redis instance to make them real.
+      - key: DJANGO_REDIS_URL
+        sync: false                  # e.g. redis://red-xxxx:6379
+      # Password reset and email verification send mail. With no SMTP host the
+      # console backend just logs the code, so reset silently does nothing.
+      - key: DJANGO_EMAIL_HOST
+        sync: false                  # e.g. smtp.resend.com
+      - key: DJANGO_EMAIL_HOST_USER
+        sync: false
+      - key: DJANGO_EMAIL_HOST_PASSWORD
+        sync: false
+      - key: DJANGO_DEFAULT_FROM_EMAIL
+        sync: false                  # e.g. no-reply@yourdomain.com

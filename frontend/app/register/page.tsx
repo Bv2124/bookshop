@@ -116,7 +116,7 @@ function RegisterForm() {
         </div>
         <div>
           <label className={label} htmlFor="email">
-            Email <span className={`font-normal ${muted}`}>(optional)</span>
+            Email
           </label>
           <input
             id="email"
@@ -125,9 +125,13 @@ function RegisterForm() {
             value={form.email}
             onChange={(e) => set("email", e.target.value)}
             autoComplete="email"
+            required
             aria-invalid={errors.email ? true : undefined}
-            aria-describedby={describedBy("email")}
+            aria-describedby={describedBy("email", "email-hint")}
           />
+          <p id="email-hint" className={`mt-1 text-xs ${muted}`}>
+            Required — it&apos;s the only way to reset your password.
+          </p>
           {errorText("email")}
         </div>
         <div>

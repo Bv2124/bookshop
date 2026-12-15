@@ -361,6 +361,64 @@ class Review(models.Model):
         return f"{self.rating}★ by {self.user} on {self.book}"
 
 
+class EmailOTP(models.Model):
+    """A one-time 6-digit code emailed to a user to verify their address or
+    authorise a password reset.
+
+    The code itself is never stored — only a salted hash (via Django's password
+    hashers), so a database leak can't reveal live codes. Security rests on three
+    limits: a short expiry, a hard cap on wrong guesses, and single use
+    (``consumed_at``). See ``store/emails.py`` for issue/verify helpers.
+    """
+
+    class Purpose(models.TextChoices):
+        SIGNUP = "signup", "Email verification"
+        RESET = "reset", "Password reset"
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="otps"
+    )
+    purpose = models.CharField(max_length=10, choices=Purpose.choices)
+    # Salted hash of the 6-digit code (make_password/check_password).
+    code_hash = models.CharField(max_length=256)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    consumed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["user", "purpose", "consumed_at"])]
+
+    def __str__(self):
+        return f"{self.get_purpose_display()} OTP for {self.user} ({'used' if self.consumed_at else 'active'})"
+
+
+class EmailVerification(models.Model):
+    """Records that a user proved control of an email address.
+
+    Stores the address that was verified (not just a boolean) so changing the
+    email invalidates the claim: ``is_current_for`` compares the stored value to
+    the user's live ``email``. Verification is *recorded, not enforced* — signup
+    still returns a working token — so introducing it doesn't lock out the
+    accounts that already exist.
+    """
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="email_verification",
+    )
+    email = models.EmailField()
+    verified_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"{self.email} verified for {self.user}"
+
+    def is_current_for(self, user) -> bool:
+        return bool(user.email) and self.email.lower() == user.email.lower()
+
+
 class Payment(models.Model):
     """A single payment attempt for a book or a collection, with a complete
     gateway audit trail.

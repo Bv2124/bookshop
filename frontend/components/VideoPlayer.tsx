@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { getBook, mediaUrl } from "@/lib/api";
+import { getBook } from "@/lib/api";
+import { useMediaSrc } from "@/lib/useMediaSrc";
 import type { Book } from "@/lib/types";
 import { useMediaProgress } from "@/lib/useMediaProgress";
 import { youtubeEmbedUrl } from "@/lib/youtube";
@@ -18,12 +19,20 @@ export default function VideoPlayer({ bookId }: { bookId: number }) {
   const [error, setError] = useState<string | null>(null);
 
   // YouTube links play in an embedded iframe; external (CDN) videos play
-  // directly; uploaded/private videos stream through the token endpoint.
+  // directly; uploaded/private videos stream through the ticketed endpoint.
   // Progress is only tracked for the <video> paths: a plain YouTube embed
   // can't report its position to the page (that needs the IFrame Player API),
   // so imported YouTube videos never update video_position/percent.
   const ytEmbed = youtubeEmbedUrl(book?.video_url);
-  const src = book?.video_url ? book.video_url : mediaUrl(bookId, "video");
+  const isExternal = Boolean(book?.video_url);
+  // Only mint a ticket for uploaded files — an external URL needs no credential.
+  // Gated on `ready` so we don't request one before we know which case this is.
+  const { src: ticketedSrc, error: srcError } = useMediaSrc(
+    bookId,
+    "video",
+    ready && !isExternal
+  );
+  const src = isExternal ? book?.video_url : ticketedSrc;
 
   useEffect(() => {
     getBook(bookId)
@@ -54,7 +63,7 @@ export default function VideoPlayer({ bookId }: { bookId: number }) {
         ) : (
           <video
             ref={videoRef}
-            src={src}
+            src={src ?? undefined}
             controls
             playsInline
             preload="metadata"
@@ -77,8 +86,10 @@ export default function VideoPlayer({ bookId }: { bookId: number }) {
         )}
       </div>
 
-      {error && (
-        <p className="mt-3 rounded bg-red-500/10 px-3 py-2 text-sm text-red-300">{error}</p>
+      {(error || srcError) && (
+        <p className="mt-3 rounded bg-red-500/10 px-3 py-2 text-sm text-red-300">
+          {error || srcError}
+        </p>
       )}
 
       <div className="mt-4">

@@ -479,11 +479,26 @@ class MediaAccessTests(BaseAPITest):
         self.assertEqual(r.status_code, status.HTTP_200_OK)
         self.assertEqual(r["Content-Type"], "application/pdf")
 
-    def test_pdf_served_to_owner_via_token_query(self):
+    def test_pdf_served_to_owner_via_media_ticket(self):
+        """The query-param path now carries a short-lived scoped ticket, not the
+        account token (audit H3)."""
+        Purchase.objects.create(user=self.alice, book=self.book, price_paid="9.99")
+        self.auth(self.alice)
+        issued = self.client.post(
+            f"/api/books/{self.book.id}/media-ticket/", {"kind": "pdf"}, format="json"
+        )
+        self.assertEqual(issued.status_code, status.HTTP_200_OK)
+        ticket = issued.data["ticket"]
+
+        self.client.credentials()  # drop the header — the ticket must stand alone
+        r = self.client.get(f"{self.url(self.book)}?ticket={ticket}")
+        self.assertEqual(r.status_code, status.HTTP_200_OK)
+
+    def test_raw_account_token_no_longer_unlocks_media(self):
         Purchase.objects.create(user=self.alice, book=self.book, price_paid="9.99")
         token, _ = Token.objects.get_or_create(user=self.alice)
         r = self.client.get(f"{self.url(self.book)}?token={token.key}")
-        self.assertEqual(r.status_code, status.HTTP_200_OK)
+        self.assertEqual(r.status_code, status.HTTP_403_FORBIDDEN)
 
     def test_staff_can_preview_without_purchase(self):
         self.auth(self.staff)

@@ -26,6 +26,11 @@ export default function AdminUsersPage() {
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
 
+  // Promoting/disabling/deleting accounts is superuser-only (audit M7); plain
+  // staff can still search the list. The API enforces it regardless — this just
+  // avoids showing buttons that would 403.
+  const canManage = Boolean(me?.is_superuser);
+
   const load = useCallback(() => {
     setLoading(true);
     listAdminUsers({ page, search })
@@ -152,36 +157,42 @@ export default function AdminUsersPage() {
                       )}
                     </td>
                     <td className="px-4 py-3">
-                      <div className="flex items-center justify-end gap-2 text-xs">
-                        <button
-                          type="button"
-                          disabled={busy || isMe || u.is_superuser}
-                          onClick={() => patch(u, { is_staff: !u.is_staff })}
-                          className="font-medium text-zinc-700 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100 disabled:opacity-40"
-                          title={isMe ? "You can't change your own role" : ""}
-                        >
-                          {u.is_staff ? "Revoke admin" : "Make admin"}
-                        </button>
-                        <span className="text-zinc-300">·</span>
-                        <button
-                          type="button"
-                          disabled={busy || isMe}
-                          onClick={() => patch(u, { is_active: !u.is_active })}
-                          className="font-medium text-zinc-700 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100 disabled:opacity-40"
-                        >
-                          {u.is_active ? "Disable" : "Enable"}
-                        </button>
-                        <span className="text-zinc-300">·</span>
-                        <button
-                          type="button"
-                          disabled={busy || isMe || u.is_superuser}
-                          onClick={() => remove(u)}
-                          title={u.purchase_count > 0 ? "Has order history — disable instead" : undefined}
-                          className="font-medium text-red-600 hover:text-red-500 disabled:opacity-40"
-                        >
-                          Delete
-                        </button>
-                      </div>
+                      {/* Only superusers may change accounts — plain staff get a
+                          read-only view (the API enforces this either way). */}
+                      {canManage ? (
+                        <div className="flex items-center justify-end gap-2 text-xs">
+                          <button
+                            type="button"
+                            disabled={busy || isMe || u.is_superuser}
+                            onClick={() => patch(u, { is_staff: !u.is_staff })}
+                            className="font-medium text-zinc-700 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100 disabled:opacity-40"
+                            title={isMe ? "You can't change your own role" : ""}
+                          >
+                            {u.is_staff ? "Revoke admin" : "Make admin"}
+                          </button>
+                          <span className="text-zinc-300">·</span>
+                          <button
+                            type="button"
+                            disabled={busy || isMe}
+                            onClick={() => patch(u, { is_active: !u.is_active })}
+                            className="font-medium text-zinc-700 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100 disabled:opacity-40"
+                          >
+                            {u.is_active ? "Disable" : "Enable"}
+                          </button>
+                          <span className="text-zinc-300">·</span>
+                          <button
+                            type="button"
+                            disabled={busy || isMe || u.is_superuser}
+                            onClick={() => remove(u)}
+                            title={u.purchase_count > 0 ? "Has order history — disable instead" : undefined}
+                            className="font-medium text-red-600 hover:text-red-500 disabled:opacity-40"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="text-right text-xs text-zinc-400">View only</div>
+                      )}
                     </td>
                   </tr>
                 );
