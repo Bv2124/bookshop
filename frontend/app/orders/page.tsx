@@ -11,7 +11,7 @@ import type { Payment } from "@/lib/types";
 import { formatPrice } from "@/lib/format";
 import ProtectedRoute from "@/components/ProtectedRoute";
 import Container from "@/components/Container";
-import { Alert, Badge, btnPrimary, card, muted, Spinner } from "@/components/ui";
+import { Alert, Badge, btnPrimary, card, muted, PageLoader } from "@/components/ui";
 
 const STATUS: Record<Payment["status"], { label: string; tone: "green" | "red" | "zinc" }> = {
   paid: { label: "Paid", tone: "green" },
@@ -54,9 +54,7 @@ function OrderList() {
 
   if (loading)
     return (
-      <div className={`flex items-center gap-2 py-12 ${muted}`}>
-        <Spinner /> Loading your orders…
-      </div>
+      <PageLoader label="Loading your orders…" />
     );
   if (error) return <Alert>{error}</Alert>;
   if (payments.length === 0)

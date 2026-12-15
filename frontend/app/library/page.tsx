@@ -10,7 +10,7 @@ import BookCover from "@/components/BookCover";
 import CollectionCard from "@/components/CollectionCard";
 import ProgressBar from "@/components/ProgressBar";
 import Container from "@/components/Container";
-import { Alert, Badge, btnPrimary, btnSecondary, card, muted, Spinner } from "@/components/ui";
+import { Alert, Badge, btnPrimary, btnSecondary, card, muted, PageLoader } from "@/components/ui";
 
 type Tab = "books" | "collections";
 
@@ -57,9 +57,7 @@ function BooksTab() {
 
   if (loading)
     return (
-      <div className="flex items-center gap-2 py-12 text-zinc-500 dark:text-zinc-400">
-        <Spinner /> Loading your books…
-      </div>
+      <PageLoader label="Loading your books…" />
     );
   if (error) return <Alert>{error}</Alert>;
   if (entries.length === 0)
@@ -137,9 +135,7 @@ function CollectionsTab() {
 
   if (loading)
     return (
-      <div className="flex items-center gap-2 py-12 text-zinc-500 dark:text-zinc-400">
-        <Spinner /> Loading your collections…
-      </div>
+      <PageLoader label="Loading your collections…" />
     );
   if (error) return <Alert>{error}</Alert>;
   if (collections.length === 0)

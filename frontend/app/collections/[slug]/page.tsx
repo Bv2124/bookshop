@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { notFound, useParams, useRouter } from "next/navigation";
 import { ApiError, getCollection, isNotFound } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import type { Collection } from "@/lib/types";
@@ -10,7 +10,7 @@ import { priceLabel } from "@/lib/format";
 import Container from "@/components/Container";
 import BookCover from "@/components/BookCover";
 import RatingStars from "@/components/RatingStars";
-import { Alert, btnPrimary, btnSecondary, Badge, Spinner } from "@/components/ui";
+import { Alert, Badge, btnPrimary, btnSecondary, PageLoader } from "@/components/ui";
 
 /* eslint-disable @next/next/no-img-element */
 
@@ -22,18 +22,20 @@ export default function CollectionDetailPage() {
 
   const [collection, setCollection] = useState<Collection | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [missing, setMissing] = useState(false);
 
   const load = useCallback(() => {
     getCollection(slug)
       .then(setCollection)
       .catch((err) =>
-        setError(
-          isNotFound(err)
-            ? "Collection not found."
-            : err instanceof ApiError && err.status === 0
-              ? err.message
-              : "Couldn't load this collection. Please try again."
-        )
+        // An unknown collection renders the branded 404 page.
+        isNotFound(err)
+          ? setMissing(true)
+          : setError(
+              err instanceof ApiError && err.status === 0
+                ? err.message
+                : "Couldn't load this collection. Please try again."
+            )
       );
   }, [slug]);
 
@@ -47,6 +49,8 @@ export default function CollectionDetailPage() {
     router.push(user ? checkout : `/login?next=${encodeURIComponent(checkout)}`);
   }
 
+  if (missing) notFound();
+
   if (error && !collection)
     return (
       <Container className="space-y-4">
@@ -59,7 +63,7 @@ export default function CollectionDetailPage() {
   if (!collection)
     return (
       <Container>
-        <div className="flex justify-center py-20 text-zinc-400"><Spinner /></div>
+        <PageLoader />
       </Container>
     );
 

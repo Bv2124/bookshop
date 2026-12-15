@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { useParams } from "next/navigation";
+import { notFound, useParams } from "next/navigation";
 import Link from "next/link";
 import { ApiError, getBook, isNotFound } from "@/lib/api";
 import type { Book } from "@/lib/types";
@@ -12,7 +12,7 @@ import RatingStars from "@/components/RatingStars";
 import ReviewSection from "@/components/ReviewSection";
 import InlineVideo from "@/components/InlineVideo";
 import Container from "@/components/Container";
-import { Alert, Badge, btnPrimary, btnSecondary, card, Spinner } from "@/components/ui";
+import { Alert, Badge, btnPrimary, btnSecondary, card, PageLoader } from "@/components/ui";
 
 export default function BookDetailPage() {
   const params = useParams<{ id: string }>();
@@ -21,19 +21,21 @@ export default function BookDetailPage() {
   const [book, setBook] = useState<Book | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [missing, setMissing] = useState(false);
 
   const load = useCallback(() => {
     getBook(id)
       .then(setBook)
       .catch((err) =>
-        // DRF's "No Book matches the given query." isn't for customers.
-        setError(
-          isNotFound(err)
-            ? "Book not found."
-            : err instanceof ApiError && err.status === 0
-              ? err.message
-              : "Couldn't load this book. Please try again."
-        )
+        // DRF's "No Book matches the given query." isn't for customers: an
+        // unknown book renders the branded 404 page instead.
+        isNotFound(err)
+          ? setMissing(true)
+          : setError(
+              err instanceof ApiError && err.status === 0
+                ? err.message
+                : "Couldn't load this book. Please try again."
+            )
       )
       .finally(() => setLoading(false));
   }, [id]);
@@ -42,19 +44,19 @@ export default function BookDetailPage() {
     load();
   }, [load]);
 
+  if (missing || !Number.isFinite(id)) notFound();
+
   if (loading)
     return (
       <Container>
-        <div className="flex items-center gap-2 py-12 text-zinc-500 dark:text-zinc-400">
-          <Spinner /> Loading…
-        </div>
+        <PageLoader label="Loading…" />
       </Container>
     );
 
   if (error || !book)
     return (
       <Container className="space-y-4">
-        <Alert>{error ?? "Book not found."}</Alert>
+        <Alert>{error ?? "Couldn't load this book. Please try again."}</Alert>
         <Link href="/books" className={btnSecondary}>
           ← Back to store
         </Link>

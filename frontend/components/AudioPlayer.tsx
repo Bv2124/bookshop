@@ -7,7 +7,7 @@ import { useMediaSrc } from "@/lib/useMediaSrc";
 import type { Book } from "@/lib/types";
 import { useMediaProgress } from "@/lib/useMediaProgress";
 import BookCover from "./BookCover";
-import { Spinner } from "./ui";
+import { PageLoader } from "./ui";
 
 const SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2];
 
@@ -69,9 +69,7 @@ export default function AudioPlayer({ bookId }: { bookId: number }) {
 
       <div className="mt-4 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-6 shadow-sm">
         {!ready ? (
-          <div className="flex justify-center py-20 text-zinc-500 dark:text-zinc-400">
-            <Spinner />
-          </div>
+          <PageLoader />
         ) : (
           <>
             <BookCover

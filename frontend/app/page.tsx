@@ -9,7 +9,7 @@ import BookShelf from "@/components/BookShelf";
 import BookCover from "@/components/BookCover";
 import CollectionBrochure from "@/components/CollectionBrochure";
 import RatingStars from "@/components/RatingStars";
-import { Spinner } from "@/components/ui";
+import { PageLoader } from "@/components/ui";
 
 const NEWS = [
   {
@@ -197,9 +197,7 @@ export default function Home() {
         <CollectionBrochure />
 
         {loading ? (
-          <div className="flex items-center justify-center gap-2 py-20 text-zinc-500 dark:text-zinc-400">
-            <Spinner /> Loading the shelves…
-          </div>
+          <PageLoader label="Loading the shelves…" />
         ) : shelves.newArrivals.length === 0 ? (
           <div className="rounded-2xl border border-zinc-200 bg-white p-12 text-center shadow-sm dark:border-white/10 dark:bg-white/5">
             <p className="text-lg text-zinc-700 dark:text-zinc-300">The store is empty right now.</p>

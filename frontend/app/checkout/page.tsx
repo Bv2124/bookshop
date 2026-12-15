@@ -18,7 +18,7 @@ import { loadRazorpay, type RazorpaySuccessResponse } from "@/lib/razorpay";
 import type { Book, Collection, PaymentConfig } from "@/lib/types";
 import BookCover from "@/components/BookCover";
 import Container from "@/components/Container";
-import { Alert, btnPrimary, btnSecondary, card, muted, Spinner } from "@/components/ui";
+import { Alert, btnPrimary, btnSecondary, card, muted, PageLoader, Spinner } from "@/components/ui";
 
 /* eslint-disable @next/next/no-img-element */
 
@@ -276,9 +276,7 @@ function CheckoutInner() {
   if (authLoading || !user || !summary)
     return (
       <Container>
-        <div className="flex items-center gap-2 py-16 text-zinc-500 dark:text-zinc-400">
-          <Spinner /> Loading checkout…
-        </div>
+        <PageLoader label="Loading checkout…" />
       </Container>
     );
 
@@ -415,9 +413,7 @@ export default function CheckoutPage() {
     <Suspense
       fallback={
         <Container>
-          <div className="flex items-center gap-2 py-16 text-zinc-500 dark:text-zinc-400">
-            <Spinner /> Loading checkout…
-          </div>
+          <PageLoader label="Loading checkout…" />
         </Container>
       }
     >

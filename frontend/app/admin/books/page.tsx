@@ -8,7 +8,7 @@ import { formatPrice } from "@/lib/format";
 import { youtubeThumb } from "@/lib/youtube";
 import BookCover from "@/components/BookCover";
 import Pagination from "@/components/Pagination";
-import { Alert, Badge, btnPrimary, card, input, Spinner } from "@/components/ui";
+import { Alert, Badge, btnPrimary, card, input, PageLoader } from "@/components/ui";
 
 function MediaTags({ book }: { book: Book }) {
   return (
@@ -104,7 +104,7 @@ export default function AdminBooksPage() {
           on a phone. */}
       <div className={`${card} overflow-x-auto`}>
         {loading ? (
-          <div className="flex justify-center py-16 text-zinc-400"><Spinner /></div>
+          <PageLoader />
         ) : books.length === 0 ? (
           <p className="py-16 text-center text-sm text-zinc-400">No books found.</p>
         ) : (

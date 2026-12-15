@@ -6,7 +6,7 @@ import { useParams, useRouter } from "next/navigation";
 import { getBook, isNotFound } from "@/lib/api";
 import type { Book } from "@/lib/types";
 import BookForm from "@/components/admin/BookForm";
-import { Alert, card, Spinner } from "@/components/ui";
+import { Alert, card, PageLoader } from "@/components/ui";
 
 export default function EditBookPage() {
   const params = useParams<{ id: string }>();
@@ -31,9 +31,7 @@ export default function EditBookPage() {
   if (error) return <Alert>{error}</Alert>;
   if (!book)
     return (
-      <div className="flex justify-center py-20 text-zinc-400">
-        <Spinner />
-      </div>
+      <PageLoader />
     );
 
   return (

@@ -5,7 +5,7 @@ import { deleteAdminUser, listAdminUsers, updateAdminUser } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import type { AdminUser } from "@/lib/types";
 import Pagination from "@/components/Pagination";
-import { Alert, Badge, card, input, Spinner } from "@/components/ui";
+import { Alert, Badge, card, input, PageLoader } from "@/components/ui";
 
 function fmtDate(iso: string | null): string {
   if (!iso) return "—";
@@ -103,7 +103,7 @@ export default function AdminUsersPage() {
 
       <div className={`${card} overflow-x-auto`}>
         {loading ? (
-          <div className="flex justify-center py-16 text-zinc-400"><Spinner /></div>
+          <PageLoader />
         ) : users.length === 0 ? (
           <p className="py-16 text-center text-sm text-zinc-400">No users found.</p>
         ) : (

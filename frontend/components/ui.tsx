@@ -31,6 +31,42 @@ export function Spinner() {
   );
 }
 
+/** Whole-block loading state: the animated Vaasi mark (public/vaasi-loading-loop.gif).
+ *  The GIF has an opaque white background, so it is blended away: `multiply` drops
+ *  the white onto the page colour in light mode; in dark mode it is inverted
+ *  (white -> black, logo -> light) and `screen`-blended so black vanishes. Users who
+ *  ask for reduced motion get the plain spinner instead. Keep the small <Spinner />
+ *  for buttons and inline waits. */
+export function PageLoader({
+  label = "Loading…",
+  className = "",
+}: {
+  label?: string;
+  className?: string;
+}) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className={`flex flex-col items-center justify-center py-6 text-zinc-500 dark:text-zinc-400 ${className}`}
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src="/vaasi-loading-loop.gif"
+        alt=""
+        width={640}
+        height={360}
+        draggable={false}
+        className="h-auto w-64 select-none mix-blend-multiply motion-reduce:hidden sm:w-72 dark:mix-blend-screen dark:hue-rotate-180 dark:invert"
+      />
+      <span className="hidden motion-reduce:inline-block">
+        <Spinner />
+      </span>
+      <p className="-mt-8 text-sm motion-reduce:mt-3">{label}</p>
+    </div>
+  );
+}
+
 export function Alert({
   kind = "error",
   children,

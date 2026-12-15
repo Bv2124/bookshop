@@ -18,7 +18,7 @@ import {
 } from "@/lib/api";
 import { useMediaSrc } from "@/lib/useMediaSrc";
 import type { Annotation, AnnotationColor, Bookmark, Book } from "@/lib/types";
-import { Spinner, muted } from "./ui";
+import { muted, PageLoader } from "./ui";
 
 // Point pdf.js at its worker (bundled with pdfjs-dist). Required for rendering.
 pdfjs.GlobalWorkerOptions.workerSrc = new URL(
@@ -378,7 +378,7 @@ export default function PdfReader({ bookId }: { bookId: number }) {
             file={file}
             onLoadSuccess={onDocumentLoad}
             onLoadError={(e) => setLoadError(e.message)}
-            loading={<div className="flex justify-center py-20 text-zinc-500 dark:text-zinc-400"><Spinner /></div>}
+            loading={<PageLoader />}
             error={
               <div className="py-20 text-center text-red-600">
                 {loadError ?? srcError ?? "Could not load this PDF."}

@@ -49,6 +49,7 @@ export default function VideoPlayer({ bookId }: { bookId: number }) {
 
       <div className="mt-3 overflow-hidden rounded-2xl bg-black shadow-2xl ring-1 ring-white/10">
         {!ready ? (
+          // Black panel: the (white-backed) logo loader would vanish here.
           <div className="flex justify-center py-32 text-zinc-400">
             <Spinner />
           </div>

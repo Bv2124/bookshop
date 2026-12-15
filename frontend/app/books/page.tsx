@@ -11,7 +11,7 @@ import Pagination from "@/components/Pagination";
 import BookCover from "@/components/BookCover";
 import RatingStars from "@/components/RatingStars";
 import Container from "@/components/Container";
-import { Alert, Badge, card, Spinner } from "@/components/ui";
+import { Alert, Badge, card, PageLoader } from "@/components/ui";
 
 const ORDERINGS = [
   { value: "title", label: "Title (A→Z)" },
@@ -116,9 +116,7 @@ function StoreInner() {
       {error && <Alert>{error}</Alert>}
 
       {loading ? (
-        <div className="flex items-center gap-2 py-12 text-zinc-500 dark:text-zinc-400">
-          <Spinner /> Loading books…
-        </div>
+        <PageLoader label="Loading books…" />
       ) : books.length === 0 ? (
         <div className={`${card} p-10 text-center text-zinc-500 dark:text-zinc-400`}>
           {search ? <>No books match “{search}”.</> : <>No books available yet.</>}
@@ -176,9 +174,7 @@ export default function StorePage() {
     <Suspense
       fallback={
         <Container>
-          <div className="flex items-center gap-2 py-12 text-zinc-500 dark:text-zinc-400">
-            <Spinner /> Loading books…
-          </div>
+          <PageLoader label="Loading books…" />
         </Container>
       }
     >

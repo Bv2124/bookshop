@@ -5,7 +5,7 @@ import Link from "next/link";
 import { getAdminStats } from "@/lib/api";
 import type { AdminStats } from "@/lib/types";
 import { formatPriceExact } from "@/lib/format";
-import { Alert, btnPrimary, btnSecondary, card, Spinner } from "@/components/ui";
+import { Alert, btnPrimary, btnSecondary, card, PageLoader } from "@/components/ui";
 
 function StatCard({
   label,
@@ -41,9 +41,7 @@ export default function AdminDashboard() {
   if (error) return <Alert>{error}</Alert>;
   if (!stats)
     return (
-      <div className="flex justify-center py-20 text-zinc-400">
-        <Spinner />
-      </div>
+      <PageLoader />
     );
 
   return (

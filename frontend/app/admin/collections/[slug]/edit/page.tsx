@@ -6,7 +6,7 @@ import { useParams } from "next/navigation";
 import { getCollection } from "@/lib/api";
 import type { Collection } from "@/lib/types";
 import CollectionForm from "@/components/admin/CollectionForm";
-import { Alert, btnSecondary, card, Spinner } from "@/components/ui";
+import { Alert, btnSecondary, card, PageLoader } from "@/components/ui";
 
 export default function EditCollectionPage() {
   const params = useParams<{ slug: string }>();
@@ -32,9 +32,7 @@ export default function EditCollectionPage() {
   if (error && !collection) return <Alert>{error}</Alert>;
   if (!collection)
     return (
-      <div className="flex justify-center py-20 text-zinc-400">
-        <Spinner />
-      </div>
+      <PageLoader />
     );
 
   return (

@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth";
-import { Spinner } from "@/components/ui";
+import { PageLoader } from "@/components/ui";
 
 /**
  * Gates the whole /admin area behind a STAFF account. Non-staff users are
@@ -22,9 +22,7 @@ export default function AdminGuard({ children }: { children: React.ReactNode }) 
 
   if (loading || !user || !user.is_staff) {
     return (
-      <div className="flex items-center justify-center gap-2 py-24 text-zinc-500 dark:text-zinc-400">
-        <Spinner /> Checking access…
-      </div>
+      <PageLoader label="Checking access…" />
     );
   }
   return <>{children}</>;

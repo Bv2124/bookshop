@@ -6,7 +6,7 @@ import { deleteCollection, listCollections } from "@/lib/api";
 import type { Collection } from "@/lib/types";
 import { formatPrice } from "@/lib/format";
 import Pagination from "@/components/Pagination";
-import { Alert, Badge, btnPrimary, card, input, Spinner } from "@/components/ui";
+import { Alert, Badge, btnPrimary, card, input, PageLoader } from "@/components/ui";
 
 export default function AdminCollectionsPage() {
   const [collections, setCollections] = useState<Collection[]>([]);
@@ -72,7 +72,7 @@ export default function AdminCollectionsPage() {
 
       <div className={`${card} overflow-x-auto`}>
         {loading ? (
-          <div className="flex justify-center py-16 text-zinc-400"><Spinner /></div>
+          <PageLoader />
         ) : collections.length === 0 ? (
           <p className="py-16 text-center text-sm text-zinc-400">No collections yet.</p>
         ) : (

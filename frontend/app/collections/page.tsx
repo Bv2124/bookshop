@@ -8,7 +8,7 @@ import Container from "@/components/Container";
 import CollectionCard from "@/components/CollectionCard";
 import Pagination from "@/components/Pagination";
 import SearchBar from "@/components/SearchBar";
-import { Alert, Spinner } from "@/components/ui";
+import { Alert, PageLoader } from "@/components/ui";
 
 /** Positive integer from the query string, else 1. */
 function pageParam(raw: string | null): number {
@@ -91,7 +91,7 @@ function CollectionsInner() {
       {error && <div className="mb-4"><Alert>{error}</Alert></div>}
 
       {loading ? (
-        <div className="flex justify-center py-20 text-zinc-400"><Spinner /></div>
+        <PageLoader />
       ) : collections.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-zinc-300 dark:border-zinc-700 py-20 text-center">
           <p className="text-zinc-500 dark:text-zinc-400">
@@ -119,7 +119,7 @@ export default function CollectionsPage() {
     <Suspense
       fallback={
         <Container>
-          <div className="flex justify-center py-20 text-zinc-400"><Spinner /></div>
+          <PageLoader />
         </Container>
       }
     >

@@ -1,29 +1,57 @@
-// Branded 404 for unknown URLs (and any notFound() call).
+// Branded 404 for unknown URLs and any notFound() call. Mirrors the standalone
+// design in components/404.html (logo draw-on, floating play-button "0"); the
+// logo lives in public/vaasi-404-logo.webp rather than being inlined.
 
+import type { Metadata } from "next";
 import Link from "next/link";
-import Container from "@/components/Container";
-import { btnPrimary, btnSecondary, muted } from "@/components/ui";
+
+export const metadata: Metadata = {
+  title: "Page not found | Vaasi",
+  robots: { index: false },
+};
+
+const css = `
+.nf-root{--ground:#FFFFFF;--main:#2B1F5C;--second:#6B5B9E;position:fixed;inset:0;z-index:40;overflow:auto;background:var(--ground);color:var(--second);display:grid;place-items:center;padding:24px}
+.nf-root main{text-align:center;max-width:640px;width:100%}
+.nf-logo{width:min(360px,70vw);height:auto;display:block;margin:0 auto 40px;animation:nf-draw 1.6s cubic-bezier(.6,0,.2,1) both}
+.nf-code{display:flex;justify-content:center;align-items:center;gap:clamp(6px,2vw,16px);font-family:Georgia,"DejaVu Serif",serif;font-weight:700;color:var(--main);font-size:clamp(96px,26vw,180px);line-height:1;margin:0}
+.nf-zero{width:.8em;height:.8em;border:.09em solid var(--main);border-radius:50%;display:grid;place-items:center;animation:nf-bob 3s ease-in-out infinite}
+.nf-zero svg{width:.34em;height:.34em;margin-left:.04em}
+.nf-root h1{font-size:clamp(20px,4.5vw,28px);color:var(--main);margin:28px 0 8px;font-weight:700}
+.nf-root p.nf-msg{margin:0 auto 32px;max-width:34ch;line-height:1.6;font-size:17px}
+.nf-btn{display:inline-block;background:var(--main);color:#fff;text-decoration:none;padding:14px 28px;border-radius:999px;font-weight:600;transition:background .2s,transform .2s}
+.nf-btn:hover,.nf-btn:focus-visible{background:var(--second);transform:translateY(-2px);outline:none}
+.nf-tag{margin-top:48px;font-size:14px;letter-spacing:.04em;opacity:.8}
+@keyframes nf-draw{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
+@keyframes nf-bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-8px)}}
+@media (prefers-reduced-motion:reduce){.nf-logo,.nf-zero{animation:none}}
+`;
 
 export default function NotFound() {
   return (
-    <Container className="py-20 text-center">
-      <p className="text-sm font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
-        404
-      </p>
-      <h1 className="mt-2 text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
-        Page not found
-      </h1>
-      <p className={`mx-auto mt-3 max-w-md text-sm ${muted}`}>
-        The page you&apos;re looking for doesn&apos;t exist or has moved.
-      </p>
-      <div className="mt-6 flex justify-center gap-3">
-        <Link href="/books" className={btnPrimary}>
-          Browse books
+    <div className="nf-root">
+      <style>{css}</style>
+      <main>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img className="nf-logo" src="/vaasi-404-logo.webp" alt="Vaasi" />
+        <p className="nf-code" aria-hidden="true">
+          <span>4</span>
+          <span className="nf-zero">
+            <svg viewBox="0 0 20 20">
+              <path d="M3 1.5 18 10 3 18.5z" fill="#6B5B9E" />
+            </svg>
+          </span>
+          <span>4</span>
+        </p>
+        <h1>Page not found</h1>
+        <p className="nf-msg">
+          This page isn&rsquo;t here. It may have moved, or the link may be wrong.
+        </p>
+        <Link className="nf-btn" href="/">
+          Back to home
         </Link>
-        <Link href="/" className={btnSecondary}>
-          Go home
-        </Link>
-      </div>
-    </Container>
+        <div className="nf-tag">Read. Listen. Watch. Repeat.</div>
+      </main>
+    </div>
   );
 }
