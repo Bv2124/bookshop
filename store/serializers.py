@@ -1,6 +1,7 @@
 import os
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.validators import UnicodeUsernameValidator
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
@@ -97,6 +98,58 @@ def email_taken(value: str, *, exclude_user=None) -> bool:
     return qs.exists()
 
 
+RECLAIM_WINDOW_HOURS = 48
+
+
+def is_reclaimable(user) -> bool:
+    """A signup that is still waiting for its code and has gone nowhere.
+
+    True only for a recent (< 48h) account that: is not staff, has no auth token
+    (the new flow issues one only after the code is entered, and logout deletes
+    it), has never confirmed its address, owns/paid for nothing, and still holds
+    an unconsumed signup code. Such an account can't even log in, so a new
+    signup may take over its username or email — that frees someone who
+    mistyped their address, and stops a stranger squatting an address they can't
+    prove they own.
+
+    Deliberately narrow: ``last_login`` is NOT used (token auth never sets it, so
+    it is None for nearly every real member), and long-standing accounts are
+    never eligible, so this can't be used to take over an existing member.
+    """
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from .models import EmailOTP
+
+    if user.is_staff or user.is_superuser:
+        return False
+    if user.date_joined < timezone.now() - timedelta(hours=RECLAIM_WINDOW_HOURS):
+        return False
+    record = getattr(user, "email_verification", None)
+    if record and record.is_current_for(user):
+        return False
+    if (
+        user.payments.exists()
+        or user.purchases.exists()
+        or user.collection_purchases.exists()
+        or Token.objects.filter(user=user).exists()
+    ):
+        return False
+    return EmailOTP.objects.filter(
+        user=user, purpose=EmailOTP.Purpose.SIGNUP, consumed_at__isnull=True
+    ).exists()
+
+
+def _conflicting_accounts(username: str, email: str):
+    from django.db.models import Q
+
+    q = Q(username__iexact=username)
+    if email:
+        q |= Q(email__iexact=email)
+    return list(User.objects.filter(q))
+
+
 class RegisterSerializer(serializers.ModelSerializer):
     # write_only: never echoed back in responses. Checked against Django's
     # password validators in validate() (needs the username/e-mail too).
@@ -108,9 +161,14 @@ class RegisterSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = ["id", "username", "email", "password"]
+        # ModelSerializer would add a UniqueValidator that rejects *any* existing
+        # username before validate_username() can allow reclaiming an abandoned
+        # signup. Keep Django's character rules; uniqueness is checked below.
+        extra_kwargs = {"username": {"validators": [UnicodeUsernameValidator()]}}
 
     def validate_username(self, value):
-        if User.objects.filter(username__iexact=value).exists():
+        existing = User.objects.filter(username__iexact=value).first()
+        if existing is not None and not is_reclaimable(existing):
             raise serializers.ValidationError("That username is already taken.")
         return value
 
@@ -119,7 +177,8 @@ class RegisterSerializer(serializers.ModelSerializer):
         # and an email-based reset would be ambiguous — an account-takeover
         # primitive (audit M6).
         value = normalize_email(value)
-        if email_taken(value):
+        holders = User.objects.filter(email__iexact=value)
+        if any(not is_reclaimable(u) for u in holders):
             raise serializers.ValidationError(
                 "An account with that email address already exists."
             )
@@ -138,13 +197,21 @@ class RegisterSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         # create_user hashes the password (never store it in plain text).
-        user = User.objects.create_user(
-            username=validated_data["username"],
-            email=validated_data.get("email", ""),
-            password=validated_data["password"],
-        )
-        # Issue the auth token immediately so the client can log in on signup.
-        Token.objects.get_or_create(user=user)
+        with transaction.atomic():
+            # Clear out abandoned signups holding this username/email first
+            # (validation already proved every conflict is reclaimable).
+            for stale in _conflicting_accounts(
+                validated_data["username"], validated_data.get("email", "")
+            ):
+                if is_reclaimable(stale):
+                    stale.delete()
+            user = User.objects.create_user(
+                username=validated_data["username"],
+                email=validated_data.get("email", ""),
+                password=validated_data["password"],
+            )
+        # No token here: the account must confirm its email first, and the token
+        # is only handed out by the confirm-code step (views.confirm_signup).
         return user
 
 
@@ -158,6 +225,17 @@ class RequestEmailCodeSerializer(serializers.Serializer):
 
     def validate_email(self, value):
         return normalize_email(value)
+
+
+class ConfirmSignupSerializer(serializers.Serializer):
+    """Finish signup: the username plus the code emailed at registration."""
+
+    username = serializers.CharField(max_length=150)
+    code = serializers.CharField(min_length=4, max_length=12, trim_whitespace=True)
+
+
+class ResendSignupCodeSerializer(serializers.Serializer):
+    username = serializers.CharField(max_length=150)
 
 
 class VerifyEmailSerializer(serializers.Serializer):
@@ -714,6 +792,10 @@ class PaymentSerializer(serializers.ModelSerializer):
     never exposed; ``description`` is the friendly line-item label."""
 
     description = serializers.CharField(read_only=True)
+    # Lets the Orders screen link an unfinished payment back to its checkout.
+    collection_slug = serializers.SlugField(
+        source="collection.slug", read_only=True, default=None
+    )
 
     class Meta:
         model = Payment
@@ -723,6 +805,7 @@ class PaymentSerializer(serializers.ModelSerializer):
             "description",
             "book",
             "collection",
+            "collection_slug",
             "amount",
             "currency",
             "gateway",
@@ -741,6 +824,7 @@ class AdminUserSerializer(serializers.ModelSerializer):
     the queryset in the viewset."""
 
     purchase_count = serializers.IntegerField(read_only=True, default=0)
+    email_verified = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -748,6 +832,7 @@ class AdminUserSerializer(serializers.ModelSerializer):
             "id",
             "username",
             "email",
+            "email_verified",
             "is_staff",
             "is_active",
             "is_superuser",
@@ -764,6 +849,10 @@ class AdminUserSerializer(serializers.ModelSerializer):
             "is_superuser",
             "purchase_count",
         ]
+
+    def get_email_verified(self, obj) -> bool:
+        record = getattr(obj, "email_verification", None)
+        return bool(record and record.is_current_for(obj))
 
     def validate_email(self, value):
         # Same one-account-per-address rule as registration (audit M6) — an admin

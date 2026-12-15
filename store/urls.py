@@ -20,6 +20,9 @@ from .views import (
     YouTubeInfoView,
     change_password,
     confirm_password_reset,
+    confirm_signup,
+    payment_config,
+    resend_signup_code,
     logout,
     me,
     register,
@@ -43,6 +46,9 @@ urlpatterns = [
     path("auth/login/", LoginView.as_view(), name="login"),
     path("auth/me/", me, name="me"),
     path("auth/logout/", logout, name="logout"),
+    # Signup confirmation (unauthenticated: there is no token until the code is entered)
+    path("auth/email/confirm/", confirm_signup, name="email-confirm"),
+    path("auth/email/resend/", resend_signup_code, name="email-resend"),
     # Email verification (signed in)
     path("auth/email/send-code/", send_email_code, name="email-send-code"),
     path("auth/email/verify/", verify_email, name="email-verify"),
@@ -59,6 +65,7 @@ urlpatterns = [
     path("library/", LibraryView.as_view(), name="library"),
     # Payments (Razorpay). See store/views.py "Payments" section.
     path("payments/", PaymentHistoryView.as_view(), name="payment-history"),
+    path("payments/config/", payment_config, name="payment-config"),
     path("payments/checkout/", CheckoutView.as_view(), name="payment-checkout"),
     path("payments/verify/", VerifyPaymentView.as_view(), name="payment-verify"),
     path(

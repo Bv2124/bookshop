@@ -41,6 +41,7 @@ from .models import (
     Collection,
     CollectionItem,
     CollectionPurchase,
+    EmailVerification,
     Payment,
     Purchase,
     Review,
@@ -259,6 +260,11 @@ class RegistrationTests(AuditBase):
             "username": "one", "email": "same@example.com", "password": "Str0ngPass!42",
         }, format="json")
         self.assertEqual(first.status_code, status.HTTP_201_CREATED)
+        # An address nobody has confirmed can be claimed by someone who can
+        # (see tests_flows.AbandonedSignupTests), so confirm the first account.
+        EmailVerification.objects.create(
+            user=User.objects.get(username="one"), email="same@example.com"
+        )
         second = self.client.post("/api/auth/register/", {
             "username": "two", "email": "same@example.com", "password": "Str0ngPass!42",
         }, format="json")

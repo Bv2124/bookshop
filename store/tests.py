@@ -108,13 +108,15 @@ class BaseAPITest(APITestCase):
 
 
 class AuthTests(BaseAPITest):
-    def test_register_returns_token_and_user(self):
+    def test_register_asks_for_verification_instead_of_issuing_a_token(self):
         r = self.client.post("/api/auth/register/", {
             "username": "newbie", "email": "n@e.com", "password": "Str0ngPass!42",
         }, format="json")
         self.assertEqual(r.status_code, status.HTTP_201_CREATED)
-        self.assertIn("token", r.data)
-        self.assertEqual(r.data["user"]["username"], "newbie")
+        self.assertNotIn("token", r.data)
+        self.assertTrue(r.data["verification_required"])
+        self.assertEqual(r.data["username"], "newbie")
+        # The full code-entry flow is covered in tests_flows.SignupVerificationTests.
 
     def test_register_rejects_weak_password(self):
         r = self.client.post("/api/auth/register/", {
@@ -189,11 +191,17 @@ class PaymentUnitTests(BaseAPITest):
         )
 
     def test_gateway_not_configured_by_default(self):
-        # No keys in the test environment -> dev checkout is auto-enabled.
+        # No keys, and tests run with DEBUG off -> dev checkout stays OFF (it
+        # fails closed; see tests_flows.FailClosedCheckoutTests).
         self.assertFalse(payments.gateway_configured())
+        self.assertFalse(payments.dev_checkout_allowed())
+
+    @override_settings(DEBUG=True)
+    def test_dev_checkout_enabled_in_debug_without_keys(self):
         self.assertTrue(payments.dev_checkout_allowed())
 
 
+@override_settings(PAYMENTS_DEV_CHECKOUT=True)
 class DevCheckoutTests(BaseAPITest):
     """The developer (no-gateway) flow used in local dev / tests."""
 

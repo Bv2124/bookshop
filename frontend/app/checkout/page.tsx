@@ -1,12 +1,13 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   ApiError,
   getBook,
   getCollection,
+  getPaymentConfig,
   isNotFound,
   startCheckout,
   verifyPayment,
@@ -14,7 +15,7 @@ import {
 import { useAuth } from "@/lib/auth";
 import { priceLabel } from "@/lib/format";
 import { loadRazorpay, type RazorpaySuccessResponse } from "@/lib/razorpay";
-import type { Book, Collection } from "@/lib/types";
+import type { Book, Collection, PaymentConfig } from "@/lib/types";
 import BookCover from "@/components/BookCover";
 import Container from "@/components/Container";
 import { Alert, btnPrimary, btnSecondary, card, muted, Spinner } from "@/components/ui";
@@ -60,7 +61,29 @@ function CheckoutInner() {
   // A node, not a string: confirmation failures carry a "contact us" link.
   const [payError, setPayError] = useState<React.ReactNode>(null);
   const [busy, setBusy] = useState(false);
+  // True from the moment Razorpay reports success until the server confirms it.
+  const [confirming, setConfirming] = useState(false);
   const [done, setDone] = useState(false);
+  // Whether the purchase that just completed was a no-charge test purchase.
+  const [wasTest, setWasTest] = useState(false);
+  const [config, setConfig] = useState<PaymentConfig | null>(null);
+  const confirmingRef = useRef(false);
+  const redirectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Which flow is live (real / test / off) — shown before the user clicks Pay.
+  useEffect(() => {
+    getPaymentConfig()
+      .then(setConfig)
+      .catch(() => setConfig(null)); // unknown: let the server decide at checkout
+  }, []);
+
+  // Don't navigate after the page has been left.
+  useEffect(
+    () => () => {
+      if (redirectTimer.current) clearTimeout(redirectTimer.current);
+    },
+    []
+  );
 
   // Send unauthenticated users to login, returning here (with query) afterwards.
   useEffect(() => {
@@ -130,7 +153,9 @@ function CheckoutInner() {
   // After a successful payment, head to the item so the buyer can read it.
   const finish = useCallback(() => {
     setDone(true);
-    if (summary) setTimeout(() => router.replace(summary.itemUrl), 1200);
+    if (summary) {
+      redirectTimer.current = setTimeout(() => router.replace(summary.itemUrl), 1200);
+    }
   }, [router, summary]);
 
   async function pay() {
@@ -153,6 +178,7 @@ function CheckoutInner() {
       if (session.provider === "dev") {
         // Developer flow: no real gateway configured. Confirm directly.
         await verifyPayment({ order_id: session.order_id, dev: true });
+        setWasTest(true);
         finish();
         return;
       }
@@ -169,6 +195,8 @@ function CheckoutInner() {
         prefill: session.prefill,
         theme: { color: "#18181b" },
         handler: async (resp: RazorpaySuccessResponse) => {
+          confirmingRef.current = true;
+          setConfirming(true);
           try {
             await verifyPayment({
               razorpay_order_id: resp.razorpay_order_id,
@@ -177,29 +205,56 @@ function CheckoutInner() {
             });
             finish();
           } catch (err) {
-            // The money may have moved even though verification failed, so
-            // always point the buyer at a human.
+            // The money may have moved even though verification failed.
+            const offline = err instanceof ApiError && err.status === 0;
             setPayError(
-              <>
-                {err instanceof ApiError
-                  ? err.message
-                  : "We couldn't confirm your payment."}{" "}
-                If you were charged,{" "}
-                <Link href="/contact" className="font-medium underline">
-                  contact us
-                </Link>
-                .
-              </>
+              offline ? (
+                <>
+                  We couldn&apos;t reach our server to confirm your payment.{" "}
+                  <strong>Please don&apos;t pay again</strong> — your access appears
+                  automatically once the payment is confirmed. Check{" "}
+                  <Link href="/orders" className="font-medium underline">
+                    your orders
+                  </Link>{" "}
+                  in a minute, or{" "}
+                  <Link href="/contact" className="font-medium underline">
+                    contact us
+                  </Link>
+                  .
+                </>
+              ) : (
+                <>
+                  {err instanceof ApiError
+                    ? err.message
+                    : "We couldn't confirm your payment."}{" "}
+                  If you were charged,{" "}
+                  <Link href="/contact" className="font-medium underline">
+                    contact us
+                  </Link>{" "}
+                  — don&apos;t pay again.
+                </>
+              )
             );
+          } finally {
+            confirmingRef.current = false;
+            setConfirming(false);
             setBusy(false);
           }
         },
         modal: {
           ondismiss: () => {
+            // Razorpay can close the modal right after success; the handler
+            // owns the state from then on.
+            if (confirmingRef.current) return;
             setBusy(false);
             setPayError("Payment cancelled.");
           },
         },
+      });
+      rzp.on("payment.failed", (resp: unknown) => {
+        const description = (resp as { error?: { description?: string } })?.error?.description;
+        setPayError(description || "The payment failed. You haven't been charged — please try again.");
+        setBusy(false);
       });
       rzp.open();
     } catch (err) {
@@ -228,6 +283,8 @@ function CheckoutInner() {
     );
 
   const free = Number(summary.price) === 0;
+  const testMode = !free && config?.mode === "dev";
+  const unavailable = !free && config?.mode === "unavailable";
 
   if (done)
     return (
@@ -237,9 +294,10 @@ function CheckoutInner() {
             ✓
           </div>
           <h1 className="text-xl font-bold text-zinc-900 dark:text-zinc-100">
-            {free ? "It's yours" : "Payment successful"}
+            {free ? "It's yours" : wasTest ? "Test purchase complete" : "Payment successful"}
           </h1>
           <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
+            {wasTest && "No money was charged. "}
             “{summary.title}” is now in your library. Taking you there…
           </p>
           <Link href={summary.itemUrl} className={`${btnPrimary} mt-5`}>
@@ -287,17 +345,54 @@ function CheckoutInner() {
           </dl>
         </div>
 
-        {payError && (
+        {testMode && (
+          <div
+            role="note"
+            className="mt-4 rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm font-medium text-amber-900 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-200"
+          >
+            TEST MODE — no real payment will be taken. This only unlocks the item on this server.
+          </div>
+        )}
+        {unavailable && (
           <div className="mt-4">
+            <Alert>Online payments are unavailable right now. Please try again later.</Alert>
+          </div>
+        )}
+
+        {payError && (
+          <div className="mt-4" role="alert">
             <Alert>{payError}</Alert>
           </div>
         )}
 
-        <button type="button" onClick={pay} className={`${btnPrimary} mt-5 w-full`} disabled={busy}>
-          {busy ? <Spinner /> : free ? "Get it free" : `Pay ${priceLabel(summary.price)}`}
+        {confirming && (
+          <div className="mt-4" role="status">
+            <Alert kind="info">
+              <span className="inline-flex items-center gap-2">
+                <Spinner /> Confirming your payment… please don&apos;t close this page.
+              </span>
+            </Alert>
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={pay}
+          className={`${btnPrimary} mt-5 w-full`}
+          disabled={busy || confirming || unavailable}
+        >
+          {busy || confirming ? (
+            <Spinner />
+          ) : free ? (
+            "Get it free"
+          ) : testMode ? (
+            "Complete test purchase"
+          ) : (
+            `Pay ${priceLabel(summary.price)}`
+          )}
         </button>
 
-        {!free && (
+        {!free && !testMode && (
           <p className={`mt-3 text-center text-xs ${muted}`}>
             Payments are processed securely by Razorpay. You can pay by UPI, card,
             net-banking, or wallet.

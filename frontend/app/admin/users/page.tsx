@@ -135,6 +135,13 @@ export default function AdminUsersPage() {
                             {isMe && <span className="ml-1 text-xs text-zinc-400">(you)</span>}
                           </p>
                           <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">{u.email || "—"}</p>
+                          {u.email && (
+                            <span className="mt-0.5 inline-block">
+                              <Badge tone={u.email_verified ? "green" : "zinc"}>
+                                {u.email_verified ? "Email verified" : "Unverified"}
+                              </Badge>
+                            </span>
+                          )}
                         </div>
                       </div>
                     </td>

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { getLibrary, getMyCollections } from "@/lib/api";
+import { friendlyError } from "@/lib/errors";
 import type { Book, Collection, LibraryEntry, Progress } from "@/lib/types";
 import ProtectedRoute from "@/components/ProtectedRoute";
 import BookCover from "@/components/BookCover";
@@ -50,7 +51,7 @@ function BooksTab() {
   useEffect(() => {
     getLibrary()
       .then(setEntries)
-      .catch((err) => setError(err.message))
+      .catch((err) => setError(friendlyError(err, "Couldn't load your library. Please try again.")))
       .finally(() => setLoading(false));
   }, []);
 
@@ -130,7 +131,7 @@ function CollectionsTab() {
   useEffect(() => {
     getMyCollections()
       .then(setCollections)
-      .catch((err) => setError(err.message))
+      .catch((err) => setError(friendlyError(err, "Couldn't load your library. Please try again.")))
       .finally(() => setLoading(false));
   }, []);
 

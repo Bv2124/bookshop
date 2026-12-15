@@ -6,6 +6,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { getPayments } from "@/lib/api";
+import { friendlyError } from "@/lib/errors";
 import type { Payment } from "@/lib/types";
 import { formatPrice } from "@/lib/format";
 import ProtectedRoute from "@/components/ProtectedRoute";
@@ -19,12 +20,25 @@ const STATUS: Record<Payment["status"], { label: string; tone: "green" | "red" |
   refunded: { label: "Refunded", tone: "zinc" },
 };
 
+// A CREATED payment younger than this may still be in progress in another tab.
+const STALE_AFTER_MS = 30 * 60 * 1000;
+
+/** Where to resume checkout for an unfinished order, if its item is known. */
+function resumeHref(p: Payment): string | null {
+  if (p.kind === "book" && p.book) return `/checkout?type=book&id=${p.book}`;
+  if (p.kind === "collection" && p.collection_slug)
+    return `/checkout?type=collection&slug=${encodeURIComponent(p.collection_slug)}`;
+  return null;
+}
+
 const dateFmt = new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short" });
 
 function OrderList() {
   const [payments, setPayments] = useState<Payment[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // Fixed at mount so rendering stays pure; only used to age pending orders.
+  const [now] = useState(() => Date.now());
 
   useEffect(() => {
     getPayments()
@@ -34,7 +48,7 @@ function OrderList() {
           [...rows].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
         )
       )
-      .catch((err) => setError(err.message))
+      .catch((err) => setError(friendlyError(err, "Couldn't load your orders. Please try again.")))
       .finally(() => setLoading(false));
   }, []);
 
@@ -58,7 +72,16 @@ function OrderList() {
   return (
     <ul className="space-y-3">
       {payments.map((p) => {
-        const status = STATUS[p.status] ?? { label: p.status, tone: "zinc" as const };
+        const isTest = p.gateway === "dev";
+        const stale =
+          p.status === "created" && now - Date.parse(p.created_at) > STALE_AFTER_MS;
+        const base = STATUS[p.status] ?? { label: p.status, tone: "zinc" as const };
+        const status = isTest && p.status === "paid"
+          ? { label: "Test purchase", tone: "zinc" as const }
+          : stale
+            ? { label: "Not completed", tone: "zinc" as const }
+            : base;
+        const resume = p.status === "created" || p.status === "failed" ? resumeHref(p) : null;
         return (
           <li key={p.id} className={`${card} flex flex-col gap-2 p-4 sm:flex-row sm:items-center`}>
             <div className="min-w-0 flex-1">
@@ -66,6 +89,7 @@ function OrderList() {
               <p className={`text-sm ${muted}`}>
                 <time dateTime={p.created_at}>{dateFmt.format(new Date(p.created_at))}</time>
                 {p.gateway === "free" && " · Free"}
+                {isTest && " · Test — no money was charged"}
               </p>
               {p.gateway_order_id && (
                 <p className={`mt-1 break-all font-mono text-xs ${muted}`}>
@@ -79,6 +103,11 @@ function OrderList() {
                 {formatPrice(p.amount)}
               </span>
               <Badge tone={status.tone}>{status.label}</Badge>
+              {resume && (
+                <Link href={resume} className="text-sm font-medium text-zinc-900 underline dark:text-zinc-100">
+                  Complete payment
+                </Link>
+              )}
             </div>
           </li>
         );

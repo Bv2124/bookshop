@@ -115,6 +115,8 @@ REST_FRAMEWORK = {
         # X-Forwarded-For, so it is the real brute-force defence.
         "auth_user": os.environ.get("DJANGO_THROTTLE_AUTH_USER", "10/min"),
         "payments": os.environ.get("DJANGO_THROTTLE_PAYMENTS", "20/min"),
+        # Endpoints that verify a secret (current password, emailed code).
+        "auth_sensitive": os.environ.get("DJANGO_THROTTLE_AUTH_SENSITIVE", "10/min"),
     },
     # How many reverse proxies sit in front of the app, so the IP throttles
     # read the right hop of X-Forwarded-For. Unset = DRF's default (None),
@@ -348,6 +350,10 @@ PAYMENTS_BUSINESS_NAME = os.environ.get("PAYMENTS_BUSINESS_NAME", "Vaasi")
 # PAYMENTS_DEV_CHECKOUT=False to force-disable even without keys.
 PAYMENTS_DEV_CHECKOUT = _env_optional_bool("PAYMENTS_DEV_CHECKOUT")
 
+# Full refunds (Razorpay ``refund.processed``) withdraw the buyer's access. Set
+# REFUND_REVOKES_ACCESS=False to keep access and decide case by case instead.
+REFUND_REVOKES_ACCESS = _env_bool("REFUND_REVOKES_ACCESS", True)
+
 
 # --- Email (verification codes + password reset) ---------------------------
 # Without DJANGO_EMAIL_HOST we use the console backend, which PRINTS the message
@@ -363,6 +369,11 @@ if os.environ.get("DJANGO_EMAIL_HOST", "").strip():
     EMAIL_USE_SSL = _env_bool("DJANGO_EMAIL_USE_SSL", False)
 else:
     EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+
+# Deliver SMTP mail from a background thread so a slow mail server can't tie up a
+# web worker for the full EMAIL_TIMEOUT (see store/emails.py). Console/locmem
+# backends are always synchronous.
+EMAIL_SEND_ASYNC = _env_bool("DJANGO_EMAIL_SEND_ASYNC", True)
 
 DEFAULT_FROM_EMAIL = os.environ.get("DJANGO_DEFAULT_FROM_EMAIL", "no-reply@vaasi.local")
 EMAIL_TIMEOUT = 15
@@ -427,6 +438,28 @@ if _LOG_DIR:
 
 # Production-only hardening (no-ops in DEBUG so local dev is unaffected).
 if not DEBUG:
+    import warnings
+
+    # Loud, not fatal: a deploy missing these still boots, but say so in the log.
+    if EMAIL_BACKEND.endswith("console.EmailBackend"):
+        warnings.warn(
+            "DJANGO_EMAIL_HOST is not set: verification and password-reset codes "
+            "are only printed to the log, so new users cannot sign up.",
+            stacklevel=1,
+        )
+    if PAYMENTS_DEV_CHECKOUT:
+        warnings.warn(
+            "PAYMENTS_DEV_CHECKOUT is on with DEBUG off: every purchase is "
+            "granted WITHOUT payment. Never leave this on in production.",
+            stacklevel=1,
+        )
+    if not (RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET) and not PAYMENTS_DEV_CHECKOUT:
+        warnings.warn(
+            "Razorpay keys are not set: checkout will report payments as "
+            "unavailable until RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET are set.",
+            stacklevel=1,
+        )
+
     SECURE_SSL_REDIRECT = _env_bool("DJANGO_SECURE_SSL_REDIRECT", True)
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True

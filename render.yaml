@@ -35,6 +35,8 @@ services:
         sync: false                  # e.g. redis://red-xxxx:6379
       # Password reset and email verification send mail. With no SMTP host the
       # console backend just logs the code, so reset silently does nothing.
+      # REQUIRED for signup: new accounts must enter an emailed code before they
+      # can sign in, so without SMTP nobody can register.
       - key: DJANGO_EMAIL_HOST
         sync: false                  # e.g. smtp.resend.com
       - key: DJANGO_EMAIL_HOST_USER
@@ -43,3 +45,18 @@ services:
         sync: false
       - key: DJANGO_DEFAULT_FROM_EMAIL
         sync: false                  # e.g. no-reply@yourdomain.com
+      # One reverse proxy (Render) sits in front, so IP throttles read the right hop.
+      - key: DJANGO_NUM_PROXIES
+        value: "1"
+      # --- Payments ---------------------------------------------------------
+      # Without BOTH keys, checkout reports "payments unavailable" (it no longer
+      # falls back to granting books for free). Use rzp_test_* keys while testing.
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false                  # from the webhook you add in the Razorpay dashboard
+      # Belt and braces: never allow the no-charge developer checkout here.
+      - key: PAYMENTS_DEV_CHECKOUT
+        value: "False"

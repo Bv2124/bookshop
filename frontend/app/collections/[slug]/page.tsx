@@ -66,6 +66,8 @@ export default function CollectionDetailPage() {
   const books = collection.books ?? [];
   const price = Number(collection.price);
   const canBuyBundle = !collection.is_open && !collection.is_owned && price > 0;
+  // Books bought individually still count towards the bundle's full price.
+  const alreadyOwned = canBuyBundle ? books.filter((b) => b.is_owned).length : 0;
 
   return (
     <Container>
@@ -128,6 +130,11 @@ export default function CollectionDetailPage() {
                 </span>
               )}
             </div>
+            {alreadyOwned > 0 && (
+              <p className="mt-3 text-sm text-zinc-500 dark:text-zinc-400">
+                You already own {alreadyOwned} of these books; the bundle is still full price.
+              </p>
+            )}
             {error && <p className="mt-3 text-sm text-red-600 dark:text-red-400">{error}</p>}
           </div>
         </div>

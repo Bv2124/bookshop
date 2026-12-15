@@ -70,6 +70,14 @@ class SecurityBase(APITestCase):
             user=self.alice, book=self.book, price_paid=Decimal("100")
         )
 
+    def verify(self, *users):
+        """Mark accounts' addresses as confirmed — what established members are
+        once they've been through the signup code step."""
+        for user in users:
+            EmailVerification.objects.update_or_create(
+                user=user, defaults={"email": user.email}
+            )
+
     def ticket_url(self, book, kind="pdf"):
         endpoint = "file" if kind == "pdf" else kind
         return f"/api/books/{book.id}/{endpoint}/"
@@ -277,6 +285,7 @@ class MediaTicketTests(SecurityBase):
 class DraftContentTests(SecurityBase):
     def setUp(self):
         super().setUp()
+        self.verify(self.alice, self.bob)
         self.draft = Book.objects.create(
             title="Unreleased", author=self.author, price=Decimal("500"),
             published=date.today(), is_published=False,
@@ -344,6 +353,10 @@ class DraftContentTests(SecurityBase):
 
 @override_settings(LOGIN_MAX_FAILURES=3, LOGIN_LOCKOUT_SECONDS=600)
 class LoginLockoutTests(SecurityBase):
+    def setUp(self):
+        super().setUp()
+        self.verify(self.alice, self.bob)  # unverified accounts get a 403, not a token
+
     def attempt(self, password):
         return self.client.post(
             "/api/auth/login/",
@@ -442,7 +455,8 @@ class RegistrationTests(SecurityBase):
         mail.outbox.clear()
         resp = self.register(email="fresh@example.com")
         self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
-        self.assertFalse(resp.data["user"]["email_verified"])
+        self.assertTrue(resp.data["verification_required"])
+        self.assertNotIn("token", resp.data)
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(
             EmailOTP.objects.filter(purpose=EmailOTP.Purpose.SIGNUP).count(), 1

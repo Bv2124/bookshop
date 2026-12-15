@@ -145,6 +145,8 @@ export interface Payment {
   description: string;
   book: number | null;
   collection: number | null;
+  /** Slug of the collection, so a pending order can link back to checkout. */
+  collection_slug: string | null;
   /** Decimal string in the store currency, e.g. "199.00". */
   amount: string;
   currency: string;
@@ -182,6 +184,20 @@ export interface CheckoutSession {
   prefill?: { name: string; email: string };
 }
 
+/** GET /payments/config/ — which checkout flow the server will run. */
+export interface PaymentConfig {
+  /** "live" = real Razorpay; "dev" = test mode, no money taken; "unavailable" = payments off. */
+  mode: "live" | "dev" | "unavailable";
+  currency: string;
+}
+
+/** Response of POST /auth/register/ — no token until the email is confirmed. */
+export interface RegisterResult {
+  verification_required: true;
+  username: string;
+  email: string;
+}
+
 /** Response of POST /payments/verify/. */
 export interface VerifyResult {
   detail: string;
@@ -200,6 +216,8 @@ export interface AdminUser {
   date_joined: string;
   last_login: string | null;
   purchase_count: number;
+  /** Whether the CURRENT email address has been confirmed by code. */
+  email_verified: boolean;
 }
 
 export interface AdminStats {

@@ -21,10 +21,11 @@ import uuid
 from datetime import timedelta
 from decimal import Decimal
 
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
-from . import payments
+from . import emails, payments
 from .access import user_can_read
 from .models import (
     CollectionPurchase,
@@ -237,7 +238,7 @@ def complete_payment(
     with transaction.atomic():
         locked = Payment.objects.select_for_update().get(pk=payment.pk)
         if locked.status == Payment.Status.PAID:
-            return locked  # already granted — nothing to do
+            return locked  # already granted — nothing to do (and no second receipt)
         if gateway_payment_id:
             locked.gateway_payment_id = gateway_payment_id
         if signature:
@@ -258,6 +259,8 @@ def complete_payment(
         "Payment %s PAID via %s; granted %s to user=%s",
         locked.pk, locked.gateway, locked.description, locked.user_id,
     )
+    # Only reached on the transition to PAID, so verify + webhook can't both mail.
+    emails.send_order_receipt(locked)
     return locked
 
 
@@ -272,14 +275,26 @@ def mark_failed(payment: Payment, message: str = "") -> Payment:
     return payment
 
 
-def mark_refunded(payment: Payment) -> Payment:
+def _revoke(payment: Payment) -> None:
+    """Take back the ownership row a payment created (the inverse of _grant)."""
+    if payment.kind == Payment.Kind.BOOK and payment.book_id:
+        Purchase.objects.filter(user=payment.user, book=payment.book).delete()
+    elif payment.kind == Payment.Kind.COLLECTION and payment.collection_id:
+        CollectionPurchase.objects.filter(
+            user=payment.user, collection=payment.collection
+        ).delete()
+
+
+def mark_refunded(payment: Payment, *, refunded_paise: int | None = None) -> Payment:
     """Record that the gateway returned the money (``refund.processed``).
 
     Only a PAID (or already REFUNDED) payment can be refunded; a CREATED or
-    FAILED one never took money, so the event is logged and ignored. Ownership
-    is deliberately KEPT: revoking access after a refund (goodwill refund vs.
-    chargeback, partial refunds, bundles) is a manual ops decision, not
-    something a webhook should do on its own.
+    FAILED one never took money, so the event is logged and ignored.
+
+    A **full** refund also withdraws access (setting ``REFUND_REVOKES_ACCESS``,
+    default on) — otherwise a buyer could be refunded and keep the book. A
+    partial refund, or one whose amount the gateway didn't report
+    (``refunded_paise`` is None), keeps access and is left for ops to judge.
     """
     if payment.status == Payment.Status.REFUNDED:
         return payment  # idempotent: webhooks may be redelivered
@@ -289,10 +304,24 @@ def mark_refunded(payment: Payment) -> Payment:
             payment.pk, payment.status,
         )
         return payment
-    payment.status = Payment.Status.REFUNDED
-    payment.save(update_fields=["status", "updated_at"])
+
+    full = (
+        refunded_paise is not None
+        and refunded_paise >= payments.to_paise(payment.amount)
+    )
+    revoke = full and getattr(settings, "REFUND_REVOKES_ACCESS", True)
+    with transaction.atomic():
+        if revoke:
+            _revoke(payment)
+        # A partial refund leaves the payment PAID: the buyer still owns the item.
+        if full:
+            payment.status = Payment.Status.REFUNDED
+            payment.save(update_fields=["status", "updated_at"])
     logger.info(
-        "Payment %s REFUNDED (%s); access to %s kept for user=%s pending ops review",
-        payment.pk, payment.gateway_payment_id, payment.description, payment.user_id,
+        "Payment %s refund processed (%s): %s",
+        payment.pk, payment.gateway_payment_id,
+        "access revoked" if revoke
+        else "access kept pending ops review" if full
+        else "partial/unknown amount, left PAID",
     )
     return payment

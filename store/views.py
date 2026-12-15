@@ -2,7 +2,7 @@ import json
 import logging
 import mimetypes
 import re
-from datetime import date
+from datetime import date, timedelta
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -50,6 +50,7 @@ from .models import (
     ReadingProgress,
     Review,
 )
+from .authentication import token_expired
 from .serializers import (
     MAX_YOUTUBE_IMPORT_URLS,
     AdminUserSerializer,
@@ -63,6 +64,7 @@ from .serializers import (
     CollectionDetailSerializer,
     CollectionListSerializer,
     CollectionWriteSerializer,
+    ConfirmSignupSerializer,
     LibraryEntrySerializer,
     PasswordChangeSerializer,
     PasswordResetConfirmSerializer,
@@ -70,13 +72,14 @@ from .serializers import (
     ReadingProgressSerializer,
     RegisterSerializer,
     RequestEmailCodeSerializer,
+    ResendSignupCodeSerializer,
     ReviewSerializer,
     UserSerializer,
     YouTubeImportRequestSerializer,
     VerifyEmailSerializer,
 )
 # Re-exported: `from store.views import AuthRateThrottle` predates throttles.py.
-from .throttles import AuthRateThrottle, LoginUsernameThrottle
+from .throttles import AuthRateThrottle, LoginUsernameThrottle, SensitiveAuthThrottle
 from .youtube import download_bytes, fetch_oembed
 
 User = get_user_model()
@@ -266,20 +269,97 @@ def stream_protected_file(request, file_field, download_name):
 
 # ---- Auth -----------------------------------------------------------------
 
+def issue_token(user) -> Token:
+    """The user's auth token, with a fresh expiry window.
+
+    One token per user (DRF's model), but signing in again must not sign the
+    user out everywhere else: an unexpired token is kept and its clock
+    restarted; an expired one is replaced. Logout and password changes still
+    delete it, which is what actually ends a stolen session.
+    """
+    token, created = Token.objects.get_or_create(user=user)
+    if created:
+        return token
+    if token_expired(token):
+        token.delete()
+        return Token.objects.create(user=user)
+    Token.objects.filter(pk=token.pk).update(created=timezone.now())
+    token.refresh_from_db()
+    return token
+
+
 @api_view(["POST"])
 @permission_classes([permissions.AllowAny])
 @throttle_classes([AuthRateThrottle])
 def register(request):
+    """Create the account and email a code. **No token is issued**: the address
+    must be confirmed first (``confirm_signup``), which is what signs them in."""
     serializer = RegisterSerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
     user = serializer.save()
-    # Mail a verification code. The account is usable immediately (we still
-    # return a token) — verification is recorded, not enforced.
     emails.send_signup_code(user)
-    token = Token.objects.get(user=user)
     return Response(
-        {"token": token.key, "user": UserSerializer(user).data},
+        {
+            "verification_required": True,
+            "username": user.username,
+            "email": user.email,
+        },
         status=status.HTTP_201_CREATED,
+    )
+
+
+_BAD_SIGNUP_CODE = "That code is invalid or has expired. Request a new one."
+
+
+@api_view(["POST"])
+@permission_classes([permissions.AllowAny])
+@throttle_classes([AuthRateThrottle, LoginUsernameThrottle, SensitiveAuthThrottle])
+def confirm_signup(request):
+    """Second step of signup: username + emailed code -> {token, user}."""
+    serializer = ConfirmSignupSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    data = serializer.validated_data
+
+    user = User.objects.filter(username__iexact=data["username"], is_active=True).first()
+    if user is None:
+        return Response({"detail": _BAD_SIGNUP_CODE}, status=status.HTTP_400_BAD_REQUEST)
+    if emails.is_verified(user):
+        return Response(
+            {"detail": "That email is already verified. Please log in."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    ok, reason = emails.verify(user, EmailOTP.Purpose.SIGNUP, data["code"])
+    if not ok:
+        return Response({"detail": reason}, status=status.HTTP_400_BAD_REQUEST)
+
+    EmailVerification.objects.update_or_create(
+        user=user, defaults={"email": user.email}
+    )
+    logger_auth.info("Signup email confirmed for user=%s.", user.pk)
+    return Response({"token": issue_token(user).key, "user": UserSerializer(user).data})
+
+
+@api_view(["POST"])
+@permission_classes([permissions.AllowAny])
+@throttle_classes([AuthRateThrottle, LoginUsernameThrottle])
+def resend_signup_code(request):
+    """Mail a new signup code to an account still awaiting verification.
+
+    Always answers the same way, so it can't be used to find out which usernames
+    exist or which are unverified."""
+    serializer = ResendSignupCodeSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    user = User.objects.filter(
+        username__iexact=serializer.validated_data["username"], is_active=True
+    ).first()
+    if (
+        user is not None
+        and emails.requires_verification(user)
+        and not emails.throttled(user, EmailOTP.Purpose.SIGNUP)
+    ):
+        emails.send_signup_code(user)
+    return Response(
+        {"detail": "If that account is waiting to be verified, a new code is on its way."}
     )
 
 
@@ -329,11 +409,24 @@ class LoginView(ObtainAuthToken):
 
         user = serializer.validated_data["user"]
         lockout.clear(username)
-        # Always rotate: a fresh token restarts the expiry window, so an
-        # active user isn't logged out N days after their FIRST login (UX-4).
-        # (One token per user, so this also signs out other devices.)
-        Token.objects.filter(user=user).delete()
-        token = Token.objects.create(user=user)
+        # Correct password, but the address was never confirmed: no token yet.
+        # Mail a fresh code (unless one just went out) and tell the client to
+        # show the verify screen.
+        if emails.requires_verification(user):
+            if not emails.throttled(user, EmailOTP.Purpose.SIGNUP):
+                emails.send_signup_code(user)
+            return Response(
+                {
+                    "detail": "Please verify your email address — we've sent you a code.",
+                    "code": "email_not_verified",
+                    "username": user.username,
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        # A fresh expiry window on every login, so an active user isn't logged
+        # out N days after their FIRST login (UX-4) — without signing out their
+        # other devices (see issue_token).
+        token = issue_token(user)
         return Response({"token": token.key, "user": UserSerializer(user).data})
 
 
@@ -378,7 +471,7 @@ def send_email_code(request):
 
 @api_view(["POST"])
 @permission_classes([permissions.IsAuthenticated])
-@throttle_classes([AuthRateThrottle])
+@throttle_classes([AuthRateThrottle, SensitiveAuthThrottle])
 def verify_email(request):
     """Confirm the signed-in user's address with the emailed code."""
     serializer = VerifyEmailSerializer(data=request.data)
@@ -460,13 +553,28 @@ def confirm_password_reset(request):
 
 @api_view(["POST"])
 @permission_classes([permissions.IsAuthenticated])
-@throttle_classes([AuthRateThrottle])
+@throttle_classes([AuthRateThrottle, SensitiveAuthThrottle])
 def change_password(request):
-    """Change your own password. Requires the current one."""
+    """Change your own password. Requires the current one.
+
+    The current password is a guessable secret for anyone holding a stolen
+    token, so wrong guesses count against a per-account lockout (the same
+    mechanism as login) on top of the rate limit."""
+    guard = f"pwchange:{request.user.pk}"
+    if lockout.is_locked(guard):
+        return Response(
+            {"detail": "Too many incorrect attempts. Please try again later."},
+            status=status.HTTP_429_TOO_MANY_REQUESTS,
+            headers={"Retry-After": str(lockout.retry_after())},
+        )
     serializer = PasswordChangeSerializer(
         data=request.data, context={"request": request}
     )
-    serializer.is_valid(raise_exception=True)
+    if not serializer.is_valid():
+        if "current_password" in serializer.errors:
+            lockout.record_failure(guard)
+        raise serializers.ValidationError(serializer.errors)
+    lockout.clear(guard)
     _apply_new_password(request.user, serializer.validated_data["new_password"])
     logger_auth.info("Password changed for user=%s.", request.user.pk)
     return Response(
@@ -1049,14 +1157,33 @@ class CheckoutView(APIView):
         body = CheckoutRequestSerializer(data=request.data)
         body.is_valid(raise_exception=True)  # junk ids -> 400, not 500 (ROB-3)
         data = body.validated_data
-        # Unfiltered lookups on purpose: the publish / in-stock / price rules
-        # live in commerce (SEC-3, DATA-8) so every entry point shares them.
+        # An unconfirmed address can't buy (staff and address-less accounts are
+        # exempt — see emails.requires_verification).
+        if emails.requires_verification(request.user):
+            return Response(
+                {
+                    "detail": "Please verify your email address before buying.",
+                    "code": "email_not_verified",
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        # Drafts are hidden from the catalogue, so a guessed pk/slug must 404
+        # rather than confirm one exists (audit M1). Staff can still resolve
+        # them; the publish / in-stock / price rules themselves live in
+        # commerce (SEC-3, DATA-8) so every entry point shares them.
+        visible_books = Book.objects.all()
+        visible_collections = Collection.objects.all()
+        if not request.user.is_staff:
+            visible_books = visible_books.filter(is_published=True)
+            visible_collections = visible_collections.filter(is_published=True)
         try:
             if data["item_type"] == "book":
-                book = get_object_or_404(Book, pk=data["book_id"])
+                book = get_object_or_404(visible_books, pk=data["book_id"])
                 payment = commerce.start_book_checkout(request.user, book)
             else:
-                collection = get_object_or_404(Collection, slug=data["collection_slug"])
+                collection = get_object_or_404(
+                    visible_collections, slug=data["collection_slug"]
+                )
                 payment = commerce.start_collection_checkout(request.user, collection)
         except CheckoutError as exc:
             code = (
@@ -1234,7 +1361,12 @@ class RazorpayWebhookView(APIView):
             # Money went back; commerce keeps access (an ops decision).
             payment = self._payment_for_refund(event)
             if payment:
-                commerce.mark_refunded(payment)
+                refund = event.get("payload", {}).get("refund", {}).get("entity", {})
+                try:
+                    refunded = int(refund["amount"]) if refund.get("amount") is not None else None
+                except (TypeError, ValueError):
+                    refunded = None
+                commerce.mark_refunded(payment, refunded_paise=refunded)
             else:
                 logger.warning("refund.processed webhook for an unknown payment")
 
@@ -1289,9 +1421,27 @@ class PaymentHistoryView(APIView):
 
     permission_classes = [permissions.IsAuthenticated]
 
+    # Razorpay orders can in theory still be paid after this; if that happens the
+    # webhook completes the payment from FAILED just the same (complete_payment
+    # only short-circuits on PAID), so closing stale rows here loses nothing.
+    STALE_AFTER = timedelta(hours=24)
+
     def get(self, request):
-        qs = Payment.objects.filter(user=request.user)
+        Payment.objects.filter(
+            user=request.user,
+            status=Payment.Status.CREATED,
+            created_at__lt=timezone.now() - self.STALE_AFTER,
+        ).update(status=Payment.Status.FAILED, error_message="Expired before payment.")
+        qs = Payment.objects.filter(user=request.user).select_related("collection")
         return Response(PaymentSerializer(qs, many=True).data)
+
+
+@api_view(["GET"])
+@permission_classes([permissions.AllowAny])
+def payment_config(request):
+    """How checkout will behave right now, so the screen can say so up front:
+    ``live`` (Razorpay), ``dev`` (no-charge test purchases) or ``unavailable``."""
+    return Response({"mode": payments.mode(), "currency": payments.currency()})
 
 
 # ---- Admin console --------------------------------------------------------
@@ -1337,7 +1487,9 @@ class AdminUserViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
     http_method_names = ["get", "patch", "put", "delete", "head", "options"]
 
     def get_queryset(self):
-        return User.objects.annotate(purchase_count=Count("purchases"))
+        return User.objects.select_related("email_verification").annotate(
+            purchase_count=Count("purchases")
+        )
 
     def _guard_superuser(self, target):
         # Plain staff can't demote, deactivate or delete a superuser (SEC-5).

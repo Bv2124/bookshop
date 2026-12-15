@@ -311,7 +311,9 @@ accepted in the query string — see `store/signing.py`.
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
-| `POST` | `/api/auth/register/` | Create account (email required) → `{ token, user }`; mails a verification code |
+| `POST` | `/api/auth/register/` | Create account (email required) → `{ verification_required, username, email }`; mails a code. **No token yet** |
+| `POST` | `/api/auth/email/confirm/` | Finish signup with `{ username, code }` → `{ token, user }` |
+| `POST` | `/api/auth/email/resend/` | Mail a new signup code (`{ username }`); always answers the same way |
 | `POST` | `/api/auth/login/` | Log in → `{ token, user }`. 429 when the account is locked out |
 | `GET`  | `/api/auth/me/` | Current user (incl. `email_verified`, `is_superuser`) |
 | `POST` | `/api/auth/logout/` | Invalidate the token |
@@ -327,6 +329,7 @@ accepted in the query string — see `store/signing.py`.
 | `GET`  | `/api/books/{id}/file/` | Stream the PDF (owners only) |
 | `GET`  | `/api/books/{id}/audio/` | Stream the audiobook (owners only, Range) |
 | `GET`  | `/api/books/{id}/video/` | Stream/redirect the video (owners only) |
+| `GET`  | `/api/payments/config/` | Checkout mode: `live` / `dev` / `unavailable` |
 | `POST` | `/api/payments/checkout/` | Start a purchase → gateway order + checkout config |
 | `POST` | `/api/payments/verify/` | Verify the payment signature → grants ownership |
 | `POST` | `/api/payments/webhook/razorpay/` | Razorpay → server settlement (signed; grants ownership) |
@@ -452,11 +455,18 @@ standard-library HTTP — no SDK required), [store/commerce.py](store/commerce.p
 
 ### Developer checkout (no keys)
 
-With **no** Razorpay keys configured, a clearly-labelled *developer checkout* is active:
-it records a real `Payment` (gateway `dev`) and grants ownership **without a real
-charge**, so you can exercise the whole flow locally and in tests. It auto-disables the
-moment real keys are present (so production can never grant content for free), and can
-be force-disabled with `PAYMENTS_DEV_CHECKOUT=False`.
+With **no** Razorpay keys and `DJANGO_DEBUG=True`, a clearly-labelled *developer checkout*
+is active: it records a real `Payment` (gateway `dev`) and grants ownership **without a
+real charge**, so you can exercise the whole flow locally. The checkout screen shows a
+"TEST MODE" banner and Orders marks these rows as test purchases. It **fails closed**:
+with `DEBUG` off and no keys, checkout reports payments as unavailable instead of granting
+content. Real keys always switch it off. `PAYMENTS_DEV_CHECKOUT=True/False` forces it on/off
+(tests use `True`). `GET /api/payments/config/` reports the current mode
+(`live` / `dev` / `unavailable`).
+
+A full refund (`refund.processed`) withdraws the buyer's access; set
+`REFUND_REVOKES_ACCESS=False` to keep it and decide case by case. A confirmation email
+is sent when a paid order settles.
 
 ---
 

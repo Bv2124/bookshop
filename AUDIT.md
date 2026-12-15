@@ -25,6 +25,31 @@ the run) → delete its `@known_bug(...)` line → it becomes a normal regressio
 Six of the backend items were already found by the July proof-of-bug round
 (commit `2088861`) and are still open; they are marked **(re-confirmed)**.
 
+## Status update — 15 December 2026
+
+A screen-by-screen review (signup, login, checkout, orders, account) found and fixed the
+items below; they are covered by `store/tests_flows.py`. Some older items in this file
+were also already fixed in code (e.g. SEC-1 review deletion, ROB-3 checkout ids) — treat
+the per-item text below as the original finding, not current status.
+
+- **Signup now requires an emailed code**; `register` issues no token, login refuses
+  unverified accounts (`403 email_not_verified`), checkout does too. Staff and address-less
+  accounts are exempt. Abandoned (unconfirmed, < 48h, empty) signups can be reclaimed, which
+  fixes mistyped addresses and address squatting.
+- **Checkout fails closed.** No keys + `DEBUG` off = "payments unavailable", never a free
+  grant. `render.yaml` now sets `PAYMENTS_DEV_CHECKOUT=False` and lists the Razorpay vars.
+  `GET /api/payments/config/` drives a TEST MODE banner on the checkout screen.
+- **Signed-in secret checks are throttled** (`AuthRateThrottle` no longer skips logged-in
+  users; new `auth_sensitive` bucket) and a wrong *current password* counts toward a lockout.
+- Logging in no longer signs out the other devices. Order confirmation emails are sent.
+  Full refunds withdraw access (`REFUND_REVOKES_ACCESS`). Stale `created` payments close
+  after 24h. SMTP sends run off the request thread.
+- New screens: verify email, forgot/reset password, account (change password).
+
+Still open (needs a decision or carries deploy risk): DB-level unique email/username
+constraint, tax/GST lines, credit for books already owned when buying a bundle, letting
+staff test checkout, localStorage token storage, lockout-DoS by username.
+
 ## Summary
 
 | Area | High | Medium | Low | Total |

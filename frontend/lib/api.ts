@@ -11,7 +11,9 @@ import type {
   LibraryEntry,
   Paginated,
   Payment,
+  PaymentConfig,
   Progress,
+  RegisterResult,
   Review,
   User,
   VerifyResult,
@@ -154,8 +156,27 @@ export function register(data: {
   username: string;
   email: string;
   password: string;
-}): Promise<{ token: string; user: User }> {
+}): Promise<RegisterResult> {
   return request("/auth/register/", { method: "POST", body: JSON.stringify(data) });
+}
+
+/** Finish signup with the emailed code; only now does the server issue a token. */
+export function confirmSignup(
+  username: string,
+  code: string
+): Promise<{ token: string; user: User }> {
+  return request("/auth/email/confirm/", {
+    method: "POST",
+    body: JSON.stringify({ username, code }),
+  });
+}
+
+/** Ask for a fresh signup code. The reply is deliberately generic. */
+export function resendSignupCode(username: string): Promise<{ detail: string }> {
+  return request("/auth/email/resend/", {
+    method: "POST",
+    body: JSON.stringify({ username }),
+  });
 }
 
 export function login(data: {
@@ -316,6 +337,11 @@ export function verifyPayment(
     method: "POST",
     body: JSON.stringify(data),
   });
+}
+
+/** Which checkout flow is live (real gateway, test mode, or off). */
+export function getPaymentConfig(): Promise<PaymentConfig> {
+  return request("/payments/config/");
 }
 
 /** The current user's order history. */

@@ -57,6 +57,16 @@ function LoginForm() {
       router.push(next);
       router.refresh();
     } catch (err) {
+      // Correct password but the email was never confirmed: the server has just
+      // mailed a fresh code, so hand over to the verification screen.
+      if (err instanceof ApiError && err.status === 403 && err.fieldErrors.code?.[0] === "email_not_verified") {
+        const qs = new URLSearchParams({
+          username: err.fieldErrors.username?.[0] || username,
+          next,
+        });
+        router.push(`/verify-email?${qs.toString()}`);
+        return;
+      }
       const { fields, form } = splitErrors(err);
       setFieldErrors(fields);
       setError(form);
@@ -130,13 +140,10 @@ function LoginForm() {
         <button type="submit" className={`${btnPrimary} w-full`} disabled={busy}>
           {busy ? <Spinner /> : "Log in"}
         </button>
-        {/* No reset flow on the backend yet — say so rather than leave users guessing. */}
         <p className={`text-center text-xs ${muted}`}>
-          Forgot your password? Password reset isn&apos;t available yet —{" "}
-          <Link href="/contact" className="font-medium underline">
-            contact us
+          <Link href="/forgot-password" className="font-medium underline">
+            Forgot your password?
           </Link>
-          .
         </p>
       </form>
       <p className="mt-4 text-center text-sm text-zinc-500 dark:text-zinc-400">

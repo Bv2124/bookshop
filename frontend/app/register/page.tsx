@@ -9,7 +9,7 @@ import { safeNext } from "@/lib/navigation";
 import Container from "@/components/Container";
 import { Alert, btnPrimary, card, input, label, muted, Spinner } from "@/components/ui";
 
-type Field = "username" | "email" | "password";
+type Field = "username" | "email" | "confirmEmail" | "password";
 const FIELDS: Field[] = ["username", "email", "password"];
 
 /** Split a DRF error into per-field messages and one form-level message, so a
@@ -42,7 +42,7 @@ function RegisterForm() {
   // Honour ?next= like the login page, but only for same-origin paths (FE-6).
   const next = safeNext(params.get("next"));
 
-  const [form, setForm] = useState({ username: "", email: "", password: "" });
+  const [form, setForm] = useState({ username: "", email: "", confirmEmail: "", password: "" });
   const [errors, setErrors] = useState<Partial<Record<Field, string>>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -55,11 +55,21 @@ function RegisterForm() {
     e.preventDefault();
     setFormError(null);
     setErrors({});
+    // Typo guard: the code is mailed to this address and there's no other way in.
+    if (form.email.trim().toLowerCase() !== form.confirmEmail.trim().toLowerCase()) {
+      setErrors({ confirmEmail: "The email addresses don't match." });
+      return;
+    }
     setBusy(true);
     try {
-      await register(form.username, form.email, form.password);
-      router.push(next);
-      router.refresh();
+      const result = await register(form.username, form.email.trim(), form.password);
+      // No session yet: the account is only usable once the emailed code is entered.
+      const qs = new URLSearchParams({
+        username: result.username,
+        email: result.email,
+        next,
+      });
+      router.push(`/verify-email?${qs.toString()}`);
     } catch (err) {
       const { fields, form: message } = splitErrors(err);
       setErrors(fields);
@@ -135,6 +145,27 @@ function RegisterForm() {
           {errorText("email")}
         </div>
         <div>
+          <label className={label} htmlFor="confirmEmail">
+            Confirm email
+          </label>
+          <input
+            id="confirmEmail"
+            type="email"
+            className={input}
+            value={form.confirmEmail}
+            onChange={(e) => set("confirmEmail", e.target.value)}
+            onPaste={(e) => e.preventDefault()}
+            autoComplete="off"
+            required
+            aria-invalid={errors.confirmEmail ? true : undefined}
+            aria-describedby={describedBy("confirmEmail")}
+          />
+          <p className={`mt-1 text-xs ${muted}`}>
+            We&apos;ll email a 6-digit code to confirm this address before you can sign in.
+          </p>
+          {errorText("confirmEmail")}
+        </div>
+        <div>
           <label className={label} htmlFor="password">
             Password
           </label>
@@ -156,7 +187,7 @@ function RegisterForm() {
           {errorText("password")}
         </div>
         <button type="submit" className={`${btnPrimary} w-full`} disabled={busy}>
-          {busy ? <Spinner /> : "Sign up"}
+          {busy ? <Spinner /> : "Create account"}
         </button>
       </form>
       <p className="mt-4 text-center text-sm text-zinc-500 dark:text-zinc-400">

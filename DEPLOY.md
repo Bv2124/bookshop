@@ -124,11 +124,14 @@ That's it — open `https://your-app.vercel.app`. 🎉
 
 ## 6. Payments (optional)
 
-With **no Razorpay keys**, the no-charge *developer checkout* is active — visitors can
-"buy" and immediately read, which is handy for a demo. To take **real** payments:
+With **no Razorpay keys** a production deploy (`DJANGO_DEBUG=False`) refuses payments:
+checkout shows "Online payments are unavailable right now". It never falls back to
+granting books for free. (The no-charge *developer checkout* only switches on locally with
+`DJANGO_DEBUG=True`, or if you set `PAYMENTS_DEV_CHECKOUT=True` yourself — don't, on a
+public site.) To take **real** payments:
 
-1. Set `RAZORPAY_KEY_ID` + `RAZORPAY_KEY_SECRET` (test keys `rzp_test_*` are fine) and
-   `PAYMENTS_DEV_CHECKOUT=False` on Render.
+1. Set `RAZORPAY_KEY_ID` + `RAZORPAY_KEY_SECRET` (test keys `rzp_test_*` are fine) on
+   Render. `PAYMENTS_DEV_CHECKOUT=False` is already set in `render.yaml`.
 2. In the Razorpay dashboard add a webhook to
    `https://your-api.onrender.com/api/payments/webhook/razorpay/` and set
    `RAZORPAY_WEBHOOK_SECRET` to match.

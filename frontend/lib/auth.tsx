@@ -8,14 +8,19 @@ import {
   useState,
 } from "react";
 import * as api from "./api";
-import type { User } from "./types";
+import type { RegisterResult, User } from "./types";
 
 interface AuthState {
   user: User | null;
   loading: boolean;
   login: (username: string, password: string) => Promise<void>;
-  register: (username: string, email: string, password: string) => Promise<void>;
+  /** Creates the account and emails a code; the user is NOT signed in yet. */
+  register: (username: string, email: string, password: string) => Promise<RegisterResult>;
+  /** Confirms the emailed code and signs the user in. */
+  confirmSignup: (username: string, code: string) => Promise<void>;
   logout: () => Promise<void>;
+  /** Re-read /auth/me (e.g. after verifying an email) so the UI follows. */
+  refreshUser: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -56,13 +61,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const register = useCallback(
-    async (username: string, email: string, password: string) => {
-      const { token, user } = await api.register({ username, email, password });
-      api.setToken(token);
-      setUser(user);
-    },
+    (username: string, email: string, password: string) =>
+      api.register({ username, email, password }),
     []
   );
+
+  const confirmSignup = useCallback(async (username: string, code: string) => {
+    const { token, user } = await api.confirmSignup(username, code);
+    api.setToken(token);
+    setUser(user);
+  }, []);
+
+  const refreshUser = useCallback(async () => {
+    try {
+      setUser(await api.getMe());
+    } catch {
+      // Leave the current user in place; a 401 is handled in api.ts.
+    }
+  }, []);
 
   const logout = useCallback(async () => {
     try {
@@ -75,7 +91,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout }}>
+    <AuthContext.Provider value={{ user, loading, login, register, confirmSignup, logout, refreshUser }}>
       {children}
     </AuthContext.Provider>
   );

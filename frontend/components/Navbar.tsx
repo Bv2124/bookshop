@@ -39,6 +39,7 @@ export default function Navbar() {
   const mobileLinks = [
     ...links,
     ...(user ? [{ href: "/orders", label: "Orders" }] : []),
+    ...(user ? [{ href: "/account", label: "Account" }] : []),
     ...(user?.is_staff ? [{ href: "/admin", label: "Admin" }] : []),
   ];
 
@@ -89,6 +90,9 @@ export default function Navbar() {
               )}
               <Link href="/orders" className={navLink(pathname.startsWith("/orders"))}>
                 Orders
+              </Link>
+              <Link href="/account" className={navLink(pathname.startsWith("/account"))}>
+                Account
               </Link>
               <span className={`hidden md:inline ${dark ? "text-zinc-400" : "text-zinc-500"}`}>
                 Hi,{" "}

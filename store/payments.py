@@ -104,16 +104,28 @@ def gateway_configured() -> bool:
 def dev_checkout_allowed() -> bool:
     """Whether the no-gateway "developer checkout" is permitted.
 
-    Defaults to the *opposite* of :func:`gateway_configured` — dev checkout is
-    available exactly when no real keys are set, and disables itself the instant
-    you add live credentials. Set ``PAYMENTS_DEV_CHECKOUT`` explicitly in the
-    environment to force it on or off (e.g. ``False`` in a staging environment
-    that has no keys but must never grant content for free).
+    **Fails closed.** Without an explicit ``PAYMENTS_DEV_CHECKOUT`` it is
+    available only when ``DEBUG`` is on *and* no real keys are configured, so a
+    production deploy that forgot its Razorpay keys refuses payments ("payments
+    unavailable") instead of silently handing out every book for free.
+
+    Set ``PAYMENTS_DEV_CHECKOUT=True`` to force it on (demo deployments, tests);
+    ``False`` to force it off. Real keys always win over the DEBUG default.
     """
     explicit = getattr(settings, "PAYMENTS_DEV_CHECKOUT", None)
     if explicit is None:
-        return not gateway_configured()
+        return bool(getattr(settings, "DEBUG", False)) and not gateway_configured()
     return bool(explicit)
+
+
+def mode() -> str:
+    """What the checkout screen should do: ``"live"`` (Razorpay), ``"dev"``
+    (no-charge test purchase) or ``"unavailable"`` (payments are off)."""
+    if gateway_configured():
+        return "live"
+    if dev_checkout_allowed():
+        return "dev"
+    return "unavailable"
 
 
 # ---------------------------------------------------------------------------

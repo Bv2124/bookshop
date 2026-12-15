@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import logging
 import secrets
+import threading
 
 from django.conf import settings
 from django.contrib.auth.hashers import check_password, make_password
@@ -61,6 +62,24 @@ def _resend_gap() -> int:
 def _new_code() -> str:
     """A cryptographically-random zero-padded 6-digit code."""
     return f"{secrets.randbelow(10 ** CODE_LENGTH):0{CODE_LENGTH}d}"
+
+
+def is_verified(user) -> bool:
+    """True when the user has confirmed their *current* address by code."""
+    record = getattr(user, "email_verification", None)
+    return bool(record and record.is_current_for(user))
+
+
+def requires_verification(user) -> bool:
+    """Whether this account must confirm its email before signing in or buying.
+
+    Staff are exempt (accounts made with ``createsuperuser``/promoted by an
+    admin may predate verification, and locking them out would lock out the
+    whole back office), as are accounts with no address at all — there is
+    nothing to send a code to. Everyone else, including pre-existing members
+    with an unconfirmed address, is asked to verify once.
+    """
+    return bool(user.email) and not user.is_staff and not is_verified(user)
 
 
 def active_otp(user, purpose: str):
@@ -154,15 +173,7 @@ def verify(user, purpose: str, code: str) -> tuple[bool, str]:
 # Sending
 # ---------------------------------------------------------------------------
 
-def _send(to: str, subject: str, body: str) -> None:
-    """Send mail, swallowing transport errors.
-
-    A dead SMTP host must not turn into a 500 that tells an attacker their
-    target's address exists — and for the signup flow the account is already
-    created, so failing the request would be worse than a missing email.
-    """
-    if not to:
-        return
+def _deliver(to: str, subject: str, body: str) -> None:
     try:
         send_mail(
             subject,
@@ -173,6 +184,35 @@ def _send(to: str, subject: str, body: str) -> None:
         )
     except Exception:
         logger.exception("Failed to send %r email to a user.", subject)
+
+
+def _send_async() -> bool:
+    """Hand SMTP delivery to a background thread, so a slow or dead mail server
+    can't hold a web worker (there are only two) for its whole timeout while the
+    visitor stares at a spinner. Only for real SMTP: the console/locmem backends
+    are instant, and tests need the message in the outbox immediately."""
+    backend = str(getattr(settings, "EMAIL_BACKEND", ""))
+    return backend.endswith("smtp.EmailBackend") and bool(
+        getattr(settings, "EMAIL_SEND_ASYNC", True)
+    )
+
+
+def _send(to: str, subject: str, body: str) -> None:
+    """Send mail, swallowing transport errors.
+
+    A dead SMTP host must not turn into a 500 that tells an attacker their
+    target's address exists — and for the signup flow the account is already
+    created, so failing the request would be worse than a missing email. The
+    UI offers "Resend code" for the case where nothing arrives.
+    """
+    if not to:
+        return
+    if _send_async():
+        threading.Thread(
+            target=_deliver, args=(to, subject, body), daemon=True
+        ).start()
+    else:
+        _deliver(to, subject, body)
 
 
 def send_signup_code(user) -> None:
@@ -206,3 +246,29 @@ def send_reset_code(user) -> None:
         f"ignore this message and your password will not change.\n",
     )
     logger.info("Issued reset OTP for user=%s.", user.pk)
+
+
+def send_order_receipt(payment) -> None:
+    """Confirmation mail for a settled, charged payment. Best-effort: a mail
+    failure must never affect the purchase that already succeeded."""
+    user = payment.user
+    if not user.email or payment.gateway in ("free",):
+        return
+    test_note = (
+        "\nThis was a TEST purchase made in developer mode - no money was charged.\n"
+        if payment.gateway == "dev"
+        else ""
+    )
+    _send(
+        user.email,
+        f"Your Vaasi order: {payment.description}",
+        f"Hi {user.username},\n\n"
+        f"Thanks for your purchase. Here are the details:\n\n"
+        f"  Item:     {payment.description}\n"
+        f"  Amount:   {payment.currency} {payment.amount}\n"
+        f"  Order id: {payment.gateway_order_id}\n"
+        f"  Payment:  {payment.gateway_payment_id or '-'}\n"
+        f"{test_note}\n"
+        f"It is now in your library. Keep the order id handy if you ever need "
+        f"to contact support.\n",
+    )
