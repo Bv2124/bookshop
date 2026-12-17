@@ -1,12 +1,14 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ApiError, changePassword, sendEmailCode, verifyEmail } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { serverMessage } from "@/lib/errors";
 import ProtectedRoute from "@/components/ProtectedRoute";
 import Container from "@/components/Container";
+import { PublisherStatusBadge } from "@/components/publisher/StatusBadge";
 import { Alert, Badge, btnPrimary, btnSecondary, card, input, label, muted, Spinner } from "@/components/ui";
 
 const PASSWORD_RULES =
@@ -218,6 +220,53 @@ function PasswordSection() {
   );
 }
 
+const PUBLISHER_COPY = {
+  none: {
+    text: "Publish your own books on Vaasi. Apply, get approved, and earn on every sale.",
+    cta: "Apply to sell",
+    href: "/publisher/apply",
+  },
+  pending: {
+    text: "Your application is waiting for an admin to review it. We'll email you with the decision.",
+    cta: "View application",
+    href: "/publisher/apply",
+  },
+  approved: {
+    text: "You're an approved publisher. Manage your books, earnings and payouts in the studio.",
+    cta: "Open publisher dashboard",
+    href: "/publisher",
+  },
+  rejected: {
+    text: "Your application wasn't approved. You can update your details and apply again.",
+    cta: "Update and re-apply",
+    href: "/publisher/apply",
+  },
+  suspended: {
+    text: "Your publisher account is suspended and your books are hidden from the store.",
+    cta: "View details",
+    href: "/publisher/apply",
+  },
+} as const;
+
+function PublisherSection() {
+  const { user } = useAuth();
+  if (!user) return null;
+  const status = user.publisher_status ?? null;
+  const copy = PUBLISHER_COPY[status ?? "none"];
+  return (
+    <section className={`${card} space-y-3 p-6`} aria-labelledby="publisher-heading">
+      <div className="flex items-center gap-2">
+        <h2 id="publisher-heading" className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">Sell on Vaasi</h2>
+        {status && <PublisherStatusBadge status={status} />}
+      </div>
+      <p className={`text-sm ${muted}`}>{copy.text}</p>
+      <Link href={copy.href} className={status === "approved" || !status ? btnPrimary : btnSecondary}>
+        {copy.cta}
+      </Link>
+    </section>
+  );
+}
+
 function AccountInner() {
   const { user } = useAuth();
   if (!user) return null;
@@ -231,6 +280,7 @@ function AccountInner() {
       </div>
       <EmailSection />
       <PasswordSection />
+      <PublisherSection />
     </Container>
   );
 }

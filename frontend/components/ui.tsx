@@ -90,12 +90,13 @@ export function Badge({
   tone = "zinc",
 }: {
   children: React.ReactNode;
-  tone?: "green" | "red" | "zinc";
+  tone?: "green" | "red" | "zinc" | "amber";
 }) {
   const tones = {
     green: "bg-green-100 text-green-700 dark:bg-green-950/50 dark:text-green-300",
     red: "bg-red-100 text-red-600 dark:bg-red-950/50 dark:text-red-300",
     zinc: "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300",
+    amber: "bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300",
   };
   return (
     <span

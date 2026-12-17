@@ -95,6 +95,36 @@ export default function AdminDashboard() {
         />
       </div>
 
+      <h2 className="mb-3 mt-8 text-sm font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+        Marketplace
+      </h2>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <Link href="/admin/publishers?status=pending" className="block rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-zinc-900 dark:focus-visible:outline-zinc-100">
+          <StatCard
+            label="Publisher applications"
+            value={stats.pending_publishers ?? 0}
+            hint="Waiting for approval"
+            accent="bg-sky-500"
+          />
+        </Link>
+        <Link href="/admin/submissions" className="block rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-zinc-900 dark:focus-visible:outline-zinc-100">
+          <StatCard
+            label="Books in review"
+            value={stats.pending_books ?? 0}
+            hint="Submitted by publishers"
+            accent="bg-orange-500"
+          />
+        </Link>
+        <Link href="/admin/reports" className="block rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-zinc-900 dark:focus-visible:outline-zinc-100">
+          <StatCard
+            label="Publisher balance due"
+            value={formatPriceExact(stats.publisher_balance_due ?? 0)}
+            hint="Owed to publishers, not yet paid out"
+            accent="bg-teal-500"
+          />
+        </Link>
+      </div>
+
       <div className="mt-6 grid gap-4 lg:grid-cols-2">
         <div className={`${card} p-5`}>
           <h2 className="mb-3 text-sm font-semibold text-zinc-700 dark:text-zinc-300">

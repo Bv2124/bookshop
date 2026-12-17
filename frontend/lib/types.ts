@@ -26,6 +26,9 @@ export interface Book {
   is_owned: boolean;
   /** External video URL — only returned to owners on the detail endpoint. */
   video_url?: string;
+  /** The marketplace publisher who sells this book (null = sold by Vaasi). */
+  publisher_name?: string | null;
+  publisher_slug?: string | null;
 }
 
 export interface Author {
@@ -78,6 +81,8 @@ export interface User {
   is_superuser: boolean;
   /** Whether the CURRENT email address has been confirmed by code. */
   email_verified: boolean;
+  /** Marketplace seller application state; null = never applied. */
+  publisher_status?: PublisherStatus | null;
 }
 
 export interface Progress {
@@ -232,6 +237,10 @@ export interface AdminStats {
   with_pdf: number;
   with_audio: number;
   with_video: number;
+  /** Publisher marketplace queues (staff dashboard). */
+  pending_publishers?: number;
+  pending_books?: number;
+  publisher_balance_due?: string;
   recent_purchases: {
     username: string;
     book_title: string;
@@ -253,4 +262,178 @@ export interface YouTubeInfo {
 export interface BulkResult {
   created: Book[];
   errors: { index?: number; url?: string; error?: string; errors?: unknown }[];
+}
+
+// ---- Publishers (marketplace sellers) --------------------------------------
+
+export type PublisherStatus = "pending" | "approved" | "rejected" | "suspended";
+export type ReviewStatus = "draft" | "pending" | "approved" | "rejected";
+export type PayoutMethod = "upi" | "bank" | "";
+
+/** Public listing row (GET /publishers/). */
+export interface PublisherCard {
+  id: number;
+  display_name: string;
+  slug: string;
+  bio: string;
+  logo: string | null;
+  book_count: number;
+}
+
+/** Public profile (GET /publishers/{slug}/). */
+export interface PublisherPublic extends PublisherCard {
+  website: string;
+  books: Book[];
+}
+
+/** The signed-in user's own publisher profile. */
+export interface PublisherProfile {
+  id: number;
+  display_name: string;
+  slug: string;
+  bio: string;
+  website: string;
+  logo: string | null;
+  status: PublisherStatus;
+  status_note: string;
+  /** Effective commission taken by the platform, e.g. "20.00". */
+  commission_percent: string;
+  payout_method: PayoutMethod;
+  payout_details: string;
+  created_at: string;
+  approved_at: string | null;
+}
+
+/** A book as the publisher who owns it sees it. */
+export interface PublisherBook {
+  id: number;
+  title: string;
+  author: number;
+  author_name: string;
+  price: string;
+  published: string;
+  description: string;
+  cover_image: string | null;
+  has_pdf: boolean;
+  has_audio: boolean;
+  has_video: boolean;
+  video_url: string;
+  page_count: number | null;
+  audio_duration: number | null;
+  video_duration: number | null;
+  in_stock: boolean;
+  is_published: boolean;
+  review_status: ReviewStatus;
+  review_note: string;
+  sales_count: number;
+  created_at: string;
+}
+
+/** One ledger line: a sale (positive) or a refund reversal (negative). */
+export interface EarningEntry {
+  id: number;
+  kind: "sale" | "refund";
+  book_title: string;
+  gross: string;
+  commission_percent: string;
+  commission: string;
+  net: string;
+  paid: boolean;
+  payout_id: number | null;
+  created_at: string;
+}
+
+export interface Payout {
+  id: number;
+  amount: string;
+  reference: string;
+  note: string;
+  created_at: string;
+  entry_count: number;
+}
+
+export interface PublisherSummary {
+  commission_percent: string;
+  balance: string;
+  lifetime_net: string;
+  paid_out: string;
+  sales_count: number;
+  books: Record<ReviewStatus, number>;
+  recent: EarningEntry[];
+}
+
+export interface SalesReport {
+  monthly: { month: string; sales: number; gross: string; commission: string; net: string }[];
+  by_book: {
+    book_id: number;
+    title: string;
+    sales: number;
+    gross: string;
+    commission: string;
+    net: string;
+  }[];
+}
+
+/** Admin: one row of the publishers table. */
+export interface AdminPublisherRow {
+  id: number;
+  user: { id: number; username: string; email: string; email_verified: boolean };
+  display_name: string;
+  slug: string;
+  status: PublisherStatus;
+  commission_percent: string;
+  book_count: number;
+  pending_books: number;
+  balance: string;
+  lifetime_net: string;
+  created_at: string;
+}
+
+export interface AdminPublisher extends AdminPublisherRow {
+  bio: string;
+  website: string;
+  logo: string | null;
+  status_note: string;
+  admin_note: string;
+  payout_method: PayoutMethod;
+  payout_details: string;
+  paid_out: string;
+  /** Per-publisher override of the default commission (null = use default). */
+  commission_override: string | null;
+  default_commission_percent: string;
+  approved_at: string | null;
+}
+
+/** Admin: a book waiting for (or past) review. */
+export interface BookSubmission {
+  id: number;
+  title: string;
+  author_name: string;
+  price: string;
+  description: string;
+  cover_image: string | null;
+  has_pdf: boolean;
+  has_audio: boolean;
+  has_video: boolean;
+  video_url: string;
+  review_status: ReviewStatus;
+  review_note: string;
+  created_at: string;
+  publisher: { id: number; display_name: string; slug: string };
+}
+
+export interface PublisherReportRow {
+  publisher_id: number;
+  display_name: string;
+  sales: number;
+  gross: string;
+  commission: string;
+  net: string;
+  paid_out: string;
+  balance: string;
+}
+
+export interface PublisherReport {
+  rows: PublisherReportRow[];
+  totals: Omit<PublisherReportRow, "publisher_id" | "display_name">;
 }

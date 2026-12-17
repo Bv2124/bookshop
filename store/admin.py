@@ -9,12 +9,53 @@ from .models import (
     CollectionItem,
     CollectionPurchase,
     EmailOTP,
+    EarningEntry,
     EmailVerification,
     Payment,
+    Payout,
+    Publisher,
     Purchase,
     ReadingProgress,
     Review,
 )
+
+
+@admin.register(Publisher)
+class PublisherAdmin(admin.ModelAdmin):
+    list_display = ["display_name", "user", "status", "commission_override", "created_at"]
+    list_filter = ["status"]
+    search_fields = ["display_name", "user__username", "user__email"]
+    raw_id_fields = ["user"]
+    prepopulated_fields = {"slug": ("display_name",)}
+    # Status changes go through the console/API so approvals send their emails
+    # and suspensions take the catalogue offline.
+    readonly_fields = ["status", "approved_at", "created_at"]
+
+
+class _ReadOnlyLedger(admin.ModelAdmin):
+    """Money records are append-only: corrections are new entries, not edits."""
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(EarningEntry)
+class EarningEntryAdmin(_ReadOnlyLedger):
+    list_display = ["id", "publisher", "kind", "book_title", "gross", "commission", "net", "payout", "created_at"]
+    list_filter = ["kind", "publisher"]
+    search_fields = ["book_title", "publisher__display_name"]
+
+
+@admin.register(Payout)
+class PayoutAdmin(_ReadOnlyLedger):
+    list_display = ["id", "publisher", "amount", "reference", "created_by", "created_at"]
+    search_fields = ["reference", "publisher__display_name"]
 
 
 class CollectionItemInline(admin.TabularInline):

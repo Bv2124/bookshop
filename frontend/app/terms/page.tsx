@@ -66,6 +66,41 @@ export default function TermsPage() {
           <Link href="/privacy" className={link}>privacy policy</Link>.
         </p>
 
+        <h2 id="publisher-terms" className={`${h2} scroll-mt-24`}>Publisher terms</h2>
+        <p>
+          These apply if you{" "}
+          <Link href="/publisher/apply" className={link}>apply to sell</Link> books on Vaasi.
+        </p>
+        <ul className="list-disc space-y-1 pl-5">
+          <li>
+            You must own, or be licensed to sell, everything you upload — text, audio, video
+            and covers — and it must not infringe anyone&apos;s rights or break the law.
+          </li>
+          <li>
+            Applications and every book are reviewed by us before anything goes live. We may
+            reject, unpublish or remove a title, or suspend a publisher account, at our
+            discretion, for example for rights complaints or misleading listings.
+          </li>
+          <li>
+            Changing the price or files of an approved book sends it back to review, and it
+            stays hidden until we approve the update.
+          </li>
+          <li>
+            Readers pay Vaasi. For each sale we keep a commission and credit the rest to your
+            balance; the rate shown in your dashboard applies to sales made while it is in
+            force.
+          </li>
+          <li>
+            Refunded sales are deducted from your balance. We pay out your balance manually, to
+            the UPI ID or bank account you gave us, and may hold payouts while a dispute is
+            open.
+          </li>
+          <li>
+            A book that readers already own can&apos;t be deleted; unpublish it instead. Readers
+            keep access to what they bought.
+          </li>
+        </ul>
+
         <h2 className={h2}>Changes</h2>
         <p>
           We may update these terms. The version on this page is the one that applies; if a

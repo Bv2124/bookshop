@@ -2,6 +2,7 @@
 
 A book is readable when the user:
   * is staff (admins preview everything), OR
+  * is the publisher who uploaded the book, OR
   * bought the book individually, OR
   * bought a collection that contains the book, OR
   * the book is in a published, free (``is_open``) collection.
@@ -19,6 +20,9 @@ def user_can_read(user, book) -> bool:
 
     from .models import Collection, CollectionPurchase, Purchase
 
+    # A publisher can always open their own books (to check what they uploaded).
+    if book.publisher_id and book.publisher.user_id == user.pk:
+        return True
     if Purchase.objects.filter(user=user, book=book).exists():
         return True
     if CollectionPurchase.objects.filter(
@@ -45,9 +49,14 @@ def owned_book_ids(user, book_ids) -> set:
     if user.is_staff:
         return ids
 
-    from .models import CollectionItem, Purchase
+    from .models import Book, CollectionItem, Purchase
 
     owned = set(
+        Book.objects.filter(id__in=ids, publisher__user=user).values_list(
+            "id", flat=True
+        )
+    )
+    owned |= set(
         Purchase.objects.filter(user=user, book_id__in=ids).values_list(
             "book_id", flat=True
         )

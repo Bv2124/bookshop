@@ -469,3 +469,16 @@ if not DEBUG:
     SECURE_CONTENT_TYPE_NOSNIFF = True
     # Respect the proxy's X-Forwarded-Proto when behind a load balancer / Nginx.
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+
+
+# --- Publishers (marketplace sellers) --------------------------------------
+# The platform's cut of every publisher sale, in percent. A publisher can have
+# their own rate (Publisher.commission_override); the rate in force at the time
+# of a sale is snapshotted on its ledger entry. Payment-gateway fees are NOT
+# deducted separately - they come out of the platform's share.
+PLATFORM_COMMISSION_PERCENT = os.environ.get("PLATFORM_COMMISSION_PERCENT", "20")
+
+# Developer-checkout purchases move no money, so they normally earn nothing. Turn
+# this on (default: only when DEBUG) to see the publisher dashboard fill up while
+# developing. Never counts in production, where dev checkout is off.
+PUBLISHER_COUNT_DEV_SALES = _env_bool("PUBLISHER_COUNT_DEV_SALES", DEBUG)

@@ -32,6 +32,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from . import commerce, emails, lockout, payments
+from .publishing import money as publishing_money
 from .access import owned_book_ids, user_can_read
 from .commerce import CheckoutError
 from .signing import make_media_ticket, read_media_ticket, ttl_seconds
@@ -44,8 +45,10 @@ from .models import (
     CollectionItem,
     CollectionPurchase,
     EmailOTP,
+    EarningEntry,
     EmailVerification,
     Payment,
+    Publisher,
     Purchase,
     ReadingProgress,
     Review,
@@ -621,7 +624,7 @@ class AuthorViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
     def get_queryset(self):
         # Prefetch the nested books in one query; non-staff only ever see
         # published ones (SEC-2).
-        books = Book.objects.select_related("author").order_by("title")
+        books = Book.objects.select_related("author", "publisher").order_by("title")
         if not (self.request.user and self.request.user.is_staff):
             books = books.filter(is_published=True)
         return Author.objects.prefetch_related(Prefetch("books", queryset=books)).order_by("name")
@@ -665,7 +668,7 @@ class BookViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
     ordering = ["title"]
 
     def get_queryset(self):
-        qs = Book.objects.select_related("author").all()
+        qs = Book.objects.select_related("author", "publisher").all()
         user = self.request.user
         if not (user and user.is_authenticated):
             # The public only ever sees published books.
@@ -677,6 +680,7 @@ class BookViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
             # avg_rating annotation below aggregates over (and need DISTINCT).
             qs = qs.filter(
                 Q(is_published=True)
+                | Q(publisher__user=user)  # a publisher's own drafts/pending
                 | Q(id__in=Purchase.objects.filter(user=user).values("book_id"))
                 | Q(
                     id__in=CollectionItem.objects.filter(
@@ -856,9 +860,13 @@ class BookViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
         user = resolve_media_user(request)
         # Non-staff only ever reach published books (audit M1) — a draft must not
         # be streamable even by someone who managed to buy it.
-        qs = Book.objects.all()
+        qs = Book.objects.select_related("publisher").all()
         if not (user and user.is_staff):
-            qs = qs.filter(is_published=True)
+            published = Q(is_published=True)
+            if user and user.is_authenticated:
+                # Publishers can preview their own unpublished uploads.
+                published |= Q(publisher__user=user)
+            qs = qs.filter(published)
         book = get_object_or_404(qs, pk=book_id)
         if not user_owns_book(user, book):
             return Response(
@@ -1012,6 +1020,10 @@ class ReviewViewSet(viewsets.ModelViewSet):
         book = serializer.validated_data["book"]
         if not user_owns_book(self.request.user, book):
             raise PermissionDenied("You can only review books you own.")
+        # A publisher reads their own books for free; rating them would be
+        # self-promotion, so only real readers may review.
+        if book.publisher_id and book.publisher.user_id == self.request.user.id:
+            raise PermissionDenied("You can't review your own book.")
         # user comes from the serializer's HiddenField (CurrentUserDefault).
         serializer.save()
 
@@ -1554,6 +1566,20 @@ class AdminStatsView(APIView):
                 "books": Book.objects.count(),
                 "published_books": Book.objects.filter(is_published=True).count(),
                 "draft_books": Book.objects.filter(is_published=False).count(),
+                "pending_publishers": Publisher.objects.filter(
+                    status=Publisher.Status.PENDING
+                ).count(),
+                "pending_books": Book.objects.filter(
+                    review_status=Book.ReviewStatus.PENDING
+                ).count(),
+                "publisher_balance_due": str(
+                    publishing_money(
+                        EarningEntry.objects.filter(payout__isnull=True).aggregate(
+                            s=Sum("net")
+                        )["s"]
+                        or 0
+                    )
+                ),
                 "collections": Collection.objects.count(),
                 "users": User.objects.count(),
                 "staff": User.objects.filter(is_staff=True).count(),

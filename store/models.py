@@ -1,4 +1,5 @@
 import os
+from decimal import Decimal
 from pathlib import Path
 
 from django.conf import settings
@@ -61,7 +62,114 @@ class Author(models.Model):
         return self.name
 
 
+class Publisher(models.Model):
+    """A seller on the platform: a member who applied, was approved by an admin,
+    and can upload books that go live after review. One profile per user.
+
+    Money model (see store/publishing.py): buyers pay the platform; every sale of
+    one of the publisher's books is recorded as an ``EarningEntry`` with the
+    commission taken at that moment, and the admin pays publishers out manually,
+    recording each transfer as a ``Payout``.
+    """
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending review"
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Rejected"
+        SUSPENDED = "suspended", "Suspended"
+
+    class PayoutMethod(models.TextChoices):
+        UPI = "upi", "UPI"
+        BANK = "bank", "Bank transfer"
+
+    # PROTECT: a publisher's ledger must outlive any attempt to delete the
+    # account — deactivate the user instead.
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="publisher_profile",
+    )
+    display_name = models.CharField(max_length=120)
+    slug = models.SlugField(max_length=140, unique=True, blank=True)
+    bio = models.TextField(blank=True, default="")
+    website = models.URLField(blank=True, default="")
+    logo = models.ImageField(upload_to="publishers/", blank=True, null=True)
+
+    status = models.CharField(
+        max_length=20, choices=Status.choices, default=Status.PENDING
+    )
+    # Shown to the publisher (why they were rejected / suspended).
+    status_note = models.CharField(max_length=300, blank=True, default="")
+    # Internal only.
+    admin_note = models.TextField(blank=True, default="")
+
+    # Platform's cut, in percent. NULL = use settings.PLATFORM_COMMISSION_PERCENT.
+    commission_override = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(0), MaxValueValidator(100)],
+    )
+
+    # PRIVATE: where the admin sends the money (UPI id / bank details).
+    payout_method = models.CharField(
+        max_length=10, choices=PayoutMethod.choices, blank=True, default=""
+    )
+    payout_details = models.TextField(blank=True, default="")
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    approved_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["display_name"]
+
+    def __str__(self):
+        return self.display_name
+
+    @property
+    def commission_percent(self) -> Decimal:
+        if self.commission_override is not None:
+            return self.commission_override
+        return Decimal(str(getattr(settings, "PLATFORM_COMMISSION_PERCENT", 20)))
+
+    @property
+    def is_approved(self) -> bool:
+        return self.status == self.Status.APPROVED
+
+    def save(self, *args, **kwargs):
+        if not self.slug:
+            base = slugify(self.display_name) or "publisher"
+            slug, n = base, 2
+            while Publisher.objects.exclude(pk=self.pk).filter(slug=slug).exists():
+                slug = f"{base}-{n}"
+                n += 1
+            self.slug = slug
+        super().save(*args, **kwargs)
+
+
 class Book(models.Model):
+    class ReviewStatus(models.TextChoices):
+        DRAFT = "draft", "Draft"
+        PENDING = "pending", "Pending review"
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Rejected"
+
+    # Who sells it. NULL = the platform's own catalogue (admin-managed).
+    publisher = models.ForeignKey(
+        "Publisher",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="books",
+    )
+    # Moderation for publisher books. Platform books are always "approved".
+    # Only an approved book can be live (is_published).
+    review_status = models.CharField(
+        max_length=20, choices=ReviewStatus.choices, default=ReviewStatus.APPROVED
+    )
+    review_note = models.CharField(max_length=300, blank=True, default="")
+
     title = models.CharField(max_length=200)
     # Price in the store currency (INR by default — see settings.PAYMENTS_CURRENCY).
     # 0 means "free": checkout grants it without a gateway (see commerce.py).
@@ -525,3 +633,97 @@ class Payment(models.Model):
         if self.kind == self.Kind.COLLECTION and self.collection:
             return f"{self.collection.title} (collection)"
         return "Purchase"
+
+
+class Payout(models.Model):
+    """A manual transfer from the platform to a publisher, recorded by an admin
+    after the money has actually been sent (bank/UPI). Recording one settles every
+    outstanding ``EarningEntry`` of that publisher at that moment."""
+
+    publisher = models.ForeignKey(
+        Publisher, on_delete=models.PROTECT, related_name="payouts"
+    )
+    amount = models.DecimalField(
+        max_digits=MONEY_MAX_DIGITS, decimal_places=MONEY_DECIMAL_PLACES
+    )
+    # The bank/UPI transaction reference — what you'd quote if it's ever disputed.
+    reference = models.CharField(max_length=120)
+    note = models.CharField(max_length=300, blank=True, default="")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"Payout {self.amount} to {self.publisher} ({self.reference})"
+
+
+class EarningEntry(models.Model):
+    """One line of a publisher's ledger. Signed: sales are positive, refunds are
+    negative reversals of the original sale. The balance owed is the sum of
+    ``net`` over entries not yet attached to a ``Payout``.
+
+    ``commission_percent`` is a snapshot, so changing a publisher's rate later
+    never rewrites history. ``book_title`` is a snapshot too, so the ledger still
+    reads properly if the book is ever removed.
+    """
+
+    class Kind(models.TextChoices):
+        SALE = "sale", "Sale"
+        REFUND = "refund", "Refund"
+
+    publisher = models.ForeignKey(
+        Publisher, on_delete=models.PROTECT, related_name="entries"
+    )
+    payment = models.ForeignKey(
+        "Payment", on_delete=models.PROTECT, related_name="earning_entries"
+    )
+    book = models.ForeignKey(
+        Book,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="earning_entries",
+    )
+    book_title = models.CharField(max_length=200, blank=True, default="")
+    kind = models.CharField(max_length=10, choices=Kind.choices)
+
+    gross = models.DecimalField(
+        max_digits=MONEY_MAX_DIGITS, decimal_places=MONEY_DECIMAL_PLACES
+    )
+    commission_percent = models.DecimalField(max_digits=5, decimal_places=2)
+    commission = models.DecimalField(
+        max_digits=MONEY_MAX_DIGITS, decimal_places=MONEY_DECIMAL_PLACES
+    )
+    net = models.DecimalField(
+        max_digits=MONEY_MAX_DIGITS, decimal_places=MONEY_DECIMAL_PLACES
+    )
+
+    payout = models.ForeignKey(
+        Payout,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="entries",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            # A payment can credit a given book once, and be reversed once.
+            models.UniqueConstraint(
+                fields=["payment", "book", "kind"], name="uniq_entry_per_payment_book_kind"
+            )
+        ]
+        indexes = [models.Index(fields=["publisher", "payout"])]
+
+    def __str__(self):
+        return f"{self.get_kind_display()} {self.net} for {self.publisher}"

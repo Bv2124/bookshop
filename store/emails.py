@@ -248,6 +248,12 @@ def send_reset_code(user) -> None:
     logger.info("Issued reset OTP for user=%s.", user.pk)
 
 
+def send_notice(user, subject: str, body: str) -> None:
+    """A plain transactional notice (publisher/book decisions, payouts).
+    Best-effort and silent for users without an address."""
+    _send(getattr(user, "email", ""), subject, body)
+
+
 def send_order_receipt(payment) -> None:
     """Confirmation mail for a settled, charged payment. Best-effort: a mail
     failure must never affect the purchase that already succeeded."""

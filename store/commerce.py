@@ -25,7 +25,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
-from . import emails, payments
+from . import emails, payments, publishing
 from .access import user_can_read
 from .models import (
     CollectionPurchase,
@@ -226,6 +226,17 @@ def _grant(payment: Payment) -> None:
         )
 
 
+def _credit_publishers(payment: Payment) -> None:
+    """Write the publisher earnings for a PAID payment. A bookkeeping bug here
+    must never undo or block the buyer's purchase, so it runs in a savepoint and
+    is only logged; ``record_sale`` is idempotent, so a later retry fills it in."""
+    try:
+        with transaction.atomic():
+            publishing.record_sale(payment)
+    except Exception:
+        logger.exception("Could not record publisher earnings for payment %s", payment.pk)
+
+
 def complete_payment(
     payment: Payment, *, gateway_payment_id: str = "", signature: str = ""
 ) -> Payment:
@@ -238,7 +249,10 @@ def complete_payment(
     with transaction.atomic():
         locked = Payment.objects.select_for_update().get(pk=payment.pk)
         if locked.status == Payment.Status.PAID:
-            return locked  # already granted — nothing to do (and no second receipt)
+            # Already granted - nothing to do (and no second receipt). Re-running
+            # the (idempotent) ledger write heals a sale whose first attempt failed.
+            _credit_publishers(locked)
+            return locked
         if gateway_payment_id:
             locked.gateway_payment_id = gateway_payment_id
         if signature:
@@ -255,6 +269,7 @@ def complete_payment(
             ]
         )
         _grant(locked)
+        _credit_publishers(locked)
     logger.info(
         "Payment %s PAID via %s; granted %s to user=%s",
         locked.pk, locked.gateway, locked.description, locked.user_id,
@@ -317,6 +332,9 @@ def mark_refunded(payment: Payment, *, refunded_paise: int | None = None) -> Pay
         if full:
             payment.status = Payment.Status.REFUNDED
             payment.save(update_fields=["status", "updated_at"])
+            # The publisher doesn't keep money the buyer got back, whether or
+            # not access is revoked.
+            publishing.reverse_sale(payment)
     logger.info(
         "Payment %s refund processed (%s): %s",
         payment.pk, payment.gateway_payment_id,

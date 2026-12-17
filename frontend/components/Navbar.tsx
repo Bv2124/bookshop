@@ -33,12 +33,23 @@ export default function Navbar() {
   const links = [
     { href: "/books", label: "Store" },
     { href: "/collections", label: "Collections" },
+    { href: "/publishers", label: "Publishers" },
     ...(user ? [{ href: "/library", label: "My Library" }] : []),
   ];
+  // Seller entry point: the studio for approved publishers, the application
+  // status for pending/rejected/suspended ones, "Sell on Vaasi" for everyone else.
+  const pubStatus = user?.publisher_status ?? null;
+  const sellerLink =
+    pubStatus === "approved"
+      ? { href: "/publisher", label: "Publisher dashboard" }
+      : pubStatus
+        ? { href: "/publisher/apply", label: "Application status" }
+        : { href: "/publisher/apply", label: "Sell on Vaasi" };
   // Phones get everything in one list: the primary links plus the user ones.
   const mobileLinks = [
     ...links,
     ...(user ? [{ href: "/orders", label: "Orders" }] : []),
+    ...(user ? [sellerLink] : [{ href: "/publisher/apply", label: "Sell on Vaasi" }]),
     ...(user ? [{ href: "/account", label: "Account" }] : []),
     ...(user?.is_staff ? [{ href: "/admin", label: "Admin" }] : []),
   ];
@@ -90,6 +101,9 @@ export default function Navbar() {
               )}
               <Link href="/orders" className={navLink(pathname.startsWith("/orders"))}>
                 Orders
+              </Link>
+              <Link href={sellerLink.href} className={navLink(pathname.startsWith("/publisher/") || pathname === "/publisher")}>
+                {sellerLink.label}
               </Link>
               <Link href="/account" className={navLink(pathname.startsWith("/account"))}>
                 Account

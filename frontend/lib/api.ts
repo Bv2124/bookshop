@@ -1,20 +1,33 @@
 import type {
+  AdminPublisher,
+  AdminPublisherRow,
   AdminStats,
   AdminUser,
   Annotation,
   Author,
   Book,
+  BookSubmission,
   Bookmark,
   BulkResult,
   CheckoutSession,
   Collection,
+  EarningEntry,
   LibraryEntry,
   Paginated,
   Payment,
   PaymentConfig,
+  Payout,
   Progress,
+  PublisherBook,
+  PublisherCard,
+  PublisherProfile,
+  PublisherPublic,
+  PublisherReport,
+  PublisherSummary,
   RegisterResult,
   Review,
+  ReviewStatus,
+  SalesReport,
   User,
   VerifyResult,
   YouTubeInfo,
@@ -630,4 +643,205 @@ export function updateAdminUser(
 
 export function deleteAdminUser(id: number): Promise<void> {
   return request(`/admin/users/${id}/`, { method: "DELETE" });
+}
+
+// ===========================================================================
+// Publishers (marketplace sellers)
+// ===========================================================================
+
+/** Download an authenticated endpoint (e.g. a CSV report) as a file. The token
+ *  travels in a header, so a plain <a href> can't be used. */
+export async function downloadCsv(path: string, filename: string): Promise<void> {
+  const token = getToken();
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      headers: { Accept: "text/csv", ...(token ? { Authorization: `Token ${token}` } : {}) },
+      cache: "no-store",
+    });
+  } catch {
+    throw new ApiError(0, NETWORK_ERROR);
+  }
+  if (res.status === 401) {
+    clearToken();
+    if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(AUTH_EXPIRED_EVENT));
+  }
+  if (!res.ok) throw new ApiError(res.status, `Request failed (${res.status})`);
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// ---- Public ---------------------------------------------------------------
+
+export function listPublishers(
+  opts: { page?: number; search?: string } = {}
+): Promise<Paginated<PublisherCard>> {
+  return request(`/publishers/${buildQuery({ page: opts.page, search: opts.search })}`);
+}
+
+export function getPublisher(slug: string): Promise<PublisherPublic> {
+  return request(`/publishers/${encodeURIComponent(slug)}/`);
+}
+
+// ---- Publisher self-service -----------------------------------------------
+
+export interface PublisherApplication {
+  display_name: string;
+  bio: string;
+  website: string;
+  payout_method: "upi" | "bank" | "";
+  payout_details: string;
+  accept_terms: boolean;
+}
+
+export function applyAsPublisher(data: PublisherApplication): Promise<PublisherProfile> {
+  return request("/publisher/apply/", { method: "POST", body: JSON.stringify(data) });
+}
+
+export function getMyPublisher(): Promise<PublisherProfile> {
+  return request("/publisher/me/");
+}
+
+/** Update the profile. Pass FormData when changing the logo. */
+export function updateMyPublisher(
+  data: FormData | Partial<Omit<PublisherApplication, "accept_terms">>
+): Promise<PublisherProfile> {
+  const body = data instanceof FormData ? data : JSON.stringify(data);
+  return request("/publisher/me/", { method: "PATCH", body });
+}
+
+export function listMyBooks(
+  opts: { page?: number; search?: string; review_status?: ReviewStatus | "" } = {}
+): Promise<Paginated<PublisherBook>> {
+  return request(
+    `/publisher/books/${buildQuery({
+      page: opts.page,
+      search: opts.search,
+      review_status: opts.review_status || undefined,
+    })}`
+  );
+}
+
+export function getMyBook(id: number): Promise<PublisherBook> {
+  return request(`/publisher/books/${id}/`);
+}
+
+export function createMyBook(data: FormData): Promise<PublisherBook> {
+  return request("/publisher/books/", { method: "POST", body: data });
+}
+
+export function updateMyBook(id: number, data: FormData): Promise<PublisherBook> {
+  return request(`/publisher/books/${id}/`, { method: "PATCH", body: data });
+}
+
+export function deleteMyBook(id: number): Promise<void> {
+  return request(`/publisher/books/${id}/`, { method: "DELETE" });
+}
+
+export function submitMyBook(id: number): Promise<PublisherBook> {
+  return request(`/publisher/books/${id}/submit/`, { method: "POST", body: "{}" });
+}
+
+export function setMyBookLive(id: number, live: boolean): Promise<PublisherBook> {
+  return request(`/publisher/books/${id}/${live ? "publish" : "unpublish"}/`, {
+    method: "POST",
+    body: "{}",
+  });
+}
+
+export function getPublisherSummary(): Promise<PublisherSummary> {
+  return request("/publisher/summary/");
+}
+
+export function listMyEarnings(opts: { page?: number } = {}): Promise<Paginated<EarningEntry>> {
+  return request(`/publisher/earnings/${buildQuery({ page: opts.page })}`);
+}
+
+export function listMyPayouts(): Promise<Payout[]> {
+  return request("/publisher/payouts/");
+}
+
+export function getMySalesReport(): Promise<SalesReport> {
+  return request("/publisher/reports/sales/");
+}
+
+// ---- Admin: publishers ----------------------------------------------------
+
+export function listAdminPublishers(
+  opts: { page?: number; status?: string; search?: string } = {}
+): Promise<Paginated<AdminPublisherRow>> {
+  return request(
+    `/admin/publishers/${buildQuery({ page: opts.page, status: opts.status || undefined, search: opts.search })}`
+  );
+}
+
+export function getAdminPublisher(id: number): Promise<AdminPublisher> {
+  return request(`/admin/publishers/${id}/`);
+}
+
+export function updateAdminPublisher(
+  id: number,
+  data: { admin_note?: string; commission_override?: string | null }
+): Promise<AdminPublisher> {
+  return request(`/admin/publishers/${id}/`, { method: "PATCH", body: JSON.stringify(data) });
+}
+
+export function publisherAction(
+  id: number,
+  action: "approve" | "reinstate" | "reject" | "suspend",
+  reason?: string
+): Promise<AdminPublisher> {
+  return request(`/admin/publishers/${id}/${action}/`, {
+    method: "POST",
+    body: JSON.stringify(reason !== undefined ? { reason } : {}),
+  });
+}
+
+export function listPublisherEarnings(
+  id: number,
+  opts: { page?: number } = {}
+): Promise<Paginated<EarningEntry>> {
+  return request(`/admin/publishers/${id}/earnings/${buildQuery({ page: opts.page })}`);
+}
+
+export function listPublisherPayouts(id: number): Promise<Payout[]> {
+  return request(`/admin/publishers/${id}/payouts/`);
+}
+
+export function recordPublisherPayout(
+  id: number,
+  data: { reference: string; note?: string }
+): Promise<Payout> {
+  return request(`/admin/publishers/${id}/payouts/`, {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+export function listBookSubmissions(
+  opts: { page?: number; status?: ReviewStatus } = {}
+): Promise<Paginated<BookSubmission>> {
+  return request(`/admin/book-submissions/${buildQuery({ page: opts.page, status: opts.status })}`);
+}
+
+export function approveSubmission(id: number): Promise<BookSubmission> {
+  return request(`/admin/book-submissions/${id}/approve/`, { method: "POST", body: "{}" });
+}
+
+export function rejectSubmission(id: number, note: string): Promise<BookSubmission> {
+  return request(`/admin/book-submissions/${id}/reject/`, {
+    method: "POST",
+    body: JSON.stringify({ note }),
+  });
+}
+
+export function getPublisherReport(): Promise<PublisherReport> {
+  return request("/admin/reports/publishers/");
 }

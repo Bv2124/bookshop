@@ -36,6 +36,24 @@ const ITEMS: NavItem[] = [
     icon: "👤",
     isActive: (p) => p.startsWith("/admin/users"),
   },
+  {
+    href: "/admin/publishers",
+    label: "Publishers",
+    icon: "🏢",
+    isActive: (p) => p.startsWith("/admin/publishers"),
+  },
+  {
+    href: "/admin/submissions",
+    label: "Book submissions",
+    icon: "📥",
+    isActive: (p) => p.startsWith("/admin/submissions"),
+  },
+  {
+    href: "/admin/reports",
+    label: "Payout report",
+    icon: "💸",
+    isActive: (p) => p.startsWith("/admin/reports"),
+  },
 ];
 
 export default function AdminSidebar() {

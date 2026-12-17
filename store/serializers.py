@@ -75,14 +75,23 @@ class UserSerializer(serializers.ModelSerializer):
     # Whether the CURRENT email address has been confirmed by code. Lets the UI
     # nudge unverified users without the server refusing them anything.
     email_verified = serializers.SerializerMethodField()
+    # null when the user never applied to sell; otherwise the application state.
+    publisher_status = serializers.SerializerMethodField()
 
     class Meta:
         model = User
-        fields = ["id", "username", "email", "is_staff", "is_superuser", "email_verified"]
+        fields = [
+            "id", "username", "email", "is_staff", "is_superuser",
+            "email_verified", "publisher_status",
+        ]
 
     def get_email_verified(self, obj) -> bool:
         record = getattr(obj, "email_verification", None)
         return bool(record and record.is_current_for(obj))
+
+    def get_publisher_status(self, obj) -> str | None:
+        profile = getattr(obj, "publisher_profile", None)
+        return profile.status if profile else None
 
 
 def normalize_email(value: str) -> str:
@@ -285,6 +294,10 @@ class BookListSerializer(serializers.ModelSerializer):
     average_rating = serializers.SerializerMethodField()
     # True when the requesting user already owns the book (drives Buy vs Read).
     is_owned = serializers.SerializerMethodField()
+    # Only approved publishers are ever named in public (a suspended publisher's
+    # books are offline anyway, but owners can still see them in their library).
+    publisher_name = serializers.SerializerMethodField()
+    publisher_slug = serializers.SerializerMethodField()
 
     class Meta:
         model = Book
@@ -296,6 +309,8 @@ class BookListSerializer(serializers.ModelSerializer):
             "in_stock",
             "author",
             "author_name",
+            "publisher_name",
+            "publisher_slug",
             "description",
             "cover_image",
             "has_pdf",
@@ -308,6 +323,18 @@ class BookListSerializer(serializers.ModelSerializer):
             "average_rating",
             "is_owned",
         ]
+
+    def _live_publisher(self, obj):
+        p = obj.publisher if obj.publisher_id else None
+        return p if p is not None and p.is_approved else None
+
+    def get_publisher_name(self, obj) -> str | None:
+        p = self._live_publisher(obj)
+        return p.display_name if p else None
+
+    def get_publisher_slug(self, obj) -> str | None:
+        p = self._live_publisher(obj)
+        return p.slug if p else None
 
     def get_average_rating(self, obj) -> float | None:
         # When serializing many books, the view can pass a precomputed

@@ -9,7 +9,7 @@ import { Alert, btnPrimary, btnSecondary, input, label, Spinner } from "@/compon
 const today = () => new Date().toISOString().slice(0, 10);
 
 /** A labelled file input that shows whether the book already has that media. */
-function FileField({
+export function FileField({
   id,
   text,
   accept,

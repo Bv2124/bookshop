@@ -82,6 +82,17 @@ export default function BookDetailPage() {
         <div>
           <h1 className="text-2xl font-bold text-zinc-900 dark:text-zinc-100">{book.title}</h1>
           <p className="mt-1 text-zinc-500 dark:text-zinc-400">by {book.author_name}</p>
+          {book.publisher_slug && book.publisher_name && (
+            <p className="mt-0.5 text-sm text-zinc-500 dark:text-zinc-400">
+              Published by{" "}
+              <Link
+                href={`/publishers/${book.publisher_slug}`}
+                className="font-medium text-zinc-700 underline underline-offset-2 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-white"
+              >
+                {book.publisher_name}
+              </Link>
+            </p>
+          )}
 
           <div className="mt-2 flex items-center gap-3">
             <RatingStars value={book.average_rating} />

@@ -4,6 +4,8 @@ import Link from "next/link";
 
 // Policy pages Razorpay onboarding (and customers) expect to find.
 const LEGAL_LINKS = [
+  { href: "/publishers", label: "Publishers" },
+  { href: "/publisher/apply", label: "Sell on Vaasi" },
   { href: "/contact", label: "Contact" },
   { href: "/terms", label: "Terms" },
   { href: "/privacy", label: "Privacy" },

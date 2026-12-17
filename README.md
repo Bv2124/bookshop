@@ -470,6 +470,28 @@ is sent when a paid order settles.
 
 ---
 
+## Publishers (marketplace)
+
+Any verified member can apply at `/publisher/apply`. Flow:
+
+1. **Apply** - name, bio, payout details, accept terms. Status `pending`.
+2. **Admin approves** (Admin -> Publishers). Rejected applicants see the reason and can re-apply;
+   suspending a publisher takes their books offline (buyers keep what they bought).
+3. **Add books** - a new book is a private draft. *Submit* sends it to Admin -> Book review;
+   approval makes it live. Changing the price or uploading new content on a live book sends it
+   back to review (it goes offline meanwhile).
+4. **Sales** - buyers pay the platform through the normal checkout. Each sale writes a ledger
+   row (`EarningEntry`): gross, commission at that moment's rate, and the publisher's net.
+   Collection/bundle sales are split across books in proportion to their prices. A **full**
+   refund writes the negative twin; a partial refund does not touch earnings.
+5. **Payouts are manual.** Admin -> Publishers -> *Record payout* (superuser only): send the
+   money yourself by UPI/bank, then enter the transfer reference. It settles the whole
+   outstanding balance. A refund after a payout makes the next balance smaller (or negative).
+
+Notes: amounts exclude gateway fees (the platform absorbs them); no GST/TDS/KYC handling;
+`/api/admin/reports/publishers/?export=csv` and the publisher's own sales report export CSV.
+After deploying, run `python manage.py migrate` (migration `0009_publishers`).
+
 ## Data model
 
 - **Author** — name, bio.
@@ -516,6 +538,8 @@ dev-friendly. For production you **must** set a real `DJANGO_SECRET_KEY` and
 | `PAYMENTS_CURRENCY` | `INR` | ISO-4217 currency charged at checkout |
 | `PAYMENTS_BUSINESS_NAME` | `Vaasi` | Merchant name on the Razorpay modal |
 | `PAYMENTS_DEV_CHECKOUT` | auto | No-charge dev checkout; auto-on only when no keys set. Never `True` in prod |
+| `PLATFORM_COMMISSION_PERCENT` | `20` | Platform's cut of publisher sales (per-publisher override in admin) |
+| `PUBLISHER_COUNT_DEV_SALES` | = `DEBUG` | Whether no-charge dev checkouts create publisher earnings |
 | `DJANGO_THROTTLE_ANON/USER/AUTH/PAYMENTS` | `60/min` · `1000/hour` · `30/min` · `20/min` | DRF rate limits |
 | `DJANGO_LOG_LEVEL` | `INFO` | App log verbosity |
 | `DJANGO_LOG_DIR` | — | If set, also writes rotating `bookshop.log` files there |
