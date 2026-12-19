@@ -14,6 +14,8 @@ export interface Book {
   author_name?: string;
   description: string;
   cover_image: string | null;
+  /** ~400px-wide webp (≈5× smaller than cover_image): use for cards and lists. */
+  cover_thumb?: string | null;
   has_pdf: boolean;
   has_audio: boolean;
   has_video: boolean;
@@ -29,6 +31,150 @@ export interface Book {
   /** The marketplace publisher who sells this book (null = sold by Vaasi). */
   publisher_name?: string | null;
   publisher_slug?: string | null;
+  /** Detail endpoint only: true when a quiz exists for this book. */
+  has_quiz?: boolean;
+  /** True when the first pages are free for anyone (GET /api/books/{id}/sample/). */
+  has_sample?: boolean;
+  /** How many opening pages the free sample contains (0 = no sample). */
+  sample_pages?: number;
+  /** Store category (null = uncategorised). */
+  category?: BookCategory | null;
+  /** Number of reviews behind `average_rating`. */
+  review_count?: number;
+  /** Distinct readers who own the book (social proof; shown from 3 up). */
+  readers_count?: number;
+  /** True when the signed-in user has this book on their wishlist. */
+  in_wishlist?: boolean;
+  /** Detail endpoint only: published books related to this one. */
+  related_books?: Book[];
+  /** Detail endpoint only: external further-learning links. */
+  links?: BookLink[];
+}
+
+export interface BookCategory {
+  id: number;
+  name: string;
+  slug: string;
+}
+
+/** GET /categories/ — a category plus how many published books it holds. A
+ *  sub-category names its parent's slug; a top-level one has ``parent: null`` and a
+ *  count that includes its sub-categories' books. */
+export interface Category extends BookCategory {
+  /** Parent category slug, null for a top-level category. */
+  parent?: string | null;
+  book_count: number;
+}
+
+export type BookLinkKind = "article" | "video" | "course" | "book" | "tool";
+
+export interface BookLink {
+  id: number;
+  title: string;
+  url: string;
+  kind: BookLinkKind;
+  description: string;
+}
+
+export interface QuizChoice {
+  id: number;
+  text: string;
+}
+
+export interface QuizQuestion {
+  id: number;
+  text: string;
+  position: number;
+  choices: QuizChoice[];
+}
+
+export interface Quiz {
+  id: number;
+  title: string;
+  description: string;
+  pass_percent: number;
+  question_count: number;
+  attempts: number;
+  best_percent: number | null;
+  passed: boolean;
+  questions: QuizQuestion[];
+}
+
+export interface QuizQuestionResult {
+  question_id: number;
+  chosen_choice_id: number | null;
+  correct_choice_id: number;
+  correct: boolean;
+  explanation: string;
+}
+
+export interface QuizResult {
+  attempt_id: number;
+  score: number;
+  total: number;
+  percent: number;
+  passed: boolean;
+  pass_percent: number;
+  best_percent: number;
+  results: QuizQuestionResult[];
+  /** Set once the quiz has been passed (null before). */
+  certificate_code?: string | null;
+}
+
+/** GET /books/{id}/certificate/ and the public GET /certificates/{code}/. */
+export interface Certificate {
+  code: string;
+  holder_name: string;
+  book_title: string;
+  author: string;
+  score: number;
+  issued_at: string;
+  /** Site path of the public verification page, e.g. "/certificates/ABC123". */
+  verify_url_path: string;
+}
+
+/** GET /me/streak/. */
+export interface Streak {
+  current_streak: number;
+  longest_streak: number;
+  active_days_last_30: number;
+  today_active: boolean;
+  /** Seven flags, oldest first, the last one being today. */
+  last_7: boolean[];
+}
+
+/** GET /auth/config/ — `google_client_id` is null when Google sign-in is off. */
+export interface AuthConfig {
+  google_client_id: string | null;
+}
+
+/** GET /admin/analytics/funnel/. */
+export interface FunnelReport {
+  days: number;
+  since: string;
+  events: { name: string; count: number; unique_users: number; unique_visitors: number }[];
+  funnel: {
+    name: string;
+    visitors: number;
+    rate_from_previous: number | null;
+    rate_from_first: number | null;
+  }[];
+  top_viewed_books: { book_id: number; title: string; views: number }[];
+  client_errors: number;
+}
+
+/** GET /sitemap-data/ (server side only). */
+export interface SitemapData {
+  books: { id: number; updated_at: string }[];
+  collections: { slug: string; updated_at: string }[];
+  publishers: { slug: string }[];
+}
+
+/** POST /wishlist/ reply. */
+export interface WishlistResult {
+  book: number;
+  in_wishlist: boolean;
+  created_at: string;
 }
 
 export interface Author {
@@ -83,6 +229,8 @@ export interface User {
   email_verified: boolean;
   /** Marketplace seller application state; null = never applied. */
   publisher_status?: PublisherStatus | null;
+  /** Opted in to product/offer emails (PATCH /auth/me/). */
+  marketing_opt_in?: boolean;
 }
 
 export interface Progress {
@@ -102,6 +250,8 @@ export interface LibraryEntry {
   progress: Progress | null;
   purchased_at: string;
   source: LibrarySource;
+  /** When the reader last opened it (null = never opened). */
+  last_opened_at?: string | null;
 }
 
 export interface Bookmark {
@@ -161,6 +311,10 @@ export interface Payment {
   gateway_payment_id: string;
   status: "created" | "paid" | "failed" | "refunded";
   created_at: string;
+  /** Promo code used on this order, "" when none. */
+  promo_code?: string;
+  /** Rupee amount taken off by the promo code, e.g. "40.00" ("0.00" when none). */
+  discount_amount?: string;
 }
 
 /**
@@ -187,6 +341,31 @@ export interface CheckoutSession {
   key_id?: string;
   name?: string;
   prefill?: { name: string; email: string };
+  /** Present only when a promo code was applied. */
+  promo_code?: string;
+  discount_display?: string;
+  original_display?: string;
+}
+
+/** Why POST /promo/validate/ refused a code (and the `promo_<reason>` checkout codes). */
+export type PromoReason =
+  | "invalid"
+  | "not_started"
+  | "expired"
+  | "used_up"
+  | "not_applicable"
+  | "already_used"
+  | "min_amount";
+
+/** POST /promo/validate/ — 200 body. All amounts are decimal-rupee strings. */
+export interface PromoValidation {
+  valid: true;
+  code: string;
+  description: string;
+  discount: string;
+  original: string;
+  final: string;
+  currency: string;
 }
 
 /** GET /payments/config/ — which checkout flow the server will run. */
@@ -223,6 +402,37 @@ export interface AdminUser {
   purchase_count: number;
   /** Whether the CURRENT email address has been confirmed by code. */
   email_verified: boolean;
+}
+
+export type SystemCheckStatus = "ok" | "warn" | "error";
+
+export interface SystemCheck {
+  id: string;
+  label: string;
+  status: SystemCheckStatus;
+  detail: string;
+  /** What to change (an environment variable, usually). Empty when nothing is wrong. */
+  fix: string;
+}
+
+/** Admin "System setup" health check. Secrets are never included, only whether they're set. */
+export interface SystemStatus {
+  checks: SystemCheck[];
+  email: {
+    mode: "smtp" | "console";
+    host: string;
+    port: number | null;
+    use_tls: boolean;
+    use_ssl: boolean;
+    user: string;
+    has_password: boolean;
+    from_address: string;
+    async_send: boolean;
+  };
+  site_url: string;
+  debug: boolean;
+  can_email_anyone: boolean;
+  own_email: string;
 }
 
 export interface AdminStats {
@@ -314,6 +524,7 @@ export interface PublisherBook {
   published: string;
   description: string;
   cover_image: string | null;
+  cover_thumb?: string | null;
   has_pdf: boolean;
   has_audio: boolean;
   has_video: boolean;
@@ -412,6 +623,7 @@ export interface BookSubmission {
   price: string;
   description: string;
   cover_image: string | null;
+  cover_thumb?: string | null;
   has_pdf: boolean;
   has_audio: boolean;
   has_video: boolean;

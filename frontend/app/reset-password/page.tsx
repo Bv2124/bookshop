@@ -7,6 +7,7 @@ import { confirmPasswordReset } from "@/lib/api";
 import { serverMessage } from "@/lib/errors";
 import Container from "@/components/Container";
 import { Alert, btnPrimary, card, input, label, muted, Spinner } from "@/components/ui";
+import PasswordInput from "@/components/PasswordInput";
 
 // Mirrors Django's AUTH_PASSWORD_VALIDATORS so users see the rules up front.
 const PASSWORD_RULES =
@@ -102,9 +103,8 @@ function ResetForm() {
             <label className={label} htmlFor="password">
               New password
             </label>
-            <input
+            <PasswordInput
               id="password"
-              type="password"
               className={input}
               value={password}
               onChange={(e) => setPassword(e.target.value)}

@@ -205,6 +205,7 @@ def record_payout(publisher: Publisher, *, reference: str, note: str, by) -> Pay
         f"({settings.PAYMENTS_CURRENCY}). Reference: {payout.reference}.\n\n"
         f"It covers {len(pending)} ledger entr(ies); see Earnings in your "
         f"publisher dashboard for the breakdown.\n",
+        cta=("View earnings", "/publisher/earnings"),
     )
     return payout
 
@@ -226,6 +227,7 @@ def approve_publisher(publisher: Publisher) -> Publisher:
         f"Hi {publisher.user.username},\n\nYour publisher account "
         f"\"{publisher.display_name}\" is approved. You can now add books from your "
         f"publisher dashboard; each book is reviewed before it goes live.\n",
+        cta=("Open publisher studio", "/publisher"),
     )
     return publisher
 
@@ -247,6 +249,7 @@ def reject_publisher(publisher: Publisher, reason: str) -> Publisher:
         f"Hi {publisher.user.username},\n\nWe couldn't approve your publisher "
         f"application yet.\n\nReason: {publisher.status_note}\n\nYou can update your "
         f"details and apply again from your account.\n",
+        cta=("Update your application", "/account"),
     )
     return publisher
 
@@ -268,6 +271,7 @@ def suspend_publisher(publisher: Publisher, reason: str) -> Publisher:
         f"Hi {publisher.user.username},\n\nYour publisher account has been "
         f"suspended and your books are hidden from the store.\n\nReason: "
         f"{publisher.status_note}\n\nContact support if you think this is a mistake.\n",
+        cta=("Contact support", "/contact"),
     )
     return publisher
 
@@ -320,6 +324,7 @@ def approve_book(book: Book) -> Book:
             f"\"{book.title}\" is live on Vaasi",
             f"Hi {book.publisher.user.username},\n\nYour book \"{book.title}\" was "
             f"approved and is now in the store.\n",
+            cta=("View in the store", f"/books/{book.pk}"),
         )
     return book
 
@@ -342,6 +347,7 @@ def reject_book(book: Book, note: str) -> Book:
             f"Hi {book.publisher.user.username},\n\nWe couldn't approve \"{book.title}\" "
             f"yet.\n\nFeedback: {book.review_note}\n\nEdit the book and submit it "
             f"again from your publisher dashboard.\n",
+            cta=("Edit your book", "/publisher/books"),
         )
     return book
 

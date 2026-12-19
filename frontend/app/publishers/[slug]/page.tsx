@@ -1,87 +1,42 @@
-"use client";
-
-import { useEffect, useState } from "react";
-import Link from "next/link";
-import { notFound, useParams } from "next/navigation";
-import { getPublisher, isNotFound } from "@/lib/api";
-import { friendlyError } from "@/lib/errors";
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import { serverGet } from "@/lib/server/api";
+import { SITE_URL } from "@/lib/site";
+import { truncateText } from "@/lib/format";
+import { absoluteUrl } from "@/lib/seo";
 import type { PublisherPublic } from "@/lib/types";
-import Container from "@/components/Container";
-import ShelfCard from "@/components/ShelfCard";
-import PublisherLogo from "@/components/publisher/PublisherLogo";
-import { Alert, btnSecondary, muted, PageLoader } from "@/components/ui";
+import PublisherClient from "./PublisherClient";
 
-export default function PublisherProfilePage() {
-  const { slug } = useParams<{ slug: string }>();
-  const [publisher, setPublisher] = useState<PublisherPublic | null>(null);
-  const [missing, setMissing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+type Props = { params: Promise<{ slug: string }> };
 
-  useEffect(() => {
-    getPublisher(slug)
-      .then(setPublisher)
-      .catch((err) =>
-        isNotFound(err) ? setMissing(true) : setError(friendlyError(err, "Couldn't load this publisher."))
-      );
-  }, [slug]);
+const fetchPublisher = (slug: string) =>
+  serverGet<PublisherPublic>(`/publishers/${encodeURIComponent(slug)}/`, 60);
 
-  if (missing) notFound();
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const { slug } = await params;
+  const res = await fetchPublisher(slug);
+  // Throwing here (before anything streams) is what makes the HTTP status a real 404
+  // even with a root loading.tsx; the page body calls notFound() again for safety.
+  if (!res.ok && res.status === 404) notFound();
+  if (!res.ok) return { title: "Publisher | Vaasi", alternates: { canonical: `/publishers/${slug}` } };
+  const p = res.data;
+  const title = `${p.display_name} — publisher | Vaasi`;
+  const description =
+    truncateText(p.bio, 155) || `Books from ${p.display_name} on Vaasi — ${p.book_count} to read, listen to or watch.`;
+  const image = absoluteUrl(p.logo, SITE_URL);
+  const url = `/publishers/${p.slug}`;
+  return {
+    title,
+    description,
+    alternates: { canonical: url },
+    openGraph: { title, description, url, type: "website", siteName: "Vaasi", ...(image ? { images: [{ url: image, alt: p.display_name }] } : {}) },
+    twitter: { card: image ? "summary_large_image" : "summary", title, description, ...(image ? { images: [image] } : {}) },
+  };
+}
 
-  if (error)
-    return (
-      <Container className="space-y-4">
-        <Alert>{error}</Alert>
-        <Link href="/publishers" className={btnSecondary}>← All publishers</Link>
-      </Container>
-    );
-  if (!publisher)
-    return (
-      <Container>
-        <PageLoader />
-      </Container>
-    );
-
-  const safeSite = /^https?:\/\//i.test(publisher.website) ? publisher.website : "";
-
-  return (
-    <Container className="space-y-8">
-      <Link href="/publishers" className={`text-sm ${muted} hover:underline`}>← All publishers</Link>
-
-      <header className="flex flex-col gap-5 sm:flex-row sm:items-start">
-        <PublisherLogo src={publisher.logo} name={publisher.display_name} className="h-24 w-24 shrink-0 rounded-xl text-4xl" />
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">{publisher.display_name}</h1>
-          <p className={`mt-1 text-sm ${muted}`}>
-            {publisher.book_count} {publisher.book_count === 1 ? "book" : "books"} on Vaasi
-            {safeSite && (
-              <>
-                {" · "}
-                <a href={safeSite} target="_blank" rel="noopener noreferrer nofollow" className="underline underline-offset-2">
-                  Website
-                </a>
-              </>
-            )}
-          </p>
-          {publisher.bio && (
-            <p className="mt-3 max-w-2xl whitespace-pre-line text-zinc-700 dark:text-zinc-300">{publisher.bio}</p>
-          )}
-        </div>
-      </header>
-
-      <section aria-labelledby="pub-books">
-        <h2 id="pub-books" className="mb-4 text-xl font-bold text-zinc-900 dark:text-zinc-100">Books</h2>
-        {publisher.books.length === 0 ? (
-          <p className={`text-sm ${muted}`}>No books are live right now.</p>
-        ) : (
-          <div className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 md:grid-cols-4">
-            {publisher.books.map((b) => (
-              <div key={b.id} className="flex [&>a]:w-full">
-                <ShelfCard book={b} />
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-    </Container>
-  );
+export default async function PublisherPage({ params }: Props) {
+  const { slug } = await params;
+  const res = await fetchPublisher(slug);
+  if (!res.ok && res.status === 404) notFound();
+  return <PublisherClient slug={slug} initialPublisher={res.ok ? res.data : undefined} />;
 }

@@ -24,6 +24,10 @@ function CoverStack({ collection }: { collection: Collection }) {
           key={i}
           src={src}
           alt=""
+          loading="lazy"
+          decoding="async"
+          width={150}
+          height={200}
           className="h-[88%] w-1/4 rounded-t-md object-cover shadow-md ring-1 ring-black/5 dark:ring-white/10"
           style={{ transform: `translateY(${i === 1 ? "-8px" : "0"})` }}
         />

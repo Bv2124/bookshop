@@ -102,7 +102,7 @@ export default function AdminSubmissionsPage() {
         <ul className="space-y-4">
           {items.map((b) => (
             <li key={b.id} className={`${card} flex flex-col gap-4 p-4 sm:flex-row`}>
-              <BookCover src={b.cover_image} title={b.title} className="h-36 w-28 shrink-0 rounded-md" />
+              <BookCover src={b.cover_thumb ?? b.cover_image} title={b.title} className="h-36 w-28 shrink-0 rounded-md" />
               <div className="min-w-0 flex-1 space-y-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">{b.title}</h2>

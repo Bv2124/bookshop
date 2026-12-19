@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { deleteBook, listBooks, updateBook } from "@/lib/api";
+import { friendlyError } from "@/lib/errors";
 import type { Book } from "@/lib/types";
 import { formatPrice } from "@/lib/format";
 import { youtubeThumb } from "@/lib/youtube";
@@ -50,14 +51,19 @@ export default function AdminBooksPage() {
   }, [load, search]);
 
   async function togglePublished(book: Book) {
+    const next = !book.is_published;
+    const setFlag = (value: boolean) =>
+      setBooks((prev) => prev.map((b) => (b.id === book.id ? { ...b, is_published: value } : b)));
+    // Optimistic: flip the badge now, put it back if the server refuses.
     setBusyId(book.id);
+    setError(null);
+    setFlag(next);
     try {
-      await updateBook(book.id, { is_published: !book.is_published });
-      setBooks((prev) =>
-        prev.map((b) => (b.id === book.id ? { ...b, is_published: !b.is_published } : b))
-      );
-    } catch {
-      setError("Couldn't update that book.");
+      const saved = await updateBook(book.id, { is_published: next });
+      setBooks((prev) => prev.map((b) => (b.id === book.id ? saved : b)));
+    } catch (err) {
+      setFlag(book.is_published);
+      setError(friendlyError(err, "Couldn't update that book."));
     } finally {
       setBusyId(null);
     }
@@ -106,7 +112,7 @@ export default function AdminBooksPage() {
         {loading ? (
           <PageLoader />
         ) : books.length === 0 ? (
-          <p className="py-16 text-center text-sm text-zinc-400">No books found.</p>
+          <p className="py-16 text-center text-sm text-zinc-500 dark:text-zinc-400">No books found.</p>
         ) : (
           <table className="w-full text-sm">
             <thead className="border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 text-left text-xs uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
@@ -120,7 +126,7 @@ export default function AdminBooksPage() {
             </thead>
             <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
               {books.map((book) => {
-                const thumb = book.cover_image || youtubeThumb(book.video_url);
+                const thumb = book.cover_thumb ?? book.cover_image ?? youtubeThumb(book.video_url);
                 return (
                   <tr key={book.id} className="hover:bg-zinc-50/60 dark:hover:bg-zinc-800/40">
                     <td className="px-4 py-3">

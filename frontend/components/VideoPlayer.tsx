@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
-import { getBook } from "@/lib/api";
+import { getBook, paths } from "@/lib/api";
+import { useApiData } from "@/lib/useApiData";
+import { track } from "@/lib/analytics";
 import { useMediaSrc } from "@/lib/useMediaSrc";
 import type { Book } from "@/lib/types";
 import { useMediaProgress } from "@/lib/useMediaProgress";
@@ -14,9 +16,11 @@ export default function VideoPlayer({ bookId }: { bookId: number }) {
     bookId,
     field: "video_position",
   });
-  const [book, setBook] = useState<Book | null>(null);
-  const [ready, setReady] = useState(false);
+  // Cached by the book page, so this is usually instant and costs no request.
+  const { data: book, loading } = useApiData<Book>(paths.book(bookId), () => getBook(bookId));
+  const ready = !loading;
   const [error, setError] = useState<string | null>(null);
+  const started = useRef(false);
 
   // YouTube links play in an embedded iframe; external (CDN) videos play
   // directly; uploaded/private videos stream through the ticketed endpoint.
@@ -26,20 +30,17 @@ export default function VideoPlayer({ bookId }: { bookId: number }) {
   const ytEmbed = youtubeEmbedUrl(book?.video_url);
   const isExternal = Boolean(book?.video_url);
   // Only mint a ticket for uploaded files — an external URL needs no credential.
-  // Gated on `ready` so we don't request one before we know which case this is.
-  const { src: ticketedSrc, error: srcError } = useMediaSrc(
-    bookId,
-    "video",
-    ready && !isExternal
-  );
+  // The ticket request starts at once, in parallel with the book metadata (an
+  // external link switches it off the moment the book arrives), instead of
+  // waiting for the metadata first. A saved offline copy is preferred.
+  const {
+    src: ticketedSrc,
+    error: ticketError,
+    local,
+    fallbackToNetwork,
+  } = useMediaSrc(bookId, "video", !isExternal);
   const src = isExternal ? book?.video_url : ticketedSrc;
-
-  useEffect(() => {
-    getBook(bookId)
-      .then(setBook)
-      .catch(() => {})
-      .finally(() => setReady(true));
-  }, [bookId]);
+  const srcError = isExternal ? null : ticketError;
 
   return (
     <div className="mx-auto max-w-4xl px-4 py-6">
@@ -76,11 +77,26 @@ export default function VideoPlayer({ bookId }: { bookId: number }) {
               mediaProps.onLoadedMetadata(e);
             }}
             onCanPlay={() => setError(null)}
-            onError={() =>
+            onPlaying={() => {
+              setError(null);
+              if (!started.current) {
+                started.current = true;
+                track("watch_start", { book: bookId, offline: local });
+              }
+            }}
+            onError={(e) => {
+              // A broken offline copy (evicted, corrupt): stream it instead.
+              if (local) {
+                fallbackToNetwork();
+                return;
+              }
+              // MediaError.code: 1 aborted, 2 network, 3 decode, 4 source not supported.
+              const code = e.currentTarget.error?.code;
+              console.error("Video failed to load", e.currentTarget.currentSrc, e.currentTarget.error);
               setError(
-                "Could not load video. Make sure you own this book and a video was uploaded in a web-friendly format (MP4/H.264)."
-              )
-            }
+                `Could not load video${code ? ` (media error ${code})` : ""}. Make sure you own this book and a video was uploaded in a web-friendly format (MP4/H.264).`
+              );
+            }}
           >
             <track kind="captions" />
           </video>

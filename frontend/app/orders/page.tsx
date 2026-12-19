@@ -3,15 +3,18 @@
 // Order history ("receipts"): every payment attempt for the signed-in user,
 // newest first, with the gateway order id support will ask for.
 
-import { useEffect, useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
-import { getPayments } from "@/lib/api";
+import { getPayments, paths } from "@/lib/api";
+import { useApiData } from "@/lib/useApiData";
 import { friendlyError } from "@/lib/errors";
 import type { Payment } from "@/lib/types";
 import { formatPrice } from "@/lib/format";
 import ProtectedRoute from "@/components/ProtectedRoute";
 import Container from "@/components/Container";
-import { Alert, Badge, btnPrimary, card, muted, PageLoader } from "@/components/ui";
+import Pagination from "@/components/Pagination";
+import { RowsSkeleton } from "@/components/Skeletons";
+import { Badge, btnPrimary, card, LoadError, muted } from "@/components/ui";
 
 const STATUS: Record<Payment["status"], { label: string; tone: "green" | "red" | "zinc" }> = {
   paid: { label: "Paid", tone: "green" },
@@ -34,29 +37,31 @@ function resumeHref(p: Payment): string | null {
 const dateFmt = new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short" });
 
 function OrderList() {
-  const [payments, setPayments] = useState<Payment[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const { data, error, loading, stale, reload } = useApiData(
+    paths.payments({ page }),
+    () => getPayments({ page }),
+    { keepPrevious: true }
+  );
+  // Sort client-side so the order never depends on the API's default.
+  const payments = useMemo(
+    () =>
+      [...(data?.results ?? [])].sort(
+        (a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)
+      ),
+    [data]
+  );
   // Fixed at mount so rendering stays pure; only used to age pending orders.
   const [now] = useState(() => Date.now());
 
-  useEffect(() => {
-    getPayments()
-      // Sort client-side so the order never depends on the API's default.
-      .then((rows) =>
-        setPayments(
-          [...rows].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
-        )
-      )
-      .catch((err) => setError(friendlyError(err, "Couldn't load your orders. Please try again.")))
-      .finally(() => setLoading(false));
-  }, []);
-
-  if (loading)
+  if (loading) return <RowsSkeleton count={4} rowClassName="h-20" />;
+  if (error)
     return (
-      <PageLoader label="Loading your orders…" />
+      <LoadError
+        message={friendlyError(error, "Couldn't load your orders. Please try again.")}
+        onRetry={reload}
+      />
     );
-  if (error) return <Alert>{error}</Alert>;
   if (payments.length === 0)
     return (
       <div className={`${card} p-10 text-center`}>
@@ -68,7 +73,8 @@ function OrderList() {
     );
 
   return (
-    <ul className="space-y-3">
+    <>
+    <ul className={`space-y-3 transition-opacity ${stale ? "opacity-60" : ""}`} aria-busy={stale}>
       {payments.map((p) => {
         const isTest = p.gateway === "dev";
         const stale =
@@ -89,6 +95,12 @@ function OrderList() {
                 {p.gateway === "free" && " · Free"}
                 {isTest && " · Test — no money was charged"}
               </p>
+              {p.promo_code && Number(p.discount_amount) > 0 && (
+                <p className="text-sm text-emerald-700 dark:text-emerald-400">
+                  <span aria-hidden="true">🏷️</span> Code <span className="font-medium">{p.promo_code}</span> saved{" "}
+                  {formatPrice(p.discount_amount)}
+                </p>
+              )}
               {p.gateway_order_id && (
                 <p className={`mt-1 break-all font-mono text-xs ${muted}`}>
                   <span className="sr-only">Order id: </span>
@@ -100,6 +112,11 @@ function OrderList() {
               <span className="font-semibold text-zinc-900 dark:text-zinc-100">
                 {formatPrice(p.amount)}
               </span>
+              {p.promo_code && Number(p.discount_amount) > 0 && (
+                <span className={`text-xs line-through ${muted}`}>
+                  {formatPrice(Number(p.amount) + Number(p.discount_amount))}
+                </span>
+              )}
               <Badge tone={status.tone}>{status.label}</Badge>
               {resume && (
                 <Link href={resume} className="text-sm font-medium text-zinc-900 underline dark:text-zinc-100">
@@ -111,6 +128,10 @@ function OrderList() {
         );
       })}
     </ul>
+    <div className="mt-4">
+      <Pagination count={data?.count ?? 0} page={page} onPageChange={setPage} />
+    </div>
+    </>
   );
 }
 

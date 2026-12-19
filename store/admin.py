@@ -1,10 +1,15 @@
 from django.contrib import admin
+from django.db.models import Count, Q
 
 from .models import (
     Annotation,
+    AnalyticsEvent,
     Author,
     Book,
+    BookLink,
     Bookmark,
+    Category,
+    Certificate,
     Collection,
     CollectionItem,
     CollectionPurchase,
@@ -13,10 +18,18 @@ from .models import (
     EmailVerification,
     Payment,
     Payout,
+    PromoCode,
+    PromoRedemption,
     Publisher,
     Purchase,
+    Quiz,
+    QuizChoice,
+    QuizQuestion,
+    ReadingActivity,
     ReadingProgress,
     Review,
+    UserProfile,
+    WishlistItem,
 )
 
 
@@ -81,33 +94,69 @@ class CollectionPurchaseAdmin(admin.ModelAdmin):
     autocomplete_fields = ["user", "collection"]
 
 
+@admin.register(Category)
+class CategoryAdmin(admin.ModelAdmin):
+    list_display = ["name", "parent", "slug", "sort_order", "published_books"]
+    list_editable = ["sort_order"]
+    list_filter = ["parent"]
+    search_fields = ["name", "slug"]
+    prepopulated_fields = {"slug": ("name",)}
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "parent":
+            # Only top-level categories can be parents (two levels at most).
+            kwargs["queryset"] = Category.objects.filter(parent__isnull=True)
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related("parent").annotate(
+            _published=Count("books", filter=Q(books__is_published=True))
+        )
+
+    @admin.display(description="Published books", ordering="_published")
+    def published_books(self, obj):
+        return obj._published
+
+
 @admin.register(Author)
 class AuthorAdmin(admin.ModelAdmin):
     list_display = ["name"]
     search_fields = ["name"]
 
 
+class BookLinkInline(admin.TabularInline):
+    model = BookLink
+    extra = 1
+
+
 @admin.register(Book)
 class BookAdmin(admin.ModelAdmin):
+    inlines = [BookLinkInline]
+    filter_horizontal = ["related_books"]
     list_display = [
         "title",
         "author",
+        "category",
         "price",
         "is_published",
         "has_pdf",
         "has_audio",
         "has_video",
     ]
-    list_filter = ["is_published", "in_stock", "author"]
+    list_filter = ["is_published", "in_stock", "category", "author"]
     list_editable = ["price", "is_published"]
     search_fields = ["title", "author__name"]
     autocomplete_fields = ["author"]
     fieldsets = (
         ("Catalogue", {
             "fields": (
-                "title", "author", "description", "price", "in_stock",
-                "published", "is_published",
+                "title", "author", "category", "description", "price", "in_stock",
+                "published", "is_published", "sample_pages",
             )
+        }),
+        ("Keep learning", {
+            "fields": ("related_books",),
+            "description": "Books readers are pointed to next. External links are added below.",
         }),
         ("Media (upload here)", {
             "fields": (
@@ -115,7 +164,8 @@ class BookAdmin(admin.ModelAdmin):
                 "audio_duration", "video_duration", "page_count",
             ),
             "description": (
-                "Cover images are public. PDFs, audiobooks, and videos are stored "
+                "'Sample pages' is how many opening pages anyone can read free "
+                "(0 = no sample; never the whole book). Cover images are public. PDFs, audiobooks, and videos are stored "
                 "privately and only streamed to users who have purchased the book. "
                 "For video you can either upload a file OR paste an external "
                 "(CDN) URL in 'video url'."
@@ -151,7 +201,7 @@ class PaymentAdmin(admin.ModelAdmin):
     can investigate without risk of corrupting the record."""
 
     list_display = [
-        "id", "user", "kind", "amount", "currency",
+        "id", "user", "kind", "amount", "promo_code", "currency",
         "status", "gateway", "created_at",
     ]
     list_filter = ["status", "gateway", "kind", "currency", "created_at"]
@@ -165,6 +215,7 @@ class PaymentAdmin(admin.ModelAdmin):
         "user", "kind", "book", "collection", "amount", "currency", "gateway",
         "gateway_order_id", "gateway_payment_id", "gateway_signature",
         "status", "error_message", "created_at", "updated_at",
+        "promo", "promo_code", "discount_amount", "reminder_sent_at",
     ]
 
     def has_add_permission(self, request):
@@ -217,3 +268,111 @@ class EmailVerificationAdmin(admin.ModelAdmin):
 
 admin.site.register(Bookmark)
 admin.site.register(Annotation)
+
+
+class QuizChoiceInline(admin.TabularInline):
+    model = QuizChoice
+    extra = 4
+
+
+@admin.register(QuizQuestion)
+class QuizQuestionAdmin(admin.ModelAdmin):
+    list_display = ["text", "quiz", "position"]
+    list_filter = ["quiz"]
+    inlines = [QuizChoiceInline]
+
+
+class QuizQuestionInline(admin.TabularInline):
+    model = QuizQuestion
+    extra = 0
+    show_change_link = True  # open a question to edit its choices
+
+
+@admin.register(Quiz)
+class QuizAdmin(admin.ModelAdmin):
+    list_display = ["__str__", "book", "pass_percent"]
+    autocomplete_fields = ["book"]
+    inlines = [QuizQuestionInline]
+
+
+@admin.register(WishlistItem)
+class WishlistItemAdmin(admin.ModelAdmin):
+    list_display = ["user", "book", "created_at"]
+    search_fields = ["user__username", "book__title"]
+    autocomplete_fields = ["user", "book"]
+
+
+class PromoRedemptionInline(admin.TabularInline):
+    model = PromoRedemption
+    extra = 0
+    can_delete = False
+    readonly_fields = ["user", "payment", "amount_discounted", "created_at"]
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(PromoCode)
+class PromoCodeAdmin(admin.ModelAdmin):
+    list_display = [
+        "code", "discount", "active", "valid_from", "valid_until",
+        "redemption_count", "max_redemptions", "per_user_limit", "applies_to",
+    ]
+    list_filter = ["active", "applies_to"]
+    list_editable = ["active"]
+    search_fields = ["code"]
+    autocomplete_fields = ["book", "collection"]
+    inlines = [PromoRedemptionInline]
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).annotate(_used=Count("redemptions"))
+
+    @admin.display(description="Discount")
+    def discount(self, obj):
+        return obj.description
+
+    @admin.display(description="Used", ordering="_used")
+    def redemption_count(self, obj):
+        return obj._used
+
+
+@admin.register(PromoRedemption)
+class PromoRedemptionAdmin(_ReadOnlyLedger):
+    list_display = ["promo", "user", "payment", "amount_discounted", "created_at"]
+    search_fields = ["promo__code", "user__username"]
+
+
+@admin.register(Certificate)
+class CertificateAdmin(admin.ModelAdmin):
+    list_display = ["code", "user", "book", "score", "created_at"]
+    search_fields = ["code", "user__username", "book__title"]
+    readonly_fields = ["code", "user", "book", "attempt", "score", "created_at"]
+
+    def has_add_permission(self, request):
+        return False  # only earned by passing the quiz
+
+
+@admin.register(ReadingActivity)
+class ReadingActivityAdmin(admin.ModelAdmin):
+    list_display = ["user", "date", "events"]
+    list_filter = ["date"]
+    search_fields = ["user__username"]
+
+
+@admin.register(AnalyticsEvent)
+class AnalyticsEventAdmin(admin.ModelAdmin):
+    list_display = ["name", "user", "path", "created_at"]
+    list_filter = ["name", "created_at"]
+    search_fields = ["path", "session"]
+    readonly_fields = ["name", "user", "session", "props", "path", "created_at"]
+
+    def has_add_permission(self, request):
+        return False
+
+
+@admin.register(UserProfile)
+class UserProfileAdmin(admin.ModelAdmin):
+    list_display = ["user", "marketing_opt_in", "last_engagement_email_at"]
+    list_filter = ["marketing_opt_in"]
+    search_fields = ["user__username", "user__email"]
+    autocomplete_fields = ["user"]

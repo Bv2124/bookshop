@@ -436,7 +436,7 @@ class OwnedContentVisibilityTests(AuditBase):
         self.assertEqual(self.client.get(f"/api/books/{self.book.id}/").status_code, status.HTTP_200_OK)
         r = self.client.put(f"/api/books/{self.book.id}/progress/", {"last_page": 2}, format="json")
         self.assertEqual(r.status_code, status.HTTP_200_OK)
-        self.assertIn(self.book.id, [e["book"]["id"] for e in self.client.get("/api/library/").data])
+        self.assertIn(self.book.id, [e["book"]["id"] for e in self.client.get("/api/library/").data["results"]])
 
     def test_an_owner_keeps_access_to_a_collection_that_is_later_unpublished(self):
         """[UX-2]"""
@@ -457,7 +457,7 @@ class OwnedContentVisibilityTests(AuditBase):
         CollectionItem.objects.create(collection=shelf, book=self.book)
         self.auth(self.alice)
         self.assertTrue(self.client.get(f"/api/books/{self.book.id}/").data["is_owned"])
-        self.assertIn(self.book.id, [e["book"]["id"] for e in self.client.get("/api/library/").data])
+        self.assertIn(self.book.id, [e["book"]["id"] for e in self.client.get("/api/library/").data["results"]])
 
 
 class TokenLifetimeTests(AuditBase):

@@ -8,13 +8,21 @@ services:
     runtime: python
     plan: free
     buildCommand: "bash build.sh"   # 'bash' (not ./) so no +x bit is required
-    startCommand: "gunicorn bookshop.wsgi --bind 0.0.0.0:$PORT --workers 2 --timeout 120"
-    healthCheckPath: /api/books/
+    # gthread: 2 processes x 8 threads. Streaming a PDF/audio range ties up a
+    # worker for the whole transfer, so plain sync workers starve under a handful
+    # of readers; threads let one worker serve many slow connections.
+    startCommand: "gunicorn bookshop.wsgi --bind 0.0.0.0:$PORT --workers 2 --worker-class gthread --threads 8 --timeout 120"
+    healthCheckPath: /healthz/        # no auth, no DB, no throttle (?db=1 also checks the database)
     envVars:
       - key: PYTHON_VERSION
         value: "3.12.7"
       - key: DJANGO_DEBUG
         value: "False"
+      # Demo catalogue seeding (build.sh). "1" fills an empty store with sample
+      # books, covers and collections on EVERY deploy. Switch to "0" once real
+      # content is live so a deploy never touches your catalogue/covers.
+      - key: SEED_DEMO
+        value: "1"
       - key: DJANGO_SECRET_KEY
         generateValue: true          # Render generates a strong secret
       - key: DATABASE_URL
@@ -45,6 +53,26 @@ services:
         sync: false
       - key: DJANGO_DEFAULT_FROM_EMAIL
         sync: false                  # e.g. no-reply@yourdomain.com
+      # --- Error reporting (optional) ---------------------------------------
+      - key: SENTRY_DSN
+        sync: false                  # leave blank to disable
+      # --- Object storage (optional but REQUIRED for durable uploads) -------
+      # Render's free disk is wiped on every deploy. Point at S3 / Cloudflare R2
+      # to keep covers, PDFs, audio and video. See DEPLOY.md "Object storage".
+      - key: AWS_STORAGE_BUCKET_NAME
+        sync: false
+      - key: AWS_S3_ENDPOINT_URL
+        sync: false                  # R2 only: https://<account>.r2.cloudflarestorage.com
+      - key: AWS_S3_REGION_NAME
+        sync: false
+      - key: AWS_S3_CUSTOM_DOMAIN
+        sync: false                  # public domain for covers, e.g. cdn.example.com
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: AWS_PROTECTED_BUCKET_NAME
+        sync: false                  # optional private bucket; else a protected/ prefix
       # One reverse proxy (Render) sits in front, so IP throttles read the right hop.
       - key: DJANGO_NUM_PROXIES
         value: "1"
@@ -60,3 +88,24 @@ services:
       # Belt and braces: never allow the no-charge developer checkout here.
       - key: PAYMENTS_DEV_CHECKOUT
         value: "False"
+      # --- Engagement emails / analytics (optional) -------------------------
+      - key: API_PUBLIC_URL
+        sync: false                  # e.g. https://your-api.onrender.com (unsubscribe links point here)
+      - key: SITE_URL
+        sync: false                  # e.g. https://your-app.vercel.app (book links in emails)
+      - key: GOOGLE_CLIENT_ID
+        sync: false                  # optional: enables "Sign in with Google"
+
+  # Example cron job for reminder / new-release emails (NOT enabled: uncomment to use).
+  # It needs the same environment as the web service (database + SMTP), so copy the
+  # variables over or put them in an environment group. Cron jobs aren't free on Render.
+  #
+  # - type: cron
+  #   name: bookshop-engagement-emails
+  #   runtime: python
+  #   plan: starter
+  #   schedule: "0 4 * * *"            # daily 04:00 UTC (~09:30 IST); a user gets at most one email per 3 days
+  #   buildCommand: "pip install -r requirements.txt"
+  #   startCommand: "python manage.py send_engagement_emails"
+  #   # Optional second job to keep the analytics table small:
+  #   #   startCommand: "python manage.py prune_events --days 90"

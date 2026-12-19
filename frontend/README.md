@@ -52,21 +52,57 @@ globals such as `window`/`localStorage` are stubbed per test — no jsdom).
 
 ## Environment
 
-Optional `NEXT_PUBLIC_*` variables (set in `.env.local` or on Vercel; they are
-inlined at build time, so rebuild after changing them):
+Set these in `.env.local` (or on the host). `NEXT_PUBLIC_*` values are inlined at
+build time, so rebuild after changing them; the others are read at runtime on the server.
 
 | Variable                    | Purpose                                                              |
 | --------------------------- | -------------------------------------------------------------------- |
-| `NEXT_PUBLIC_SITE_URL`      | Public origin used as `metadataBase` for OG/Twitter images. Defaults to the current Vercel URL. |
+| `DJANGO_API_URL`            | Where Django lives for the `/api/*` proxy rewrite (default `http://127.0.0.1:8000`). |
+| `API_INTERNAL_URL`          | Server-only: origin the Next server uses to fetch public API data for SEO (metadata, JSON-LD, sitemap). Falls back to `DJANGO_API_URL`, then `NEXT_PUBLIC_API_URL`, then `http://127.0.0.1:8000`. Use a private network address in production. |
+| `NEXT_PUBLIC_API_URL`       | Optional public API origin; widens the production Content-Security-Policy (`connect-src`/`img-src`/`media-src`) and is the last fallback for server fetches. |
+| `NEXT_PUBLIC_SITE_URL`      | Public origin of the storefront: `metadataBase`, canonical/OG URLs, JSON-LD, `sitemap.xml` and `robots.txt`. Set it on a domain move. |
+| `NEXT_PUBLIC_MEDIA_ORIGIN`  | Optional origin (CDN or the API host) that serves book files, so audio/video/PDF bytes skip the Next.js proxy. Must allow this site via CORS (offline downloads use `fetch`). Added to the CSP and preconnected. |
 | `NEXT_PUBLIC_SUPPORT_EMAIL` | Customer support address for contact/refund links. Links are hidden when unset. |
+
+## SEO
+
+Public pages are rendered on the server so crawlers and link previews see real HTML:
+
+- `/books/[id]`, `/collections/[slug]`, `/publishers/[slug]` are server components that
+  fetch the public record (`lib/server/api.ts`, revalidated every 60 s), export
+  `generateMetadata` (title, description, canonical, OpenGraph/Twitter) and embed
+  JSON-LD (`Book`/`Product` with an INR offer and rating; `ItemList` for collections).
+  They hydrate an interactive client island with the server copy as initial data;
+  anything personal (ownership, wishlist) loads client-side with the token. An unknown
+  id/slug gives the 404 page; if the API is down the page still renders and retries in the browser.
+- `app/sitemap.ts` builds `/sitemap.xml` from `GET /api/sitemap-data/` (cached 1 h; static
+  pages only while the API is unreachable). `app/robots.ts` serves `/robots.txt`, blocks
+  private areas (`/admin`, `/publisher`, `/library`, `/checkout`, `/account`, `/orders`,
+  `/read`, `/listen`, `/watch`, `/offline`, `/wishlist`) and links the sitemap.
+- `/certificates/<code>` is a public, printable certificate of completion that anyone can use
+  to verify a quiz pass.
+
+## Google sign-in
+
+The "Continue with Google" button on `/login` and `/register` appears only when
+`GET /api/auth/config/` returns a `google_client_id`. That is driven by the backend
+`GOOGLE_CLIENT_ID` setting; unset it and the button never renders. The production CSP allows
+`accounts.google.com` (script, frame, connect).
+
+## Emails
+
+Marketing emails link to `/api/unsubscribe/?token=…`, a page served by the Django backend
+itself. There is nothing to build in the frontend; users can also toggle email updates on `/account`.
 
 ## Pages
 
 | Route            | Purpose                                                        |
 | ---------------- | -------------------------------------------------------------- |
 | `/`              | Landing                                                        |
-| `/books`         | Store grid — search, sort, covers, price, ratings              |
-| `/books/[id]`    | Book detail — Buy / Read / Listen + reviews                    |
+| `/books`         | Store grid — search, category/format/price filters, sort (all in the URL) |
+| `/books/[id]`    | Book detail — Buy / Read / Listen, free sample, wishlist + reviews |
+| `/wishlist`      | **Protected** saved books                                      |
+| `/certificates/[code]` | Public, printable certificate of completion              |
 | `/login`, `/register` | Auth                                                      |
 | `/library`       | **Protected** dashboard — owned books + progress bars          |
 | `/read/[id]`     | **Protected** PDF reader (resume, bookmarks, highlights, themes, zoom, scroll/single, fullscreen, keyboard ←/→) |

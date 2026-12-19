@@ -5,6 +5,7 @@ import Link from "next/link";
 import { getAdminStats } from "@/lib/api";
 import type { AdminStats } from "@/lib/types";
 import { formatPriceExact } from "@/lib/format";
+import FunnelPanel from "@/components/admin/FunnelPanel";
 import { Alert, btnPrimary, btnSecondary, card, PageLoader } from "@/components/ui";
 
 function StatCard({
@@ -125,6 +126,8 @@ export default function AdminDashboard() {
         </Link>
       </div>
 
+      <FunnelPanel />
+
       <div className="mt-6 grid gap-4 lg:grid-cols-2">
         <div className={`${card} p-5`}>
           <h2 className="mb-3 text-sm font-semibold text-zinc-700 dark:text-zinc-300">
@@ -169,17 +172,17 @@ export default function AdminDashboard() {
             Recent purchases
           </h2>
           {stats.recent_purchases.length === 0 ? (
-            <p className="text-sm text-zinc-400">No purchases yet.</p>
+            <p className="text-sm text-zinc-500 dark:text-zinc-400">No purchases yet.</p>
           ) : (
             <ul className="divide-y divide-zinc-100 dark:divide-zinc-800 text-sm">
               {stats.recent_purchases.map((p, i) => (
                 <li key={i} className="flex items-center justify-between py-2">
                   <span className="min-w-0">
                     <span className="font-medium text-zinc-900 dark:text-zinc-100">{p.username}</span>
-                    <span className="text-zinc-400"> bought </span>
+                    <span className="text-zinc-500 dark:text-zinc-400"> bought </span>
                     <span className="truncate text-zinc-700 dark:text-zinc-300">{p.book_title}</span>
                   </span>
-                  <span className="ml-3 shrink-0 font-medium text-emerald-600">
+                  <span className="ml-3 shrink-0 font-medium text-emerald-700 dark:text-emerald-400">
                     {formatPriceExact(p.price_paid)}
                   </span>
                 </li>

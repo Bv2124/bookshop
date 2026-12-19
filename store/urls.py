@@ -1,6 +1,22 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
+from .feature_views import (
+    BookCertificateView,
+    BookSampleView,
+    EventView,
+    FunnelView,
+    GoogleLoginView,
+    PromoValidateView,
+    PublicCertificateView,
+    SitemapDataView,
+    WishlistItemView,
+    WishlistView,
+    auth_config,
+    category_list,
+    my_streak,
+    unsubscribe,
+)
 from .publisher_views import (
     AdminBookSubmissionViewSet,
     AdminPublisherReportView,
@@ -14,6 +30,7 @@ from .publisher_views import (
     PublisherSalesReportView,
     PublisherSummaryView,
 )
+from .system_views import AdminSystemStatusView, AdminTestEmailView
 from .views import (
     AdminStatsView,
     AdminUserViewSet,
@@ -24,6 +41,7 @@ from .views import (
     CheckoutView,
     CollectionViewSet,
     LibraryView,
+    OfflineManifestView,
     LoginView,
     PaymentHistoryView,
     RazorpayWebhookView,
@@ -80,8 +98,16 @@ urlpatterns = [
     ),
     # Password change (signed in)
     path("auth/password/change/", change_password, name="password-change"),
+    # Google sign-in (404 unless GOOGLE_CLIENT_ID is set) + public auth options
+    path("auth/config/", auth_config, name="auth-config"),
+    path("auth/google/", GoogleLoginView.as_view(), name="auth-google"),
     # Library
     path("library/", LibraryView.as_view(), name="library"),
+    path(
+        "library/offline-manifest/",
+        OfflineManifestView.as_view(),
+        name="library-offline-manifest",
+    ),
     # Payments (Razorpay). See store/views.py "Payments" section.
     path("payments/", PaymentHistoryView.as_view(), name="payment-history"),
     path("payments/config/", payment_config, name="payment-config"),
@@ -108,8 +134,23 @@ urlpatterns = [
         AdminPublisherReportView.as_view(),
         name="admin-publisher-report",
     ),
+    # Product features (store/feature_views.py)
+    path("categories/", category_list, name="category-list"),
+    path("wishlist/", WishlistView.as_view(), name="wishlist"),
+    path("wishlist/<int:book_id>/", WishlistItemView.as_view(), name="wishlist-item"),
+    path("books/<int:pk>/sample/", BookSampleView.as_view(), name="book-sample"),
+    path("books/<int:pk>/certificate/", BookCertificateView.as_view(), name="book-certificate"),
+    path("certificates/<str:code>/", PublicCertificateView.as_view(), name="certificate-public"),
+    path("promo/validate/", PromoValidateView.as_view(), name="promo-validate"),
+    path("me/streak/", my_streak, name="me-streak"),
+    path("events/", EventView.as_view(), name="events"),
+    path("admin/analytics/funnel/", FunnelView.as_view(), name="admin-analytics-funnel"),
+    path("unsubscribe/", unsubscribe, name="unsubscribe"),
+    path("sitemap-data/", SitemapDataView.as_view(), name="sitemap-data"),
     # Admin console
     path("admin/stats/", AdminStatsView.as_view(), name="admin-stats"),
+    path("admin/system-status/", AdminSystemStatusView.as_view(), name="admin-system-status"),
+    path("admin/system-status/test-email/", AdminTestEmailView.as_view(), name="admin-test-email"),
     path("admin/youtube-info/", YouTubeInfoView.as_view(), name="admin-youtube-info"),
     path("admin/import-youtube/", YouTubeImportView.as_view(), name="admin-import-youtube"),
     # Catalogue + reading aids (router):

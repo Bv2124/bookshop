@@ -1,15 +1,16 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback } from "react";
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
-import { listPublishers } from "@/lib/api";
-import type { PublisherCard } from "@/lib/types";
+import { useSearchParams } from "next/navigation";
+import { listPublishers, paths } from "@/lib/api";
+import { useApiData } from "@/lib/useApiData";
 import Container from "@/components/Container";
 import PublisherLogo from "@/components/publisher/PublisherLogo";
 import Pagination from "@/components/Pagination";
 import SearchBar from "@/components/SearchBar";
-import { Alert, card, muted, PageLoader } from "@/components/ui";
+import { RowsSkeleton } from "@/components/Skeletons";
+import { card, LoadError, muted } from "@/components/ui";
 
 function pageParam(raw: string | null): number {
   const n = Number(raw);
@@ -18,21 +19,16 @@ function pageParam(raw: string | null): number {
 
 function PublishersInner() {
   const params = useSearchParams();
-  const router = useRouter();
   const page = pageParam(params.get("page"));
   const search = params.get("q") ?? "";
 
-  const key = `${page}|${search}`;
-  const [result, setResult] = useState<{
-    key: string;
-    items: PublisherCard[];
-    count: number;
-    error: string | null;
-  } | null>(null);
-  const loading = result?.key !== key;
-  const items = result?.items ?? [];
-  const count = result?.count ?? 0;
-  const error = loading ? null : result.error;
+  const { data, error, loading, stale, reload } = useApiData(
+    paths.publishers({ page, search }),
+    () => listPublishers({ page, search }),
+    { keepPrevious: true }
+  );
+  const items = data?.results ?? [];
+  const count = data?.count ?? 0;
 
   const setQuery = useCallback(
     (next: { page?: number; q?: string }) => {
@@ -42,24 +38,10 @@ function PublishersInner() {
         else qs.set(name, String(value));
       }
       const query = qs.toString();
-      router.replace(query ? `/publishers?${query}` : "/publishers", { scroll: false });
+      window.history.replaceState(null, "", query ? `/publishers?${query}` : "/publishers");
     },
-    [params, router]
+    [params]
   );
-
-  useEffect(() => {
-    let cancelled = false;
-    listPublishers({ page, search })
-      .then((res) => {
-        if (!cancelled) setResult({ key, items: res.results, count: res.count, error: null });
-      })
-      .catch(() => {
-        if (!cancelled) setResult({ key, items: [], count: 0, error: "Couldn't load publishers." });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [key, page, search]);
 
   return (
     <Container>
@@ -82,16 +64,19 @@ function PublishersInner() {
         />
       </div>
 
-      {error && <div className="mb-4"><Alert>{error}</Alert></div>}
-
-      {loading ? (
-        <PageLoader />
+      {error ? (
+        <LoadError message="Couldn't load publishers." onRetry={reload} />
+      ) : loading ? (
+        <RowsSkeleton count={6} rowClassName="h-24" />
       ) : items.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-zinc-300 py-20 text-center dark:border-zinc-700">
           <p className={muted}>{search ? <>No publishers match “{search}”.</> : <>No publishers yet.</>}</p>
         </div>
       ) : (
-        <ul className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+        <ul
+          className={`grid gap-5 transition-opacity sm:grid-cols-2 lg:grid-cols-3 ${stale ? "opacity-60" : ""}`}
+          aria-busy={stale}
+        >
           {items.map((p) => (
             <li key={p.id}>
               <Link
@@ -110,16 +95,18 @@ function PublishersInner() {
         </ul>
       )}
 
-      <div className="mt-6">
-        <Pagination count={count} page={page} onPageChange={(p) => setQuery({ page: p })} />
-      </div>
+      {!loading && !error && (
+        <div className="mt-6">
+          <Pagination count={count} page={page} onPageChange={(p) => setQuery({ page: p })} />
+        </div>
+      )}
     </Container>
   );
 }
 
 export default function PublishersPage() {
   return (
-    <Suspense fallback={<Container><PageLoader /></Container>}>
+    <Suspense fallback={<Container><RowsSkeleton count={6} rowClassName="h-24" /></Container>}>
       <PublishersInner />
     </Suspense>
   );

@@ -72,13 +72,30 @@ git push        # to a GitHub repo you own
 | `DJANGO_NUM_PROXIES` | `1` — Render is one trusted proxy, so the IP rate limits read the real client address from `X-Forwarded-For` (unset = DRF default; login is also throttled per username, so brute force is covered either way) |
 | `DJANGO_THROTTLE_AUTH_USER` | *(optional)* login attempts allowed per username, default `10/min` |
 
+Also on the service (all optional unless noted):
+
+| Key | Value |
+| --- | --- |
+| `SEED_DEMO` | `1` seeds the demo catalogue on every deploy (the Blueprint sets it). Set **`0`** once your real content is live so deploys never touch your catalogue or covers. |
+| `SENTRY_DSN` | Enables Sentry error reporting (no PII, no tracing). Blank = off. |
+| `DJANGO_ADMIN_PATH` | Serve the admin somewhere other than `/admin/`, e.g. `ops-9f3k/`. Obscurity only — 2FA is out of scope. |
+| `DJANGO_THROTTLE_MEDIA_TICKET` / `DJANGO_THROTTLE_MEDIA_STREAM` | Per-user limits for opening and streaming books (`60/min`, `300/min`). |
+| `AWS_*` | Object storage — see "Object storage" below. |
+
+The Blueprint's health check is `GET /healthz/` (no auth/DB/throttle). `GET /healthz/?db=1`
+also runs `SELECT 1` and returns 503 if the database is unreachable — handy for an uptime monitor.
+With `DEBUG` off, startup logs WARNINGs for missing SMTP credentials, Razorpay keys,
+`DJANGO_REDIS_URL` and media left on local disk.
+
 > **Order tip:** `.onrender.com` in `ALLOWED_HOSTS` lets the service boot before you know the
 > exact URL. Come back and fill `DJANGO_MEDIA_URL` and the Vercel host once you have them
 > (each change triggers a quick redeploy).
 
 **Manual setup instead of the Blueprint?** New → Web Service → your repo →
 Build Command `bash build.sh` · Start Command
-`gunicorn bookshop.wsgi --bind 0.0.0.0:$PORT --workers 2 --timeout 120` → add the env vars above.
+`gunicorn bookshop.wsgi --bind 0.0.0.0:$PORT --workers 2 --worker-class gthread --threads 8 --timeout 120`
+(2 processes × 8 threads, so slow PDF/audio streams don't starve the API) · Health Check Path
+`/healthz/` → add the env vars above.
 
 ---
 
@@ -118,7 +135,8 @@ That's it — open `https://your-app.vercel.app`. 🎉
 
 - **Store / in-app admin:** register on the site, or sign in as **`admin`** with the
   `DJANGO_SUPERUSER_PASSWORD` you set. The ⚙ Admin link appears for staff users.
-- **Django admin:** `https://your-api.onrender.com/admin/` (same credentials).
+- **Django admin:** `https://your-api.onrender.com/admin/` (same credentials), or
+  `/<DJANGO_ADMIN_PATH>/` if you set that variable.
 
 ---
 
@@ -138,6 +156,58 @@ public site.) To take **real** payments:
 
 ---
 
+## 7. Object storage (durable uploads) — optional
+
+Render's free disk is wiped on every deploy. To keep covers, PDFs, audio and video, point the app
+at any S3-compatible bucket (AWS S3, Cloudflare R2, …). With `AWS_STORAGE_BUCKET_NAME` unset,
+everything stays on local disk exactly as before.
+
+| Key | Meaning |
+| --- | --- |
+| `AWS_STORAGE_BUCKET_NAME` | **Turns the feature on.** Public bucket for covers/thumbnails/logos. |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Credentials with read/write on the bucket(s). |
+| `AWS_S3_ENDPOINT_URL` | R2 / other providers: `https://<account>.r2.cloudflarestorage.com`. Blank for AWS. |
+| `AWS_S3_REGION_NAME` | e.g. `ap-south-1` (R2: `auto`). |
+| `AWS_S3_CUSTOM_DOMAIN` | Public domain that serves the covers (CDN, or R2 "public bucket" domain), no scheme. |
+| `AWS_PROTECTED_BUCKET_NAME` | Optional second, **private** bucket for paid files. Blank = same bucket, `protected/` prefix. |
+| `AWS_PROTECTED_DEFAULT_ACL` | `private` (default). Set empty on R2, which has no object ACLs. |
+
+How it works: covers are public objects. PDFs/audio/video are uploaded as **private** objects; when a
+reader opens one, the API runs the normal ownership/ticket checks and answers `302` to a **300-second
+presigned URL** (`Cache-Control: private, no-store`), so the bucket serves the bytes and Range
+requests. Keep the protected prefix/bucket private — never add it to a public-read policy; make only
+the covers (`covers/`, `collections/`, `publishers/`) public.
+
+**CORS on the bucket is required**, because the browser fetches the presigned URL cross-origin
+(PDF.js, `<audio>`, `<video>`):
+
+```json
+[{
+  "AllowedOrigins": ["https://your-app.vercel.app"],
+  "AllowedMethods": ["GET", "HEAD"],
+  "AllowedHeaders": ["Range", "If-None-Match", "If-Modified-Since"],
+  "ExposeHeaders": ["Content-Range", "Content-Length", "Accept-Ranges", "ETag"],
+  "MaxAgeSeconds": 3600
+}]
+```
+
+New uploads (and their thumbnails) go straight to the bucket. Files already on local disk are not
+migrated automatically — re-upload them or copy them into the bucket under the same names, then run
+`python manage.py backfill_cover_thumbs --all` if thumbnails are missing.
+
+---
+
+## Offline reading support
+
+`GET /api/library/offline-manifest/` (signed in) returns the books the reader can keep offline, with
+each file's size, a `version` that changes when the file changes, and its API path. Protected files
+answer `If-None-Match` / `If-Modified-Since` with `304`, so a client can revalidate a downloaded copy
+cheaply. Streaming and ticket endpoints have per-user throttles (`media_stream`, `media_ticket`), and
+every ticket issued writes a `media_ticket user_id=… book_id=… kind=…` INFO line on the `store.media`
+logger — the countable record of opens/downloads.
+
+---
+
 ## Known limitations of the free tier
 
 - **Cold starts:** the Render free service sleeps after ~15 min idle; the first request then
@@ -145,8 +215,7 @@ public site.) To take **real** payments:
 - **Ephemeral media:** files uploaded through the admin **after** deploy live on a disk that
   resets on the next deploy. The demo catalogue is safe because `build.sh` regenerates it every
   deploy; the **database** (users, purchases, payments) is persistent on Neon. For durable
-  uploads, move media to object storage (S3/Cloudinary) — see the architecture report in the
-  audit dossier.
+  uploads, turn on object storage (S3 / Cloudflare R2) — see section 7.
 - **Streaming through the proxy:** small demo PDFs/audio are fine; heavy audio/video is better
   served directly from the backend or a CDN.
 - This is a **demo-grade** deployment. The audit's Report 03 has the production-scale path

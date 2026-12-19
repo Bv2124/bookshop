@@ -7,7 +7,9 @@ import { useAuth } from "@/lib/auth";
 import { ApiError } from "@/lib/api";
 import { safeNext } from "@/lib/navigation";
 import Container from "@/components/Container";
+import GoogleSignIn from "@/components/GoogleSignIn";
 import { Alert, btnPrimary, card, input, label, muted, Spinner } from "@/components/ui";
+import PasswordInput from "@/components/PasswordInput";
 
 type Field = "username" | "password";
 const FIELDS: Field[] = ["username", "password"];
@@ -33,7 +35,7 @@ function splitErrors(err: unknown): {
 }
 
 function LoginForm() {
-  const { login } = useAuth();
+  const { login, loginWithGoogle } = useAuth();
   const router = useRouter();
   const params = useSearchParams();
   // Only same-origin paths — /login?next=https://evil.example must not
@@ -74,6 +76,14 @@ function LoginForm() {
     }
   }
 
+  async function onGoogle(credential: string) {
+    setError(null);
+    setFieldErrors({});
+    await loginWithGoogle(credential);
+    router.push(next);
+    router.refresh();
+  }
+
   const registerHref =
     next === "/library" ? "/register" : `/register?next=${encodeURIComponent(next)}`;
 
@@ -81,7 +91,7 @@ function LoginForm() {
     <Container>
       <div className="mx-auto max-w-sm">
         <Link href="/" className="mb-6 flex flex-col items-center gap-3" aria-label="Vaasi home">
-          <img src="/icon_transparent.png" alt="Vaasi" className="h-12 w-auto" />
+          <img src="/icon_transparent.webp" alt="Vaasi" width={435} height={200} className="h-12 w-auto" />
           <span className="font-serif text-xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">
             vaasi
           </span>
@@ -96,6 +106,7 @@ function LoginForm() {
             <Alert>{error}</Alert>
           </div>
         )}
+        <GoogleSignIn onCredential={onGoogle} onError={setError} disabled={busy} />
         <div>
           <label className={label} htmlFor="username">
             Username
@@ -120,9 +131,8 @@ function LoginForm() {
           <label className={label} htmlFor="password">
             Password
           </label>
-          <input
+          <PasswordInput
             id="password"
-            type="password"
             className={input}
             value={password}
             onChange={(e) => setPassword(e.target.value)}

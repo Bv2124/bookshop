@@ -1,77 +1,64 @@
 "use client";
 
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { useAuth } from "@/lib/auth";
 import { Spinner } from "@/components/ui";
+import { useConstrainedNetwork } from "@/lib/network";
+import { safeStorage } from "@/lib/storage";
 
 /**
- * First-load splash: plays public/vaasi-initial-load.gif (a ~3s logo draw-on) once
- * per browser session, then fades out once the app is ready (the session check in
- * AuthProvider has finished). If the backend is slow to answer — a cold start on
- * the free tier can take a minute — it swaps to the looping loader rather than
- * replaying the intro.
+ * Intro splash: plays public/vaasi-initial-load.gif (a ~3s logo draw-on) ONCE per
+ * device — the first ever visit. Every later visit skips it entirely, so public
+ * pages are never held back by branding.
  *
- * "Seen" is tracked in sessionStorage. The inline script in app/layout.tsx puts
- * `splash-seen` on <html> before first paint, and globals.css hides the overlay
- * for repeat visits and for reduced-motion users, so there is no flash either way.
+ * "Seen" lives in localStorage under INTRO_SEEN_KEY. The inline script in
+ * app/layout.tsx puts `splash-seen` on <html> before first paint and globals.css
+ * hides the overlay for returning visitors, so there is no flash; on mount this
+ * component also unmounts itself at once in that case.
+ *
+ * The splash is NEVER gated on the session check (getMe): public pages render
+ * straight away, and auth resolves in the background (ProtectedRoute and the
+ * navbar handle the "still checking" state themselves).
+ *
+ * On data-saver or a 2G-class connection the GIF (200 KB+) would compete with the
+ * app's own data: the intro is skipped, a still logo + spinner show for a moment,
+ * and the device is NOT marked as having seen the intro, so it plays later on a
+ * good connection.
  */
 
-const SEEN_KEY = "vaasi_splash";
+export const INTRO_SEEN_KEY = "vaasi_intro_seen_v1";
 // The intro GIF is 3.04s long; hold until it has finished drawing.
-const INTRO_MS = 3100;
+export const INTRO_MS = 3100;
 const FADE_MS = 350;
 
 const subscribe = () => () => {};
 
-// Reduced-motion users (an OS setting - on Windows it is "Animation effects" off,
-// which also affects remote desktops and some power-saver modes) get a still logo
-// and a spinner instead of the animated intro. Hiding the splash entirely would
-// leave them staring at a blank page while the app starts.
-const REDUCED_QUERY = "(prefers-reduced-motion: reduce)";
-function subscribeReduced(cb: () => void) {
-  const mq = window.matchMedia(REDUCED_QUERY);
-  mq.addEventListener("change", cb);
-  return () => mq.removeEventListener("change", cb);
-}
-
 export default function SplashScreen() {
-  const { loading } = useAuth();
   // false on the server and during hydration, true afterwards. The GIF only
   // mounts then, so it starts from frame 0 in step with our timer.
   const mounted = useSyncExternalStore(subscribe, () => true, () => false);
-  const reduced = useSyncExternalStore(
-    subscribeReduced,
-    () => window.matchMedia(REDUCED_QUERY).matches,
-    () => false,
-  );
-  const [introDone, setIntroDone] = useState(false);
+  const constrained = useConstrainedNetwork();
   const [phase, setPhase] = useState<"show" | "fade" | "gone">("show");
 
   useEffect(() => {
-    try {
-      sessionStorage.setItem(SEEN_KEY, "1");
-    } catch {
-      /* storage blocked: the splash simply plays on every full load */
+    if (safeStorage.get(INTRO_SEEN_KEY)) {
+      // Returning visitor: no intro, no timer.
+      const t = setTimeout(() => setPhase("gone"), 0);
+      return () => clearTimeout(t);
     }
-    // No animation to wait for when it's a still logo.
-    const t = setTimeout(() => setIntroDone(true), reduced ? 0 : INTRO_MS);
+    // First visit: let the intro play out (or, when constrained, just a beat).
+    if (!constrained) safeStorage.set(INTRO_SEEN_KEY, "1");
+    const t = setTimeout(() => setPhase("fade"), constrained ? 0 : INTRO_MS);
     return () => clearTimeout(t);
-  }, [reduced]);
+  }, [constrained]);
 
   useEffect(() => {
-    if (phase === "show" && introDone && !loading) {
-      const t = setTimeout(() => setPhase("fade"), 0);
-      return () => clearTimeout(t);
-    }
-    if (phase === "fade") {
-      const t = setTimeout(() => setPhase("gone"), FADE_MS);
-      return () => clearTimeout(t);
-    }
-  }, [phase, introDone, loading]);
+    if (phase !== "fade") return;
+    const t = setTimeout(() => setPhase("gone"), FADE_MS);
+    return () => clearTimeout(t);
+  }, [phase]);
 
   if (phase === "gone") return null;
 
-  const waiting = introDone && loading;
   return (
     <div
       id="app-splash"
@@ -85,17 +72,24 @@ export default function SplashScreen() {
       {/* Before hydration (a slow first compile in dev, a slow network in prod) show
           a CSS-only spinner so the overlay is never a blank page. */}
       {!mounted && <Spinner />}
-      {mounted && reduced && (
+      {mounted && constrained && (
         <div className="flex flex-col items-center gap-4">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/icon_transparent.png" alt="" className="h-16 w-auto" />
+          <img
+            src="/icon_transparent.webp"
+            alt=""
+            width={96}
+            height={44}
+            draggable={false}
+            className="h-20 w-auto select-none"
+          />
           <Spinner />
         </div>
       )}
-      {mounted && !reduced && (
+      {mounted && !constrained && (
         // eslint-disable-next-line @next/next/no-img-element
         <img
-          src={waiting ? "/vaasi-loading-loop.gif" : "/vaasi-initial-load.gif"}
+          src="/vaasi-initial-load.gif"
           alt=""
           width={640}
           height={360}

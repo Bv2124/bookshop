@@ -17,7 +17,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.authtoken.models import Token
 
-from . import commerce, payments
+from . import commerce, emails, payments
 from .models import (
     Collection,
     CollectionItem,
@@ -292,7 +292,7 @@ class OrderHistoryTests(BaseAPITest):
         )
         self.auth(self.alice)
         r = self.client.get("/api/payments/")
-        by_order = {p["gateway_order_id"]: p for p in r.data}
+        by_order = {p["gateway_order_id"]: p for p in r.data["results"]}
         self.assertEqual(by_order["order_old"]["status"], "failed")
         self.assertEqual(by_order["order_old"]["collection_slug"], shelf.slug)
         self.assertEqual(by_order["order_new"]["status"], "created")
@@ -400,3 +400,57 @@ class AbandonedSignupTests(BaseAPITest):
         Token.objects.create(user=User.objects.get(username="holder"))
         r = sign_up(self.client, "holder", "holder2@example.com")
         self.assertEqual(r.status_code, status.HTTP_400_BAD_REQUEST)
+
+
+class GrandfatherMigrationTests(BaseAPITest):
+    """0010 keeps pre-existing accounts working without letting a pending
+    new-flow signup skip its code."""
+
+    @staticmethod
+    def run_migration():
+        import importlib
+
+        from django.apps import apps
+
+        mod = importlib.import_module("store.migrations.0010_grandfather_verified_emails")
+        mod.grandfather_existing_users(apps, None)
+
+    def make(self, name, email="x@example.com", **kw):
+        return User.objects.create_user(name, email=email, password=PASSWORD, **kw)
+
+    def test_existing_account_with_email_can_log_in_afterwards(self):
+        legacy = self.make("legacy", "legacy@example.com")
+        self.assertTrue(emails.requires_verification(legacy))
+        self.run_migration()
+        legacy = User.objects.get(pk=legacy.pk)  # drop the cached "no record"
+        self.assertFalse(emails.requires_verification(legacy))
+        r = self.client.post(
+            "/api/auth/login/", {"username": "legacy", "password": PASSWORD}, format="json"
+        )
+        self.assertEqual(r.status_code, status.HTTP_200_OK)
+        self.assertIn("token", r.data)
+
+    def test_pending_new_flow_signup_is_not_grandfathered(self):
+        sign_up(self.client)  # no token, signup code waiting
+        self.run_migration()
+        self.assertTrue(emails.requires_verification(User.objects.get(username="newbie")))
+
+    def test_skips_staff_no_email_and_existing_records(self):
+        no_email = self.make("noemail", "")
+        done = self.make("done", "done@example.com")
+        EmailVerification.objects.create(user=done, email="done@example.com")
+        before = EmailVerification.objects.count()
+        self.run_migration()
+        self.assertFalse(EmailVerification.objects.filter(user=no_email).exists())
+        # alice/bob/admin from setUp have no email; staff is never gated either
+        self.assertEqual(EmailVerification.objects.count(), before)
+
+    def test_is_idempotent_and_keeps_the_address_it_saw(self):
+        legacy = self.make("legacy", "legacy@example.com")
+        self.run_migration()
+        self.run_migration()
+        self.assertEqual(EmailVerification.objects.filter(user=legacy).count(), 1)
+        User.objects.filter(pk=legacy.pk).update(email="changed@example.com")
+        legacy.refresh_from_db()
+        # Changing the address afterwards still invalidates the claim.
+        self.assertTrue(emails.requires_verification(legacy))

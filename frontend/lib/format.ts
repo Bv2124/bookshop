@@ -68,3 +68,29 @@ export function formatDuration(seconds: number | null | undefined): string {
   if (hours === 0) return `${minutes} min`;
   return minutes === 0 ? `${hours} h` : `${hours} h ${minutes} min`;
 }
+
+/** "4.6 (128 reviews)" / "4.6 (1 review)"; just the rating when nobody has reviewed. */
+export function ratingLabel(average: number | null | undefined, reviews: number | null | undefined): string {
+  if (average == null) return "";
+  const base = String(Math.round(average * 10) / 10);
+  const n = reviews ?? 0;
+  return n > 0 ? `${base} (${n} ${n === 1 ? "review" : "reviews"})` : `${base} / 5`;
+}
+
+/** Below this many readers a count looks lonely rather than reassuring. */
+export const MIN_READERS_SHOWN = 3;
+
+/** "128 readers", or "" until the number is worth showing. */
+export function readersLabel(count: number | null | undefined): string {
+  const n = count ?? 0;
+  return n >= MIN_READERS_SHOWN ? `${n.toLocaleString("en-IN")} readers` : "";
+}
+
+/** Trim to a single line of at most `max` characters, cutting at a word edge. */
+export function truncateText(text: string | null | undefined, max = 155): string {
+  const flat = (text ?? "").replace(/\s+/g, " ").trim();
+  if (flat.length <= max) return flat;
+  const cut = flat.slice(0, max - 1);
+  const edge = cut.lastIndexOf(" ");
+  return `${(edge > max * 0.6 ? cut.slice(0, edge) : cut).replace(/[\s,.;:!-]+$/, "")}…`;
+}

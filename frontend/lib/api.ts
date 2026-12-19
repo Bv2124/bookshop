@@ -2,15 +2,20 @@ import type {
   AdminPublisher,
   AdminPublisherRow,
   AdminStats,
+  SystemStatus,
   AdminUser,
   Annotation,
   Author,
   Book,
+  AuthConfig,
   BookSubmission,
   Bookmark,
   BulkResult,
+  Category,
+  Certificate,
   CheckoutSession,
   Collection,
+  FunnelReport,
   EarningEntry,
   LibraryEntry,
   Paginated,
@@ -24,19 +29,34 @@ import type {
   PublisherPublic,
   PublisherReport,
   PublisherSummary,
+  PromoValidation,
+  Quiz,
+  QuizResult,
   RegisterResult,
   Review,
   ReviewStatus,
   SalesReport,
+  Streak,
   User,
   VerifyResult,
+  WishlistResult,
   YouTubeInfo,
 } from "./types";
 import { safeStorage } from "./storage";
+import { bypassHttpCache, cacheKey, clearAll, invalidate, shouldBypassHttpCache } from "./cache";
+import { enqueueWrite } from "./outbox";
+import type { SendResult } from "./outbox";
+import type { OfflineManifest, OutboxItem, OutboxKind } from "./offlineLogic";
 
 // All requests go to the same Next.js origin under /api and are proxied to
 // Django by the rewrite in next.config.mjs — so no CORS handling is needed.
 const API_BASE = "/api";
+
+// Optional dedicated origin for the big media streams (a CDN, or the API host
+// itself), so audio/video/PDF bytes skip the Next.js proxy. Unset = same origin.
+// Must be a literal `process.env.NEXT_PUBLIC_*` reference so Next inlines it. When
+// set, that origin must allow this site in CORS (offline downloads use fetch()).
+const MEDIA_ORIGIN = (process.env.NEXT_PUBLIC_MEDIA_ORIGIN ?? "").replace(/\/+$/, "");
 
 // Must match REST_FRAMEWORK["PAGE_SIZE"] in bookshop/settings.py.
 export const PAGE_SIZE = 20;
@@ -92,39 +112,91 @@ const NETWORK_ERROR =
     ? " (Is the Django backend running on port 8000?)"
     : "");
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const token = getToken();
+// Render's free tier answers 502/503/504 while a sleeping service cold-starts.
+const RETRY_STATUSES = new Set([502, 503, 504]);
+const RETRY_DELAYS_MS = [400, 1200];
+const GET_TIMEOUT_MS = 15_000;
+// Mutations get longer (a payment verify may hit a cold server) and are never
+// retried. File uploads (FormData) have no timeout: their duration is the file's.
+const MUTATION_TIMEOUT_MS = 30_000;
+const TIMEOUT_ERROR = "The server is taking too long to respond. Please try again.";
+
+const inflightGets = new Map<string, Promise<unknown>>();
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+function dropSession(): void {
+  clearToken();
+  clearAll();
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(AUTH_EXPIRED_EVENT));
+  }
+}
+
+/** One network round trip (fetch + body read) under a timeout. Throws ApiError(0). */
+async function roundTrip(
+  path: string,
+  init: RequestInit | undefined,
+  method: string,
+  token: string | null
+): Promise<{ res: Response; text: string }> {
   // For file uploads we send FormData and must let the browser set the
   // multipart Content-Type (with its boundary) — so we omit it here.
   const isForm = init?.body instanceof FormData;
-  let res: Response;
+  const timeoutMs = isForm ? 0 : method === "GET" ? GET_TIMEOUT_MS : MUTATION_TIMEOUT_MS;
+  const ctrl = new AbortController();
+  const timer = timeoutMs ? setTimeout(() => ctrl.abort(), timeoutMs) : undefined;
   try {
-    res = await fetch(`${API_BASE}${path}`, {
+    const res = await fetch(`${API_BASE}${path}`, {
       ...init,
+      signal: ctrl.signal,
       headers: {
         ...(isForm ? {} : { "Content-Type": "application/json" }),
         Accept: "application/json",
         ...(token ? { Authorization: `Token ${token}` } : {}),
         ...init?.headers,
       },
-      cache: "no-store",
+      // Reads use the browser's HTTP cache (the API sends max-age / ETag), except
+      // right after a mutation, when a cached copy could predate our own change.
+      cache: method !== "GET" ? "no-store" : shouldBypassHttpCache() ? "no-cache" : "default",
     });
+    const text = res.status === 204 ? "" : await res.text();
+    return { res, text };
   } catch {
-    throw new ApiError(0, NETWORK_ERROR);
+    throw new ApiError(0, ctrl.signal.aborted ? TIMEOUT_ERROR : NETWORK_ERROR);
+  } finally {
+    if (timer) clearTimeout(timer);
   }
+}
+
+async function transport<T>(path: string, init: RequestInit | undefined, method: string): Promise<T> {
+  const token = getToken();
+  // Only idempotent reads are retried; a repeated POST could double-charge.
+  const attempts = method === "GET" ? RETRY_DELAYS_MS.length + 1 : 1;
+  let result: { res: Response; text: string } | undefined;
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    if (attempt > 0) await sleep(RETRY_DELAYS_MS[attempt - 1]);
+    const last = attempt === attempts - 1;
+    try {
+      result = await roundTrip(path, init, method, token);
+    } catch (err) {
+      // Retrying cannot help while the browser reports no connection at all.
+      if (last || isOffline()) throw err;
+      continue;
+    }
+    if (RETRY_STATUSES.has(result.res.status) && !last) continue;
+    break;
+  }
+  const { res, text } = result!;
 
   if (res.status === 401) {
     // Token is missing/invalid — drop it and tell AuthProvider, so the navbar
     // doesn't keep saying "Hi, alice" while every request fails.
-    clearToken();
-    if (typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent(AUTH_EXPIRED_EVENT));
-    }
+    dropSession();
   }
 
   if (res.status === 204) return undefined as T;
 
-  const text = await res.text();
   // Guard JSON.parse: a proxy/HTML 502 or Django debug page is not JSON, and a
   // raw SyntaxError here would escape the ApiError contract callers rely on.
   let body: any = null;
@@ -152,6 +224,116 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(res.status, message, fieldErrors);
   }
   return body as T;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const method = (init?.method ?? "GET").toUpperCase();
+  if (method !== "GET") return transport<T>(path, init, method);
+  // Identical GETs already in flight share one request.
+  const key = cacheKey(path, getToken());
+  const running = inflightGets.get(key);
+  if (running) return running as Promise<T>;
+  const p = transport<T>(path, init, method).finally(() => inflightGets.delete(key));
+  inflightGets.set(key, p);
+  return p;
+}
+
+/**
+ * A mutation: always hits the network, then invalidates the in-app caches for the
+ * resources it changed (stale data stays on screen until the refetch lands). A
+ * failure that may have reached the server (network / 5xx) invalidates too.
+ */
+async function mutate<T>(path: string, init: RequestInit, affects: string[]): Promise<T> {
+  const refresh = () => {
+    bypassHttpCache();
+    affects.forEach(invalidate);
+  };
+  try {
+    const out = await request<T>(path, init);
+    refresh();
+    return out;
+  } catch (err) {
+    if (!(err instanceof ApiError) || err.status === 0 || err.status >= 500) refresh();
+    throw err;
+  }
+}
+
+/** True when the browser says there is no connection at all. */
+export function isOffline(): boolean {
+  return typeof navigator !== "undefined" && navigator.onLine === false;
+}
+
+interface QueueSpec {
+  kind: OutboxKind;
+  key: string;
+  method: "PUT" | "POST" | "DELETE";
+  body: Record<string, unknown> | object | null;
+  /** Also queue when the request failed with a network error while the browser
+   *  claims to be online (only for idempotent writes). */
+  onNetworkError?: boolean;
+}
+
+/**
+ * Like mutate(), but a write that cannot reach the server because the device is
+ * offline is parked in the offline outbox (lib/outbox.ts) and answered with
+ * `fallback()` so optimistic UI keeps its result. Online behaviour is unchanged:
+ * errors still throw.
+ */
+async function mutateOrQueue<T>(
+  path: string,
+  init: RequestInit,
+  affects: string[],
+  queue: QueueSpec,
+  fallback: () => T
+): Promise<T> {
+  const park = async (): Promise<{ value: T } | null> => {
+    const ok = await enqueueWrite({
+      kind: queue.kind,
+      key: queue.key,
+      method: queue.method,
+      path,
+      body: queue.body as Record<string, unknown> | null,
+    });
+    return ok ? { value: fallback() } : null;
+  };
+  if (isOffline()) {
+    const parked = await park();
+    if (parked) return parked.value;
+  }
+  try {
+    return await mutate<T>(path, init, affects);
+  } catch (err) {
+    if (
+      err instanceof ApiError &&
+      err.status === 0 &&
+      (isOffline() || (queue.onNetworkError && err.message !== TIMEOUT_ERROR))
+    ) {
+      const parked = await park();
+      if (parked) return parked.value;
+    }
+    throw err;
+  }
+}
+
+/** Send one queued write (used by lib/offline.ts flushOutbox). */
+export async function replayWrite(item: OutboxItem): Promise<SendResult> {
+  try {
+    await transport(
+      item.path,
+      { method: item.method, body: item.body ? JSON.stringify(item.body) : undefined },
+      item.method
+    );
+    if (item.kind === "progress") invalidate("/library/");
+    else invalidate(item.path.startsWith("/bookmarks") ? "/bookmarks/" : "/annotations/");
+    return "done";
+  } catch (err) {
+    if (err instanceof ApiError) {
+      if (err.status === 401 || err.status === 0) return "stop";
+      if (err.status >= 500) return "retry";
+      return "drop"; // the server refused it for good (book gone, bad data, ...)
+    }
+    return "stop";
+  }
 }
 
 function buildQuery(params: Record<string, string | number | undefined>): string {
@@ -203,6 +385,26 @@ export function getMe(): Promise<User> {
   return request("/auth/me/");
 }
 
+/** Change account preferences (currently the email-updates opt-in). */
+export function updateMe(data: { marketing_opt_in: boolean }): Promise<User> {
+  return request("/auth/me/", { method: "PATCH", body: JSON.stringify(data) });
+}
+
+/** Public sign-in options. `google_client_id` is null when Google sign-in is off;
+ *  resolves null when the endpoint is missing or unreachable (hide the button). */
+export async function getAuthConfig(): Promise<AuthConfig | null> {
+  try {
+    return await request<AuthConfig>("/auth/config/");
+  } catch {
+    return null;
+  }
+}
+
+/** Sign in (or sign up) with a Google ID token. Same reply as /auth/login/. */
+export function googleLogin(credential: string): Promise<{ token: string; user: User }> {
+  return request("/auth/google/", { method: "POST", body: JSON.stringify({ credential }) });
+}
+
 export function logout(): Promise<void> {
   return request("/auth/logout/", { method: "POST" });
 }
@@ -216,10 +418,10 @@ export function sendEmailCode(): Promise<{ detail: string }> {
 
 /** Confirm the signed-in user's address with the emailed code. */
 export function verifyEmail(code: string): Promise<{ detail: string; user: User }> {
-  return request("/auth/email/verify/", {
-    method: "POST",
-    body: JSON.stringify({ code }),
-  });
+  return mutate("/auth/email/verify/", { method: "POST", body: JSON.stringify({ code }) }, [
+    "/books/",
+    "/library/",
+  ]);
 }
 
 // ---- Password reset / change ----------------------------------------------
@@ -278,32 +480,152 @@ export type BookOrdering =
   | "avg_rating"
   | "-avg_rating";
 
-export function listBooks(
-  opts: {
-    page?: number;
-    search?: string;
-    ordering?: BookOrdering | string;
-    /** Only books with that medium (sent as "1"; false/undefined = no filter). */
-    has_pdf?: boolean;
-    has_audio?: boolean;
-    has_video?: boolean;
-  } = {}
-): Promise<Paginated<Book>> {
-  const flag = (on?: boolean) => (on ? "1" : undefined);
-  return request(
-    `/books/${buildQuery({
+export interface ListBooksOpts {
+  page?: number;
+  search?: string;
+  ordering?: BookOrdering | string;
+  /** Only books with that medium (sent as "1"; false/undefined = no filter). */
+  has_pdf?: boolean;
+  has_audio?: boolean;
+  has_video?: boolean;
+  /** Ask for a smaller page than the server default (the home shelves use 10). */
+  page_size?: number;
+  /** Category slug. */
+  category?: string;
+  /** Books that include this medium. */
+  format?: "pdf" | "audio" | "video" | string;
+  /** "free" = ₹0 only, "paid" = priced only. */
+  price?: "free" | "paid" | string;
+  min_price?: number | string;
+  max_price?: number | string;
+  /** Publisher slug. */
+  publisher?: string;
+}
+
+export type LibraryOrdering = "added" | "recent" | "title";
+export interface LibraryOpts {
+  page?: number;
+  page_size?: number;
+  q?: string;
+  kind?: "pdf" | "audio" | "video" | string;
+  ordering?: LibraryOrdering | string;
+}
+
+/**
+ * URL paths of the cacheable reads. useApiData() takes one of these as its key
+ * (the token is added for you), and mutations invalidate by path prefix, so keep
+ * the path and the request in one place.
+ */
+export const paths = {
+  books(opts: ListBooksOpts = {}): string {
+    const flag = (on?: boolean) => (on ? "1" : undefined);
+    return `/books/${buildQuery({
       page: opts.page,
       search: opts.search,
       ordering: opts.ordering,
       has_pdf: flag(opts.has_pdf),
       has_audio: flag(opts.has_audio),
       has_video: flag(opts.has_video),
-    })}`
-  );
+      page_size: opts.page_size,
+      category: opts.category,
+      format: opts.format,
+      price: opts.price,
+      min_price: opts.min_price,
+      max_price: opts.max_price,
+      publisher: opts.publisher,
+    })}`;
+  },
+  book: (id: number) => `/books/${id}/`,
+  categories: () => "/categories/",
+  wishlist: (opts: { page?: number } = {}) => `/wishlist/${buildQuery({ page: opts.page })}`,
+  streak: () => "/me/streak/",
+  certificate: (bookId: number) => `/books/${bookId}/certificate/`,
+  funnel: (days = 30) => `/admin/analytics/funnel/${buildQuery({ days })}`,
+  reviews: (bookId: number, opts: { page?: number; mine?: boolean } = {}) =>
+    `/reviews/${buildQuery({ book: bookId, page: opts.page, mine: opts.mine ? "1" : undefined })}`,
+  collections: (opts: { page?: number; search?: string } = {}) =>
+    `/collections/${buildQuery({ page: opts.page, search: opts.search })}`,
+  collection: (slug: string) => `/collections/${slug}/`,
+  featuredCollections: () => "/collections/featured/",
+  myCollections: () => "/collections/mine/",
+  publishers: (opts: { page?: number; search?: string } = {}) =>
+    `/publishers/${buildQuery({ page: opts.page, search: opts.search })}`,
+  publisher: (slug: string) => `/publishers/${encodeURIComponent(slug)}/`,
+  library: (opts: LibraryOpts = {}) =>
+    `/library/${buildQuery({
+      page: opts.page,
+      page_size: opts.page_size,
+      q: opts.q,
+      kind: opts.kind,
+      ordering: opts.ordering,
+    })}`,
+  payments: (opts: { page?: number } = {}) => `/payments/${buildQuery({ page: opts.page })}`,
+};
+
+export function listBooks(opts: ListBooksOpts = {}): Promise<Paginated<Book>> {
+  return request(paths.books(opts));
 }
 
 export function getBook(id: number): Promise<Book> {
-  return request(`/books/${id}/`);
+  return request(paths.book(id));
+}
+
+export function listCategories(): Promise<Category[]> {
+  return request(paths.categories());
+}
+
+// ---- Wishlist ---------------------------------------------------------------
+
+/** Wishlist changes flip `in_wishlist` on book rows too. */
+const WISHLIST = ["/wishlist/", "/books/"];
+
+export function listWishlist(opts: { page?: number } = {}): Promise<Paginated<Book>> {
+  return request(paths.wishlist(opts));
+}
+
+export function addToWishlist(bookId: number): Promise<WishlistResult> {
+  return mutate("/wishlist/", { method: "POST", body: JSON.stringify({ book: bookId }) }, WISHLIST);
+}
+
+export function removeFromWishlist(bookId: number): Promise<void> {
+  return mutate(`/wishlist/${bookId}/`, { method: "DELETE" }, WISHLIST);
+}
+
+// ---- Certificates, streak, analytics ----------------------------------------
+
+/** The signed-in reader's certificate for a book (404 until the quiz is passed). */
+export function getCertificate(bookId: number): Promise<Certificate> {
+  return request(paths.certificate(bookId));
+}
+
+/** Public verification lookup; the holder is a first name + last initial. */
+export function getPublicCertificate(code: string): Promise<Certificate> {
+  return request(`/certificates/${encodeURIComponent(code)}/`);
+}
+
+export function getStreak(): Promise<Streak> {
+  return request(paths.streak());
+}
+
+/** Staff-only product funnel for the admin console. */
+export function getFunnel(days = 30): Promise<FunnelReport> {
+  return request(paths.funnel(days));
+}
+
+/** The book's quiz (owners only). Correct answers are never included. */
+export function getQuiz(bookId: number): Promise<Quiz> {
+  return request(`/books/${bookId}/quiz/`);
+}
+
+/** Submit answers as { questionId: choiceId }; unanswered questions count as wrong. */
+export function submitQuiz(
+  bookId: number,
+  answers: Record<string, number>
+): Promise<QuizResult> {
+  return request(`/books/${bookId}/quiz/submit/`, {
+    method: "POST",
+    body: JSON.stringify({ answers }),
+  });
 }
 
 export function listAuthors(
@@ -318,6 +640,9 @@ export function getAuthor(id: number): Promise<Author> {
 
 // ---- Commerce / Payments (Razorpay) ---------------------------------------
 //
+/** Everything a purchase / refund changes: ownership flags live on books and collections. */
+const OWNERSHIP = ["/library/", "/payments/", "/books/", "/collections/", "/wishlist/"];
+
 // Buying anything is a two-step server flow:
 //   1. startCheckout(...)  -> a gateway order + the config to open Razorpay.
 //   2. verifyPayment(...)  -> server verifies the signature and grants access.
@@ -327,11 +652,16 @@ export function getAuthor(id: number): Promise<Author> {
 export function startCheckout(
   item:
     | { item_type: "book"; book_id: number }
-    | { item_type: "collection"; collection_slug: string }
+    | { item_type: "collection"; collection_slug: string },
+  promoCode?: string
 ): Promise<CheckoutSession> {
-  return request("/payments/checkout/", {
+  return request<CheckoutSession>("/payments/checkout/", {
     method: "POST",
-    body: JSON.stringify(item),
+    body: JSON.stringify(promoCode ? { ...item, promo_code: promoCode } : item),
+  }).then((session) => {
+    // A free item is granted on the spot (status "paid"): ownership just changed.
+    if (session.status === "paid") OWNERSHIP.forEach(invalidate);
+    return session;
   });
 }
 
@@ -346,10 +676,17 @@ export function verifyPayment(
       }
     | { order_id: string; dev: true }
 ): Promise<VerifyResult> {
-  return request("/payments/verify/", {
-    method: "POST",
-    body: JSON.stringify(data),
-  });
+  return mutate("/payments/verify/", { method: "POST", body: JSON.stringify(data) }, OWNERSHIP);
+}
+
+/** Price a promo code against one item without creating an order. A refusal is an
+ *  ApiError (400) whose `fieldErrors.code[0]` is the reason (see lib/promo.ts). */
+export function validatePromo(data: {
+  code: string;
+  type: "book" | "collection";
+  id: number | string;
+}): Promise<PromoValidation> {
+  return request("/promo/validate/", { method: "POST", body: JSON.stringify(data) });
 }
 
 /** Which checkout flow is live (real gateway, test mode, or off). */
@@ -357,13 +694,14 @@ export function getPaymentConfig(): Promise<PaymentConfig> {
   return request("/payments/config/");
 }
 
-/** The current user's order history. */
-export function getPayments(): Promise<Payment[]> {
-  return request("/payments/");
+/** The current user's order history (paginated, 20 a page). */
+export function getPayments(opts: { page?: number } = {}): Promise<Paginated<Payment>> {
+  return request(paths.payments(opts));
 }
 
-export function getLibrary(): Promise<LibraryEntry[]> {
-  return request("/library/");
+/** The current user's owned books (paginated, 20 a page). */
+export function getLibrary(opts: LibraryOpts = {}): Promise<Paginated<LibraryEntry>> {
+  return request(paths.library(opts));
 }
 
 // ---- Collections ----------------------------------------------------------
@@ -371,22 +709,20 @@ export function getLibrary(): Promise<LibraryEntry[]> {
 export function listCollections(
   opts: { page?: number; search?: string } = {}
 ): Promise<Paginated<Collection>> {
-  return request(
-    `/collections/${buildQuery({ page: opts.page, search: opts.search })}`
-  );
+  return request(paths.collections(opts));
 }
 
 export function getCollection(slug: string): Promise<Collection> {
-  return request(`/collections/${slug}/`);
+  return request(paths.collection(slug));
 }
 
 export function getFeaturedCollections(): Promise<Collection[]> {
-  return request("/collections/featured/");
+  return request(paths.featuredCollections());
 }
 
 /** Collections the current user has purchased. */
 export function getMyCollections(): Promise<Collection[]> {
-  return request("/collections/mine/");
+  return request(paths.myCollections());
 }
 
 // Buying a collection now goes through the payment flow — see startCheckout()
@@ -394,7 +730,7 @@ export function getMyCollections(): Promise<Collection[]> {
 
 // Admin
 export function createCollection(data: FormData): Promise<Collection> {
-  return request("/collections/", { method: "POST", body: data });
+  return mutate("/collections/", { method: "POST", body: data }, ["/collections/"]);
 }
 
 export function updateCollection(
@@ -402,11 +738,11 @@ export function updateCollection(
   data: FormData | Record<string, unknown>
 ): Promise<Collection> {
   const body = data instanceof FormData ? data : JSON.stringify(data);
-  return request(`/collections/${slug}/`, { method: "PATCH", body });
+  return mutate(`/collections/${slug}/`, { method: "PATCH", body }, ["/collections/"]);
 }
 
 export function deleteCollection(slug: string): Promise<void> {
-  return request(`/collections/${slug}/`, { method: "DELETE" });
+  return mutate(`/collections/${slug}/`, { method: "DELETE" }, ["/collections/"]);
 }
 
 // ---- Reading progress -----------------------------------------------------
@@ -423,10 +759,16 @@ export function saveProgress(
   bookId: number,
   data: ProgressUpdate
 ): Promise<Progress> {
-  return request(`/books/${bookId}/progress/`, {
-    method: "PUT",
-    body: JSON.stringify(data),
-  });
+  // The library shows progress; mark it stale (refetched only if it's on screen).
+  // Offline (or unreachable) the write is queued and replayed later; the caller
+  // gets the values back as if saved, so the UI carries on.
+  return mutateOrQueue(
+    `/books/${bookId}/progress/`,
+    { method: "PUT", body: JSON.stringify(data) },
+    ["/library/"],
+    { kind: "progress", key: `progress:${bookId}`, method: "PUT", body: data, onNetworkError: true },
+    () => ({ last_page: 1, audio_position: 0, video_position: 0, percent: 0, ...data, updated_at: new Date().toISOString() })
+  );
 }
 
 /**
@@ -438,6 +780,17 @@ export function saveProgressKeepalive(bookId: number, data: ProgressUpdate): voi
   try {
     const token = getToken();
     if (!token || typeof fetch === "undefined") return;
+    if (isOffline()) {
+      // Nothing will leave the device: park it for the next start / reconnect.
+      void enqueueWrite({
+        kind: "progress",
+        key: `progress:${bookId}`,
+        method: "PUT",
+        path: `/books/${bookId}/progress/`,
+        body: data as Record<string, unknown>,
+      });
+      return;
+    }
     void fetch(`${API_BASE}/books/${bookId}/progress/`, {
       method: "PUT",
       keepalive: true,
@@ -450,6 +803,7 @@ export function saveProgressKeepalive(bookId: number, data: ProgressUpdate): voi
     }).catch(() => {
       // Unloading or offline — the periodic saves already cover most of it.
     });
+    invalidate("/library/");
   } catch {
     // Never let an unload handler throw.
   }
@@ -466,11 +820,29 @@ export function createBookmark(data: {
   page: number;
   label?: string;
 }): Promise<Bookmark> {
-  return request("/bookmarks/", { method: "POST", body: JSON.stringify(data) });
+  return mutateOrQueue(
+    "/bookmarks/",
+    { method: "POST", body: JSON.stringify(data) },
+    ["/bookmarks/"],
+    { kind: "bookmark-create", key: `bookmark:new:${data.book}:${data.page}`, method: "POST", body: data },
+    () => ({
+      id: -Date.now(),
+      book: data.book,
+      page: data.page,
+      label: data.label ?? "",
+      created_at: new Date().toISOString(),
+    })
+  );
 }
 
 export function deleteBookmark(id: number): Promise<void> {
-  return request(`/bookmarks/${id}/`, { method: "DELETE" });
+  return mutateOrQueue(
+    `/bookmarks/${id}/`,
+    { method: "DELETE" },
+    ["/bookmarks/"],
+    { kind: "bookmark-delete", key: `bookmark:${id}`, method: "DELETE", body: null },
+    () => undefined
+  );
 }
 
 // ---- Annotations ----------------------------------------------------------
@@ -486,17 +858,45 @@ export function createAnnotation(data: {
   note?: string;
   color?: string;
 }): Promise<Annotation> {
-  return request("/annotations/", { method: "POST", body: JSON.stringify(data) });
+  return mutateOrQueue(
+    "/annotations/",
+    { method: "POST", body: JSON.stringify(data) },
+    ["/annotations/"],
+    { kind: "annotation-create", key: `annotation:new:${data.book}:${data.page}:${Date.now()}`, method: "POST", body: data },
+    () => ({
+      id: -Date.now(),
+      book: data.book,
+      page: data.page,
+      quoted_text: data.quoted_text ?? "",
+      note: data.note ?? "",
+      color: (data.color ?? "yellow") as Annotation["color"],
+      created_at: new Date().toISOString(),
+    })
+  );
 }
 
 export function deleteAnnotation(id: number): Promise<void> {
-  return request(`/annotations/${id}/`, { method: "DELETE" });
+  return mutateOrQueue(
+    `/annotations/${id}/`,
+    { method: "DELETE" },
+    ["/annotations/"],
+    { kind: "annotation-delete", key: `annotation:${id}`, method: "DELETE", body: null },
+    () => undefined
+  );
 }
 
 // ---- Reviews --------------------------------------------------------------
 
-export function listReviews(bookId: number): Promise<Review[]> {
-  return request(`/reviews/${buildQuery({ book: bookId })}`);
+/** A review changes the book's average rating too. */
+const REVIEW_EFFECTS = ["/reviews/", "/books/"];
+
+/** A page of a book's reviews (10 a page, newest first). `mine` returns only the
+ *  signed-in user's own review (0 or 1 result) — don't hunt for it in page 1. */
+export function listReviews(
+  bookId: number,
+  opts: { page?: number; mine?: boolean } = {}
+): Promise<Paginated<Review>> {
+  return request(paths.reviews(bookId, opts));
 }
 
 export function createReview(data: {
@@ -504,7 +904,7 @@ export function createReview(data: {
   rating: number;
   comment?: string;
 }): Promise<Review> {
-  return request("/reviews/", { method: "POST", body: JSON.stringify(data) });
+  return mutate("/reviews/", { method: "POST", body: JSON.stringify(data) }, REVIEW_EFFECTS);
 }
 
 /** Edit your own review (staff may edit any). */
@@ -512,11 +912,11 @@ export function updateReview(
   id: number,
   data: { rating?: number; comment?: string }
 ): Promise<Review> {
-  return request(`/reviews/${id}/`, { method: "PATCH", body: JSON.stringify(data) });
+  return mutate(`/reviews/${id}/`, { method: "PATCH", body: JSON.stringify(data) }, REVIEW_EFFECTS);
 }
 
 export function deleteReview(id: number): Promise<void> {
-  return request(`/reviews/${id}/`, { method: "DELETE" });
+  return mutate(`/reviews/${id}/`, { method: "DELETE" }, REVIEW_EFFECTS);
 }
 
 // ---- Protected media URLs -------------------------------------------------
@@ -542,14 +942,42 @@ export async function getMediaTicket(
   });
 }
 
-/** Build a streaming URL from an already-issued ticket. */
+/** Build a streaming URL from an already-issued ticket. Absolute when
+ *  NEXT_PUBLIC_MEDIA_ORIGIN is set (bypassing the Next proxy), else relative. */
 export function mediaUrlWithTicket(
   bookId: number,
   kind: MediaKind,
-  ticket: string
+  ticket: string,
+  opts: { sameOrigin?: boolean } = {}
 ): string {
   const endpoint = kind === "pdf" ? "file" : kind; // "audio" | "video"
-  return `${API_BASE}/books/${bookId}/${endpoint}/?ticket=${encodeURIComponent(ticket)}`;
+  const base = opts.sameOrigin ? "" : MEDIA_ORIGIN;
+  return `${base}${API_BASE}/books/${bookId}/${endpoint}/?ticket=${encodeURIComponent(ticket)}`;
+}
+
+/** The public free sample (first few pages) of a book as a PDF. No login or ticket:
+ *  the server only ever serves the opening pages (see store/samples.py). */
+export function sampleUrl(bookId: number): string {
+  return `${API_BASE}/books/${bookId}/sample/`;
+}
+
+/** The dedicated media origin, or "" when media goes through this site. */
+export function mediaOrigin(): string {
+  return MEDIA_ORIGIN;
+}
+
+/**
+ * Everything the user may read, with file versions and sizes, for offline copies.
+ * Resolves null when the server doesn't offer the endpoint (404/501): the offline
+ * feature is then simply unavailable.
+ */
+export async function getOfflineManifest(): Promise<OfflineManifest | null> {
+  try {
+    return await request<OfflineManifest>("/library/offline-manifest/");
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 404 || err.status === 501)) return null;
+    throw err;
+  }
 }
 
 /** Fetch a ticket and return the ready-to-use streaming URL. */
@@ -569,11 +997,27 @@ export function getAdminStats(): Promise<AdminStats> {
   return request("/admin/stats/");
 }
 
+/** Health check for the "System setup" page (email, payments, storage...). */
+export function getSystemStatus(): Promise<SystemStatus> {
+  return request("/admin/system-status/");
+}
+
+/** Sends a real test message. A failed send is an ordinary `{ ok: false, detail }` answer. */
+export function sendTestEmail(to?: string): Promise<{ ok: boolean; to?: string; detail?: string }> {
+  return request("/admin/system-status/test-email/", {
+    method: "POST",
+    body: JSON.stringify(to ? { to } : {}),
+  });
+}
+
 // ---- Catalogue management -------------------------------------------------
+
+/** Book changes show up in collections (previews, counts) and the admin totals. */
+const CATALOGUE = ["/books/", "/collections/", "/admin/stats/"];
 
 /** Create a book. Pass FormData when uploading cover/PDF/audio/video files. */
 export function createBook(data: FormData): Promise<Book> {
-  return request("/books/", { method: "POST", body: data });
+  return mutate("/books/", { method: "POST", body: data }, CATALOGUE);
 }
 
 /** Update a book (partial). FormData for media, or a plain object for quick
@@ -583,21 +1027,18 @@ export function updateBook(
   data: FormData | Record<string, unknown>
 ): Promise<Book> {
   const body = data instanceof FormData ? data : JSON.stringify(data);
-  return request(`/books/${id}/`, { method: "PATCH", body });
+  return mutate(`/books/${id}/`, { method: "PATCH", body }, CATALOGUE);
 }
 
 export function deleteBook(id: number): Promise<void> {
-  return request(`/books/${id}/`, { method: "DELETE" });
+  return mutate(`/books/${id}/`, { method: "DELETE" }, CATALOGUE);
 }
 
 /** Create many books from metadata rows (no file uploads). */
 export function bulkCreateBooks(
   books: Record<string, unknown>[]
 ): Promise<BulkResult> {
-  return request("/books/bulk/", {
-    method: "POST",
-    body: JSON.stringify({ books }),
-  });
+  return mutate("/books/bulk/", { method: "POST", body: JSON.stringify({ books }) }, CATALOGUE);
 }
 
 // ---- YouTube import -------------------------------------------------------
@@ -611,10 +1052,11 @@ export function importYouTube(
   price: string,
   is_published: boolean
 ): Promise<BulkResult> {
-  return request("/admin/import-youtube/", {
-    method: "POST",
-    body: JSON.stringify({ urls, price, is_published }),
-  });
+  return mutate(
+    "/admin/import-youtube/",
+    { method: "POST", body: JSON.stringify({ urls, price, is_published }) },
+    CATALOGUE
+  );
 }
 
 // ---- User management ------------------------------------------------------
@@ -635,14 +1077,11 @@ export function updateAdminUser(
   id: number,
   data: Partial<Pick<AdminUser, "is_staff" | "is_active" | "email">>
 ): Promise<AdminUser> {
-  return request(`/admin/users/${id}/`, {
-    method: "PATCH",
-    body: JSON.stringify(data),
-  });
+  return mutate(`/admin/users/${id}/`, { method: "PATCH", body: JSON.stringify(data) }, ["/admin/users/"]);
 }
 
 export function deleteAdminUser(id: number): Promise<void> {
-  return request(`/admin/users/${id}/`, { method: "DELETE" });
+  return mutate(`/admin/users/${id}/`, { method: "DELETE" }, ["/admin/users/", "/admin/stats/"]);
 }
 
 // ===========================================================================
@@ -657,15 +1096,11 @@ export async function downloadCsv(path: string, filename: string): Promise<void>
   try {
     res = await fetch(`${API_BASE}${path}`, {
       headers: { Accept: "text/csv", ...(token ? { Authorization: `Token ${token}` } : {}) },
-      cache: "no-store",
     });
   } catch {
     throw new ApiError(0, NETWORK_ERROR);
   }
-  if (res.status === 401) {
-    clearToken();
-    if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(AUTH_EXPIRED_EVENT));
-  }
+  if (res.status === 401) dropSession();
   if (!res.ok) throw new ApiError(res.status, `Request failed (${res.status})`);
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);
@@ -683,11 +1118,11 @@ export async function downloadCsv(path: string, filename: string): Promise<void>
 export function listPublishers(
   opts: { page?: number; search?: string } = {}
 ): Promise<Paginated<PublisherCard>> {
-  return request(`/publishers/${buildQuery({ page: opts.page, search: opts.search })}`);
+  return request(paths.publishers(opts));
 }
 
 export function getPublisher(slug: string): Promise<PublisherPublic> {
-  return request(`/publishers/${encodeURIComponent(slug)}/`);
+  return request(paths.publisher(slug));
 }
 
 // ---- Publisher self-service -----------------------------------------------
@@ -702,7 +1137,7 @@ export interface PublisherApplication {
 }
 
 export function applyAsPublisher(data: PublisherApplication): Promise<PublisherProfile> {
-  return request("/publisher/apply/", { method: "POST", body: JSON.stringify(data) });
+  return mutate("/publisher/apply/", { method: "POST", body: JSON.stringify(data) }, ["/publisher/"]);
 }
 
 export function getMyPublisher(): Promise<PublisherProfile> {
@@ -714,8 +1149,11 @@ export function updateMyPublisher(
   data: FormData | Partial<Omit<PublisherApplication, "accept_terms">>
 ): Promise<PublisherProfile> {
   const body = data instanceof FormData ? data : JSON.stringify(data);
-  return request("/publisher/me/", { method: "PATCH", body });
+  return mutate("/publisher/me/", { method: "PATCH", body }, ["/publisher/me/", "/publishers/"]);
 }
+
+/** A publisher's book change also moves the public catalogue and their dashboard. */
+const PUBLISHER_BOOKS = ["/publisher/", "/books/", "/publishers/"];
 
 export function listMyBooks(
   opts: { page?: number; search?: string; review_status?: ReviewStatus | "" } = {}
@@ -734,26 +1172,27 @@ export function getMyBook(id: number): Promise<PublisherBook> {
 }
 
 export function createMyBook(data: FormData): Promise<PublisherBook> {
-  return request("/publisher/books/", { method: "POST", body: data });
+  return mutate("/publisher/books/", { method: "POST", body: data }, PUBLISHER_BOOKS);
 }
 
 export function updateMyBook(id: number, data: FormData): Promise<PublisherBook> {
-  return request(`/publisher/books/${id}/`, { method: "PATCH", body: data });
+  return mutate(`/publisher/books/${id}/`, { method: "PATCH", body: data }, PUBLISHER_BOOKS);
 }
 
 export function deleteMyBook(id: number): Promise<void> {
-  return request(`/publisher/books/${id}/`, { method: "DELETE" });
+  return mutate(`/publisher/books/${id}/`, { method: "DELETE" }, PUBLISHER_BOOKS);
 }
 
 export function submitMyBook(id: number): Promise<PublisherBook> {
-  return request(`/publisher/books/${id}/submit/`, { method: "POST", body: "{}" });
+  return mutate(`/publisher/books/${id}/submit/`, { method: "POST", body: "{}" }, PUBLISHER_BOOKS);
 }
 
 export function setMyBookLive(id: number, live: boolean): Promise<PublisherBook> {
-  return request(`/publisher/books/${id}/${live ? "publish" : "unpublish"}/`, {
-    method: "POST",
-    body: "{}",
-  });
+  return mutate(
+    `/publisher/books/${id}/${live ? "publish" : "unpublish"}/`,
+    { method: "POST", body: "{}" },
+    PUBLISHER_BOOKS
+  );
 }
 
 export function getPublisherSummary(): Promise<PublisherSummary> {
@@ -774,6 +1213,8 @@ export function getMySalesReport(): Promise<SalesReport> {
 
 // ---- Admin: publishers ----------------------------------------------------
 
+const ADMIN_PUBLISHERS = ["/admin/publishers/", "/publishers/"];
+
 export function listAdminPublishers(
   opts: { page?: number; status?: string; search?: string } = {}
 ): Promise<Paginated<AdminPublisherRow>> {
@@ -790,7 +1231,7 @@ export function updateAdminPublisher(
   id: number,
   data: { admin_note?: string; commission_override?: string | null }
 ): Promise<AdminPublisher> {
-  return request(`/admin/publishers/${id}/`, { method: "PATCH", body: JSON.stringify(data) });
+  return mutate(`/admin/publishers/${id}/`, { method: "PATCH", body: JSON.stringify(data) }, ADMIN_PUBLISHERS);
 }
 
 export function publisherAction(
@@ -798,10 +1239,11 @@ export function publisherAction(
   action: "approve" | "reinstate" | "reject" | "suspend",
   reason?: string
 ): Promise<AdminPublisher> {
-  return request(`/admin/publishers/${id}/${action}/`, {
-    method: "POST",
-    body: JSON.stringify(reason !== undefined ? { reason } : {}),
-  });
+  return mutate(
+    `/admin/publishers/${id}/${action}/`,
+    { method: "POST", body: JSON.stringify(reason !== undefined ? { reason } : {}) },
+    ADMIN_PUBLISHERS
+  );
 }
 
 export function listPublisherEarnings(
@@ -819,10 +1261,11 @@ export function recordPublisherPayout(
   id: number,
   data: { reference: string; note?: string }
 ): Promise<Payout> {
-  return request(`/admin/publishers/${id}/payouts/`, {
-    method: "POST",
-    body: JSON.stringify(data),
-  });
+  return mutate(
+    `/admin/publishers/${id}/payouts/`,
+    { method: "POST", body: JSON.stringify(data) },
+    ADMIN_PUBLISHERS
+  );
 }
 
 export function listBookSubmissions(
@@ -831,15 +1274,18 @@ export function listBookSubmissions(
   return request(`/admin/book-submissions/${buildQuery({ page: opts.page, status: opts.status })}`);
 }
 
+const SUBMISSIONS = ["/admin/book-submissions/", "/books/", "/publisher/"];
+
 export function approveSubmission(id: number): Promise<BookSubmission> {
-  return request(`/admin/book-submissions/${id}/approve/`, { method: "POST", body: "{}" });
+  return mutate(`/admin/book-submissions/${id}/approve/`, { method: "POST", body: "{}" }, SUBMISSIONS);
 }
 
 export function rejectSubmission(id: number, note: string): Promise<BookSubmission> {
-  return request(`/admin/book-submissions/${id}/reject/`, {
-    method: "POST",
-    body: JSON.stringify({ note }),
-  });
+  return mutate(
+    `/admin/book-submissions/${id}/reject/`,
+    { method: "POST", body: JSON.stringify({ note }) },
+    SUBMISSIONS
+  );
 }
 
 export function getPublisherReport(): Promise<PublisherReport> {

@@ -1,9 +1,14 @@
 Django==6.0.7
 djangorestframework==3.17.1
-Pillow>=12.3.0
+Pillow==12.3.0
+pypdf==7.4.2              # free PDF samples: slices the first pages of a book's PDF
 
 # --- Production / deployment ---
-gunicorn>=23.0            # WSGI server (Render/Railway/Fly)
-whitenoise>=6.12.0        # serves collected static files from the app
+gunicorn==26.0.0          # WSGI server (Render/Railway/Fly)
+whitenoise==6.12.0        # serves collected static files from the app
 dj-database-url>=3.1.2    # parse a single DATABASE_URL (Neon/Supabase/Render)
 psycopg[binary]>=3.3.4    # PostgreSQL driver
+redis==8.2.1              # shared cache for throttles / login lockout (DJANGO_REDIS_URL)
+django-storages[s3]==1.14.6  # S3 / Cloudflare R2 object storage (AWS_STORAGE_BUCKET_NAME)
+boto3==1.45.5             # S3 client used by django-storages (presigned URLs)
+sentry-sdk==3.1.0         # error reporting, enabled only when SENTRY_DSN is set

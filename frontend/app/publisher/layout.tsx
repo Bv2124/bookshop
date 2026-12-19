@@ -3,6 +3,7 @@
 import { usePathname } from "next/navigation";
 import PublisherGuard from "@/components/publisher/PublisherGuard";
 import PublisherSidebar from "@/components/publisher/PublisherSidebar";
+import MickyChat from "@/components/MickyChat";
 import { useAuth } from "@/lib/auth";
 
 export default function PublisherLayout({ children }: { children: React.ReactNode }) {
@@ -16,6 +17,7 @@ export default function PublisherLayout({ children }: { children: React.ReactNod
         <div className="mx-auto max-w-7xl gap-6 px-4 py-6 sm:flex">
           <PublisherSidebar />
           <div className="min-w-0 flex-1">{children}</div>
+          <MickyChat audience="publisher" />
         </div>
       ) : (
         <div className="mx-auto max-w-3xl px-4 py-8">{children}</div>

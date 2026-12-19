@@ -14,10 +14,15 @@ import {
   getProgress,
   listAnnotations,
   listBookmarks,
+  paths,
   saveProgress,
+  saveProgressKeepalive,
 } from "@/lib/api";
+import { useApiData } from "@/lib/useApiData";
+import { track } from "@/lib/analytics";
 import { useMediaSrc } from "@/lib/useMediaSrc";
 import type { Annotation, AnnotationColor, Bookmark, Book } from "@/lib/types";
+import { friendlyError } from "@/lib/errors";
 import { muted, PageLoader } from "./ui";
 
 // Point pdf.js at its worker (bundled with pdfjs-dist). Required for rendering.
@@ -67,12 +72,14 @@ function isTypingTarget(target: EventTarget | null): boolean {
   );
 }
 
-function errorMessage(err: unknown, fallback: string): string {
-  return err instanceof Error && err.message ? err.message : fallback;
-}
+const errorMessage = friendlyError;
+
+/** Newest-wins insert keeping bookmarks ordered by page. */
+const byPage = (a: Bookmark, b: Bookmark) => a.page - b.page;
 
 export default function PdfReader({ bookId }: { bookId: number }) {
-  const [book, setBook] = useState<Book | null>(null);
+  // Cached by the book page, so the title is usually there at once.
+  const { data: book } = useApiData<Book>(paths.book(bookId), () => getBook(bookId));
   const [numPages, setNumPages] = useState(0);
   const [pageNumber, setPageNumber] = useState(1);
   const [scale, setScale] = useState(1.2);
@@ -93,6 +100,9 @@ export default function PdfReader({ bookId }: { bookId: number }) {
   // Draft highlight captured from a text selection.
   const [draft, setDraft] = useState<{ quoted_text: string; color: AnnotationColor; note: string } | null>(null);
 
+  // A progress save still waiting out its debounce (see the autosave effect).
+  const pendingProgress = useRef<{ last_page: number; percent: number } | null>(null);
+
   const containerRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   // Latest page for effects that must not re-run on every page turn.
@@ -102,14 +112,17 @@ export default function PdfReader({ bookId }: { bookId: number }) {
   }, [pageNumber]);
 
   // Short-lived signed ticket instead of the account token (see useMediaSrc).
-  const { src: pdfSrc, error: srcError } = useMediaSrc(bookId, "pdf");
+  // The ticket request below and the reader data (progress, bookmarks, notes) in
+  // the next effect all start in the same commit, so they run in parallel; a copy
+  // saved for offline use is read from the device instead.
+  const { src: pdfSrc, error: srcError, local, fallbackToNetwork } = useMediaSrc(bookId, "pdf");
   // Stable file descriptor so react-pdf doesn't refetch on every render. PDF.js
   // reads the URL once at load time, so the first ticket is the only one needed.
   const file = useMemo(() => (pdfSrc ? { url: pdfSrc } : null), [pdfSrc]);
 
-  // Initial load: book metadata, saved progress, bookmarks, annotations.
+  // Initial load: saved progress, bookmarks, annotations.
   useEffect(() => {
-    getBook(bookId).then(setBook).catch(() => {});
+    track("read_start", { book: bookId });
     getProgress(bookId)
       .then((p) => {
         if (p.last_page > 0) setPageNumber(p.last_page);
@@ -124,11 +137,35 @@ export default function PdfReader({ bookId }: { bookId: number }) {
   useEffect(() => {
     if (!ready || numPages === 0) return;
     const percent = Math.round((pageNumber / numPages) * 100);
+    // Fire-and-forget, debounced so only the page the reader settles on is sent
+    // (latest wins); it never blocks the UI and a failure is silent.
+    pendingProgress.current = { last_page: pageNumber, percent };
     const t = setTimeout(() => {
+      pendingProgress.current = null;
       saveProgress(bookId, { last_page: pageNumber, percent }).catch(() => {});
     }, 800);
     return () => clearTimeout(t);
   }, [pageNumber, numPages, ready, bookId]);
+
+  // Closing or hiding the tab inside the debounce window: send it with keepalive.
+  useEffect(() => {
+    const flush = () => {
+      const pending = pendingProgress.current;
+      if (!pending) return;
+      pendingProgress.current = null;
+      saveProgressKeepalive(bookId, pending);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") flush();
+    };
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      document.removeEventListener("visibilitychange", onVisibility);
+      flush();
+    };
+  }, [bookId]);
 
   const goTo = useCallback(
     (p: number) => {
@@ -213,19 +250,33 @@ export default function PdfReader({ bookId }: { bookId: number }) {
   async function toggleBookmark() {
     if (currentBookmark) return removeBookmark(currentBookmark.id);
     setActionError(null);
+    // Optimistic: show the bookmark now under a temporary negative id, swap in the
+    // server's copy on success, take it back out on failure.
+    const temp: Bookmark = {
+      id: -Date.now(),
+      book: bookId,
+      page: pageNumber,
+      label: "",
+      created_at: new Date().toISOString(),
+    };
+    setBookmarks((prev) => [...prev, temp].sort(byPage));
     try {
       const bm = await createBookmark({ book: bookId, page: pageNumber, label: "" });
-      setBookmarks((prev) => [...prev, bm].sort((a, b) => a.page - b.page));
+      setBookmarks((prev) => prev.map((b) => (b.id === temp.id ? bm : b)));
     } catch (err) {
+      setBookmarks((prev) => prev.filter((b) => b.id !== temp.id));
       setActionError(errorMessage(err, "Couldn't add the bookmark."));
     }
   }
   async function removeBookmark(id: number) {
+    const removed = bookmarks.find((b) => b.id === id);
+    if (!removed || id < 0) return; // unknown, or still being created
     setActionError(null);
+    setBookmarks((prev) => prev.filter((b) => b.id !== id));
     try {
       await deleteBookmark(id);
-      setBookmarks((prev) => prev.filter((b) => b.id !== id));
     } catch (err) {
+      setBookmarks((prev) => [...prev, removed].sort(byPage));
       setActionError(errorMessage(err, "Couldn't remove the bookmark."));
     }
   }
@@ -238,27 +289,43 @@ export default function PdfReader({ bookId }: { bookId: number }) {
   async function saveDraft() {
     if (!draft) return;
     setActionError(null);
+    const saving = draft;
+    const temp: Annotation = {
+      id: -Date.now(),
+      book: bookId,
+      page: pageNumber,
+      quoted_text: saving.quoted_text,
+      note: saving.note,
+      color: saving.color,
+      created_at: new Date().toISOString(),
+    };
+    setAnnotations((prev) => [...prev, temp]);
+    setDraft(null);
     try {
       const a = await createAnnotation({
         book: bookId,
         page: pageNumber,
-        quoted_text: draft.quoted_text,
-        note: draft.note,
-        color: draft.color,
+        quoted_text: saving.quoted_text,
+        note: saving.note,
+        color: saving.color,
       });
-      setAnnotations((prev) => [...prev, a]);
-      setDraft(null);
+      setAnnotations((prev) => prev.map((x) => (x.id === temp.id ? a : x)));
     } catch (err) {
-      // Keep the draft so the note isn't lost.
+      // Roll back and hand the draft back so the note isn't lost.
+      setAnnotations((prev) => prev.filter((x) => x.id !== temp.id));
+      setDraft((current) => current ?? saving);
       setActionError(errorMessage(err, "Couldn't save the note."));
     }
   }
   async function removeAnnotation(id: number) {
+    const removed = annotations.find((a) => a.id === id);
+    if (!removed || id < 0) return;
     setActionError(null);
+    setAnnotations((prev) => prev.filter((a) => a.id !== id));
     try {
       await deleteAnnotation(id);
-      setAnnotations((prev) => prev.filter((a) => a.id !== id));
     } catch (err) {
+      setAnnotations((prev) => [...prev, removed].sort((a, b) => a.id - b.id));
       setActionError(errorMessage(err, "Couldn't delete the note."));
     }
   }
@@ -278,6 +345,15 @@ export default function PdfReader({ bookId }: { bookId: number }) {
         <Link href={`/books/${bookId}`} className="text-zinc-500 dark:text-zinc-400 hover:underline">
           ← {book?.title ?? "Back"}
         </Link>
+
+        {book?.has_quiz && (
+          <Link
+            href={`/books/${bookId}/quiz`}
+            className="text-xs text-zinc-500 underline-offset-2 hover:underline dark:text-zinc-400"
+          >
+            Take the quiz
+          </Link>
+        )}
 
         <div className="mx-2 h-5 w-px bg-zinc-200 dark:bg-zinc-800" />
 
@@ -377,7 +453,11 @@ export default function PdfReader({ bookId }: { bookId: number }) {
           <Document
             file={file}
             onLoadSuccess={onDocumentLoad}
-            onLoadError={(e) => setLoadError(e.message)}
+            onLoadError={(e) => {
+              // A broken offline copy (evicted, corrupt): read the streamed one instead.
+              if (local) fallbackToNetwork();
+              else setLoadError(e.message);
+            }}
             loading={<PageLoader />}
             error={
               <div className="py-20 text-center text-red-600">

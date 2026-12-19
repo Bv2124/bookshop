@@ -117,7 +117,7 @@ export default function PublisherProfilePage() {
           </label>
           {profile.logo && (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={profile.logo} alt="Current logo" className="mb-2 h-16 w-16 rounded-md border border-zinc-200 object-cover dark:border-zinc-700" />
+            <img src={profile.logo} alt="Current logo" width={64} height={64} decoding="async" className="mb-2 h-16 w-16 rounded-md border border-zinc-200 object-cover dark:border-zinc-700" />
           )}
           <input id="pf-logo" ref={logoRef} type="file" accept="image/*"
             className="block w-full text-sm text-zinc-600 file:mr-3 file:rounded-md file:border-0 file:bg-zinc-900 file:px-3 file:py-2 file:text-sm file:font-medium file:text-white hover:file:bg-zinc-700 dark:text-zinc-400" />

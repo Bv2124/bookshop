@@ -21,6 +21,8 @@ from django.contrib import admin
 from django.urls import include, path, re_path
 from django.views.static import serve
 
+from store.health import healthz
+
 
 def _env_bool(name, default=False):
     return os.environ.get(name, str(default)).strip().lower() in ("1", "true", "yes", "on")
@@ -31,7 +33,11 @@ admin.site.site_title = "Vaasi admin"
 admin.site.index_title = "Dashboard"
 
 urlpatterns = [
-    path('admin/', admin.site.urls),
+    # Liveness probe for the platform health check (see store/health.py).
+    path('healthz/', healthz, name='healthz'),
+    # The admin URL is configurable (DJANGO_ADMIN_PATH) so it isn't at the
+    # guessable /admin/ - see settings.ADMIN_PATH.
+    path(settings.ADMIN_PATH, admin.site.urls),
     path('api/', include('store.urls')),
 ]
 

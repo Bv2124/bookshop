@@ -3,10 +3,12 @@ from decimal import Decimal
 from pathlib import Path
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.core.files.storage import FileSystemStorage
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models import Q
+from django.db.models.functions import Upper
 from django.utils.deconstruct import deconstructible
 from django.utils.functional import cached_property
 from django.utils.text import slugify
@@ -46,6 +48,23 @@ class ProtectedStorage(FileSystemStorage):
 # ownership-checked streaming views.
 protected_storage = ProtectedStorage()
 
+
+def get_protected_storage():
+    """Storage for the paid files (PDF / audio / video).
+
+    Local disk (``ProtectedStorage``) by default. When object storage is enabled
+    (``AWS_STORAGE_BUCKET_NAME``), a PRIVATE S3/R2 location instead - see
+    ``settings.PROTECTED_S3_OPTIONS``. Passed to the FileFields as a *callable* so
+    the choice follows the environment and migrations record the function, not
+    one machine's storage instance.
+    """
+    options = getattr(settings, "PROTECTED_S3_OPTIONS", None)
+    if options:
+        from storages.backends.s3 import S3Storage
+
+        return S3Storage(**options)
+    return protected_storage
+
 # All money columns use this size. 10 digits with 2 decimals stores up to
 # 99,999,999.99 — comfortably more than any single book/bundle price in INR
 # (paise precision), with headroom so we never have to migrate the column again
@@ -57,6 +76,9 @@ MONEY_DECIMAL_PLACES = 2
 class Author(models.Model):
     name = models.CharField(max_length=120)
     bio = models.TextField(blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["name"])]
 
     def __str__(self):
         return self.name
@@ -123,6 +145,7 @@ class Publisher(models.Model):
 
     class Meta:
         ordering = ["display_name"]
+        indexes = [models.Index(fields=["status"])]
 
     def __str__(self):
         return self.display_name
@@ -142,6 +165,58 @@ class Publisher(models.Model):
             base = slugify(self.display_name) or "publisher"
             slug, n = base, 2
             while Publisher.objects.exclude(pk=self.pk).filter(slug=slug).exists():
+                slug = f"{base}-{n}"
+                n += 1
+            self.slug = slug
+        super().save(*args, **kwargs)
+
+
+class Category(models.Model):
+    """A browsable shelf/genre a book can belong to (Education, Thriller...).
+    One per book (``Book.category``) so the catalogue can be filtered by it.
+
+    Two levels at most: a top-level category (``parent`` empty) can have
+    sub-categories (Education > Science). A book is filed under the most specific
+    one; browsing a parent shelf also lists the books in its sub-categories."""
+
+    name = models.CharField(max_length=80)
+    slug = models.SlugField(max_length=100, unique=True, blank=True)
+    parent = models.ForeignKey(
+        "self",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="children",
+        help_text="Leave empty for a top-level category.",
+    )
+    sort_order = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        ordering = ["sort_order", "name"]
+        verbose_name_plural = "categories"
+
+    def __str__(self):
+        return f"{self.parent.name} › {self.name}" if self.parent_id else self.name
+
+    def clean(self):
+        super().clean()
+        if self.parent_id:
+            if self.pk and self.parent_id == self.pk:
+                raise ValidationError({"parent": "A category can't be its own parent."})
+            if self.parent.parent_id:
+                raise ValidationError(
+                    {"parent": "Sub-categories can't be nested more than one level deep."}
+                )
+            if self.pk and self.children.exists():
+                raise ValidationError(
+                    {"parent": "This category has sub-categories, so it must stay top-level."}
+                )
+
+    def save(self, *args, **kwargs):
+        if not self.slug:
+            base = slugify(self.name) or "category"
+            slug, n = base, 2
+            while Category.objects.exclude(pk=self.pk).filter(slug=slug).exists():
                 slug = f"{base}-{n}"
                 n += 1
             self.slug = slug
@@ -170,6 +245,15 @@ class Book(models.Model):
     )
     review_note = models.CharField(max_length=300, blank=True, default="")
 
+    # SET_NULL: removing a category just un-shelves its books.
+    category = models.ForeignKey(
+        "Category",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="books",
+    )
+
     title = models.CharField(max_length=200)
     # Price in the store currency (INR by default — see settings.PAYMENTS_CURRENCY).
     # 0 means "free": checkout grants it without a gateway (see commerce.py).
@@ -192,14 +276,19 @@ class Book(models.Model):
     # --- Reading-store fields -------------------------------------------------
     description = models.TextField(blank=True, default="")
     cover_image = models.ImageField(upload_to="covers/", blank=True, null=True)
+    # ~400px webp made from cover_image (see _make_cover_thumb): list/grid views use
+    # this, so a page of 20 covers is ~200 KB instead of ~1 MB on a slow connection.
+    cover_thumb = models.ImageField(
+        upload_to="covers/thumbs/", blank=True, null=True, editable=False
+    )
     pdf_file = models.FileField(
-        storage=protected_storage, upload_to="pdfs/", blank=True, null=True
+        storage=get_protected_storage, upload_to="pdfs/", blank=True, null=True
     )
     audio_file = models.FileField(
-        storage=protected_storage, upload_to="audio/", blank=True, null=True
+        storage=get_protected_storage, upload_to="audio/", blank=True, null=True
     )
     video_file = models.FileField(
-        storage=protected_storage, upload_to="video/", blank=True, null=True
+        storage=get_protected_storage, upload_to="video/", blank=True, null=True
     )
     # Alternative to uploading: an external (e.g. CDN) video URL. When set, the
     # streaming endpoint redirects owners here instead of serving a local file.
@@ -209,12 +298,70 @@ class Book(models.Model):
     # Length of the video in seconds.
     video_duration = models.PositiveIntegerField(blank=True, null=True)
     page_count = models.PositiveIntegerField(blank=True, null=True)
+    # How many opening pages anyone may read for free before buying (0 = no
+    # sample). Never more than total-1 pages, whatever this says (see samples.py).
+    sample_pages = models.PositiveSmallIntegerField(default=5)
     # When False the book is hidden from the public catalogue (draft).
     is_published = models.BooleanField(default=True)
+    # "Keep learning": other catalogue books worth reading next. One-directional
+    # (A -> B does not imply B -> A); shown on the book page, published ones only.
+    related_books = models.ManyToManyField(
+        "self", symmetrical=False, blank=True, related_name="recommended_by"
+    )
     created_at = models.DateTimeField(auto_now_add=True)
+    # Bumped on every save(); the offline manifest uses it to tell clients a
+    # book's details changed. (QuerySet.update() does not touch it.)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        indexes = [
+            # The catalogue is "published books, by title" (default order) or by
+            # newest; publishers manage "my books by review state".
+            models.Index(fields=["is_published", "title"]),
+            models.Index(fields=["is_published", "-created_at"]),
+            models.Index(fields=["publisher", "review_status"]),
+            # The admin review queue filters on the state alone ("all pending").
+            models.Index(fields=["review_status"]),
+        ]
 
     def __str__(self):
         return self.title
+
+    def save(self, *args, **kwargs):
+        # A freshly assigned upload is not "committed" until super().save() stores it.
+        new_cover = bool(self.cover_image) and not getattr(self.cover_image, "_committed", True)
+        super().save(*args, **kwargs)
+        if self.cover_image and (new_cover or not self.cover_thumb):
+            self._make_cover_thumb()
+
+    def _make_cover_thumb(self) -> None:
+        """Build the small cover. Best-effort: a missing/corrupt file must never
+        break saving a book, so failures are logged and the full cover is used."""
+        import io
+        import logging
+
+        from django.core.files.base import ContentFile
+        from PIL import Image
+
+        try:
+            self.cover_image.open("rb")
+            try:
+                img = Image.open(self.cover_image)
+                img.load()
+            finally:
+                self.cover_image.close()
+            img = img.convert("RGB")
+            img.thumbnail((400, 534))  # keeps the 3:4 cover shape
+            buf = io.BytesIO()
+            img.save(buf, "WEBP", quality=72, method=4)  # 4 ~ 2x faster than 6, same size/quality to the eye
+            if self.cover_thumb:
+                self.cover_thumb.delete(save=False)  # don't orphan the old one
+            self.cover_thumb.save(f"thumb-{self.pk}.webp", ContentFile(buf.getvalue()), save=False)
+            type(self).objects.filter(pk=self.pk).update(cover_thumb=self.cover_thumb.name)
+        except Exception:  # noqa: BLE001 - deliberately broad, see docstring
+            logging.getLogger("store").warning(
+                "Could not build a cover thumbnail for book %s", self.pk, exc_info=True
+            )
 
     @property
     def has_pdf(self) -> bool:
@@ -249,6 +396,8 @@ class Purchase(models.Model):
     class Meta:
         unique_together = ("user", "book")
         ordering = ["-purchased_at"]
+        # "my library, newest first" reads straight off this index.
+        indexes = [models.Index(fields=["user", "-purchased_at"])]
 
     def __str__(self):
         return f"{self.user} owns {self.book}"
@@ -379,6 +528,11 @@ class Collection(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["is_published", "is_featured"]),
+            # store/access.py and the library ask "which free shelves are live?".
+            models.Index(fields=["is_open", "is_published"]),
+        ]
 
     def __str__(self):
         return self.title
@@ -433,6 +587,7 @@ class CollectionPurchase(models.Model):
     class Meta:
         unique_together = ("user", "collection")
         ordering = ["-purchased_at"]
+        indexes = [models.Index(fields=["user", "-purchased_at"])]
 
     def __str__(self):
         return f"{self.user} owns collection {self.collection}"
@@ -458,6 +613,7 @@ class Review(models.Model):
     class Meta:
         unique_together = ("user", "book")
         ordering = ["-created_at"]
+        indexes = [models.Index(fields=["book", "-created_at"])]
         constraints = [
             models.CheckConstraint(
                 condition=Q(rating__gte=1, rating__lte=5),
@@ -607,6 +763,25 @@ class Payment(models.Model):
     )
     error_message = models.CharField(max_length=300, blank=True, default="")
 
+    # Promo code applied at checkout. ``amount`` is always what was actually
+    # charged (original price minus ``discount_amount``), so publisher earnings,
+    # refunds and gateway amount checks all work off the paid figure.
+    promo = models.ForeignKey(
+        "PromoCode",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="payments",
+    )
+    # Snapshot of the code text, so receipts survive the code being deleted.
+    promo_code = models.CharField(max_length=40, blank=True, default="")
+    discount_amount = models.DecimalField(
+        max_digits=MONEY_MAX_DIGITS, decimal_places=MONEY_DECIMAL_PLACES,
+        null=True, blank=True,
+    )
+    # Set once the "you left something in your cart" email went out.
+    reminder_sent_at = models.DateTimeField(null=True, blank=True)
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -615,6 +790,7 @@ class Payment(models.Model):
         indexes = [
             models.Index(fields=["user", "status"]),
             models.Index(fields=["status", "created_at"]),
+            models.Index(fields=["user", "-created_at"]),
         ]
 
     def __str__(self):
@@ -727,3 +903,322 @@ class EarningEntry(models.Model):
 
     def __str__(self):
         return f"{self.get_kind_display()} {self.net} for {self.publisher}"
+
+
+class BookLink(models.Model):
+    """An external "further learning" resource attached to a book (article,
+    video, course...). Opens in a new tab; never fetched or proxied by us."""
+
+    class Kind(models.TextChoices):
+        ARTICLE = "article", "Article"
+        VIDEO = "video", "Video"
+        COURSE = "course", "Course"
+        BOOK = "book", "Book"
+        TOOL = "tool", "Tool"
+
+    book = models.ForeignKey(Book, on_delete=models.CASCADE, related_name="links")
+    title = models.CharField(max_length=160)
+    url = models.URLField(max_length=500)
+    kind = models.CharField(max_length=10, choices=Kind.choices, default=Kind.ARTICLE)
+    description = models.CharField(max_length=300, blank=True, default="")
+    position = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        ordering = ["position", "id"]
+
+    def __str__(self):
+        return f"{self.title} ({self.book})"
+
+
+class Quiz(models.Model):
+    """A short multiple-choice check on what a book taught. One per book."""
+
+    book = models.OneToOneField(Book, on_delete=models.CASCADE, related_name="quiz")
+    title = models.CharField(max_length=160, blank=True, default="")
+    description = models.CharField(max_length=300, blank=True, default="")
+    pass_percent = models.PositiveSmallIntegerField(
+        default=70, validators=[MaxValueValidator(100)]
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name_plural = "quizzes"
+
+    def __str__(self):
+        return self.title or f"Quiz: {self.book}"
+
+
+class QuizQuestion(models.Model):
+    quiz = models.ForeignKey(Quiz, on_delete=models.CASCADE, related_name="questions")
+    text = models.CharField(max_length=400)
+    # Shown after answering, whether right or wrong - the "learning" part.
+    explanation = models.CharField(max_length=500, blank=True, default="")
+    position = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        ordering = ["position", "id"]
+
+    def __str__(self):
+        return self.text[:60]
+
+
+class QuizChoice(models.Model):
+    question = models.ForeignKey(
+        QuizQuestion, on_delete=models.CASCADE, related_name="choices"
+    )
+    text = models.CharField(max_length=300)
+    is_correct = models.BooleanField(default=False)
+    position = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        ordering = ["position", "id"]
+
+    def __str__(self):
+        return self.text[:60]
+
+
+class QuizAttempt(models.Model):
+    """One submitted run of a quiz (every attempt is kept; the best one counts)."""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="quiz_attempts"
+    )
+    quiz = models.ForeignKey(Quiz, on_delete=models.CASCADE, related_name="attempts")
+    score = models.PositiveSmallIntegerField()
+    total = models.PositiveSmallIntegerField()
+    percent = models.PositiveSmallIntegerField()
+    passed = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [models.Index(fields=["user", "quiz"])]
+
+
+# ---------------------------------------------------------------------------
+# Wishlist, promo codes, certificates, activity, analytics, profile
+# ---------------------------------------------------------------------------
+
+class WishlistItem(models.Model):
+    """A book a user saved for later."""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="wishlist_items"
+    )
+    book = models.ForeignKey(Book, on_delete=models.CASCADE, related_name="wishlisted_by")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(fields=["user", "book"], name="uniq_wishlist_user_book"),
+        ]
+        indexes = [models.Index(fields=["user", "-created_at"])]
+
+    def __str__(self):
+        return f"{self.user} wants {self.book}"
+
+
+class PromoCode(models.Model):
+    """A discount code. Exactly one of ``percent_off`` / ``amount_off`` is set.
+
+    Codes are stored upper-case and unique case-insensitively. A redemption is
+    only written when the discounted payment actually COMPLETES
+    (store/commerce.py), never when it is merely started.
+    """
+
+    class AppliesTo(models.TextChoices):
+        ALL = "all", "Any book or collection"
+        BOOKS = "books", "Books only"
+        COLLECTIONS = "collections", "Collections only"
+
+    code = models.CharField(max_length=40)
+    percent_off = models.PositiveSmallIntegerField(
+        null=True, blank=True,
+        validators=[MinValueValidator(1), MaxValueValidator(100)],
+        help_text="1-100. Leave empty when using a flat amount.",
+    )
+    amount_off = models.DecimalField(
+        max_digits=MONEY_MAX_DIGITS, decimal_places=MONEY_DECIMAL_PLACES,
+        null=True, blank=True, validators=[MinValueValidator(Decimal("0.01"))],
+        help_text="Flat discount in the store currency. Leave empty when using a percentage.",
+    )
+    active = models.BooleanField(default=True)
+    valid_from = models.DateTimeField(null=True, blank=True)
+    valid_until = models.DateTimeField(null=True, blank=True)
+    max_redemptions = models.PositiveIntegerField(
+        null=True, blank=True, help_text="Total uses across all users. Empty = unlimited."
+    )
+    per_user_limit = models.PositiveSmallIntegerField(default=1)
+    min_amount = models.DecimalField(
+        max_digits=MONEY_MAX_DIGITS, decimal_places=MONEY_DECIMAL_PLACES,
+        null=True, blank=True, help_text="Minimum item price for the code to apply.",
+    )
+    applies_to = models.CharField(
+        max_length=12, choices=AppliesTo.choices, default=AppliesTo.ALL
+    )
+    # Optional: restrict the code to one specific item.
+    book = models.ForeignKey(
+        Book, on_delete=models.CASCADE, null=True, blank=True, related_name="promo_codes"
+    )
+    collection = models.ForeignKey(
+        Collection, on_delete=models.CASCADE, null=True, blank=True, related_name="promo_codes"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(Upper("code"), name="uniq_promo_code_ci"),
+            models.CheckConstraint(
+                condition=(
+                    Q(percent_off__isnull=False, amount_off__isnull=True)
+                    | Q(percent_off__isnull=True, amount_off__isnull=False)
+                ),
+                name="promo_percent_xor_amount",
+            ),
+            models.CheckConstraint(
+                condition=Q(percent_off__isnull=True)
+                | (Q(percent_off__gte=1) & Q(percent_off__lte=100)),
+                name="promo_percent_1_to_100",
+            ),
+        ]
+
+    def __str__(self):
+        return self.code
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+
+        if (self.percent_off is None) == (self.amount_off is None):
+            raise ValidationError("Set either a percentage or a flat amount (not both).")
+        if self.valid_from and self.valid_until and self.valid_until <= self.valid_from:
+            raise ValidationError("'Valid until' must be after 'valid from'.")
+
+    def save(self, *args, **kwargs):
+        self.code = (self.code or "").strip().upper()
+        super().save(*args, **kwargs)
+
+    @property
+    def description(self) -> str:
+        if self.percent_off is not None:
+            return f"{self.percent_off}% off"
+        return f"{self.amount_off} off"
+
+
+class PromoRedemption(models.Model):
+    """One completed use of a promo code. ``payment`` is one-to-one, so a payment
+    (completed by both the browser verify and the webhook) can only count once."""
+
+    promo = models.ForeignKey(PromoCode, on_delete=models.PROTECT, related_name="redemptions")
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="promo_redemptions"
+    )
+    payment = models.OneToOneField(
+        Payment, on_delete=models.PROTECT, related_name="promo_redemption"
+    )
+    amount_discounted = models.DecimalField(
+        max_digits=MONEY_MAX_DIGITS, decimal_places=MONEY_DECIMAL_PLACES
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["promo", "user"])]
+
+    def __str__(self):
+        return f"{self.promo} used by {self.user}"
+
+
+class Certificate(models.Model):
+    """Awarded the first time a reader passes a book's quiz. ``score`` is the
+    percentage of the attempt that earned it. The ``code`` is public: anyone with
+    it can verify the certificate (name shown as first name + last initial)."""
+
+    code = models.CharField(max_length=24, unique=True)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="certificates"
+    )
+    book = models.ForeignKey(Book, on_delete=models.CASCADE, related_name="certificates")
+    attempt = models.ForeignKey(
+        QuizAttempt, on_delete=models.SET_NULL, null=True, blank=True, related_name="certificates"
+    )
+    score = models.PositiveSmallIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(fields=["user", "book"], name="uniq_certificate_user_book"),
+        ]
+
+    def __str__(self):
+        return f"Certificate {self.code} ({self.user} / {self.book})"
+
+
+class ReadingActivity(models.Model):
+    """One row per user per day they read, listened or watched (drives streaks).
+    ``events`` counts the progress saves that day; the day is computed in
+    ``settings.ACTIVITY_TIMEZONE`` (UTC unless configured)."""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="reading_activity"
+    )
+    date = models.DateField()
+    events = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        ordering = ["-date"]
+        verbose_name_plural = "reading activity"
+        constraints = [
+            models.UniqueConstraint(fields=["user", "date"], name="uniq_activity_user_date"),
+        ]
+
+    def __str__(self):
+        return f"{self.user} active on {self.date}"
+
+
+class AnalyticsEvent(models.Model):
+    """A first-party product event (see store/analytics.py). Holds no PII: a
+    numeric user id and a client-generated session id, never emails or names."""
+
+    name = models.CharField(max_length=40)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="+",
+    )
+    session = models.CharField(max_length=64, null=True, blank=True)
+    props = models.JSONField(default=dict, blank=True)
+    path = models.CharField(max_length=300, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(fields=["name", "created_at"]),
+            models.Index(fields=["created_at"]),
+        ]
+
+    def __str__(self):
+        return f"{self.name} @ {self.created_at:%Y-%m-%d %H:%M}"
+
+
+class UserProfile(models.Model):
+    """Per-user preferences that don't belong on the auth User. Created lazily
+    (see ``profile_for``); a user without a row has the defaults."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="profile"
+    )
+    # Reminder / new-release emails. Transactional mail (codes, receipts) ignores it.
+    marketing_opt_in = models.BooleanField(default=True)
+    last_engagement_email_at = models.DateTimeField(null=True, blank=True)
+
+    def __str__(self):
+        return f"Profile of {self.user}"
+
+
+def profile_for(user) -> "UserProfile":
+    """The user's profile, created on first use."""
+    profile, _ = UserProfile.objects.get_or_create(user=user)
+    return profile

@@ -2,6 +2,7 @@
 
 import AdminGuard from "@/components/admin/AdminGuard";
 import AdminSidebar from "@/components/admin/AdminSidebar";
+import MickyChat from "@/components/MickyChat";
 
 export default function AdminLayout({
   children,
@@ -14,6 +15,7 @@ export default function AdminLayout({
         <AdminSidebar />
         <div className="min-w-0 flex-1">{children}</div>
       </div>
+      <MickyChat audience="admin" />
     </AdminGuard>
   );
 }

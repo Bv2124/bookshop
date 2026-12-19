@@ -10,7 +10,10 @@ from store.models import Book
 
 # title -> working MP4 URL (range-enabled, public)
 URLS = {
-    "Big Buck Bunny": "https://media.w3.org/2010/05/bunny/movie.mp4",
+    # Not bunny/movie.mp4: that one is 249 MB with the moov atom at the end of the
+    # file, which makes the browser chain several huge range requests and fail on
+    # some networks. This 1 MB clip has its moov atom first, so it starts instantly.
+    "Big Buck Bunny": "https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/360/Big_Buck_Bunny_360_10s_1MB.mp4",
     "Elephants Dream": "https://media.w3.org/2010/05/video/movie_300.mp4",
     "Sintel": "https://media.w3.org/2010/05/sintel/trailer.mp4",
     "Tears Of Steel": "https://test-videos.co.uk/vids/jellyfish/mp4/h264/720/Jellyfish_720_10s_1MB.mp4",

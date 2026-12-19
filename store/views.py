@@ -1,13 +1,32 @@
 import json
 import logging
 import mimetypes
+import os
 import re
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from decimal import Decimal, InvalidOperation
+from datetime import timezone as dt_timezone
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
-from django.db.models import Avg, Count, Prefetch, ProtectedError, Q, Sum
+from django.core.files.storage import FileSystemStorage
+from django.db.models import (
+    Avg,
+    F,
+    Case,
+    Count,
+    DateTimeField,
+    OuterRef,
+    Prefetch,
+    ProtectedError,
+    Q,
+    Subquery,
+    Sum,
+    Value,
+    When,
+)
+from django.db.models.functions import Coalesce, Lower
 from django.utils import timezone
 from django.http import (
     FileResponse,
@@ -16,6 +35,8 @@ from django.http import (
     StreamingHttpResponse,
 )
 from django.shortcuts import get_object_or_404
+from django.utils.cache import get_conditional_response
+from django.utils.http import http_date
 from django.utils import timezone
 from rest_framework import filters, permissions, serializers, status, viewsets
 from rest_framework.authtoken.models import Token
@@ -27,13 +48,15 @@ from rest_framework.decorators import (
     throttle_classes,
 )
 from rest_framework.exceptions import PermissionDenied
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
-from rest_framework.throttling import ScopedRateThrottle
+from rest_framework.throttling import ScopedRateThrottle, UserRateThrottle
 from rest_framework.views import APIView
 
-from . import commerce, emails, lockout, payments
+from . import activity, commerce, emails, lockout, payments, quizzes
 from .publishing import money as publishing_money
 from .access import owned_book_ids, user_can_read
+from .bookstats import book_extras, ratings_and_counts
 from .commerce import CheckoutError
 from .signing import make_media_ticket, read_media_ticket, ttl_seconds
 from .models import (
@@ -52,10 +75,12 @@ from .models import (
     Purchase,
     ReadingProgress,
     Review,
+    profile_for,
 )
 from .authentication import token_expired
 from .serializers import (
     MAX_YOUTUBE_IMPORT_URLS,
+    AccountUpdateSerializer,
     AdminUserSerializer,
     AnnotationSerializer,
     AuthorSerializer,
@@ -82,7 +107,13 @@ from .serializers import (
     VerifyEmailSerializer,
 )
 # Re-exported: `from store.views import AuthRateThrottle` predates throttles.py.
-from .throttles import AuthRateThrottle, LoginUsernameThrottle, SensitiveAuthThrottle
+from .throttles import (
+    AuthRateThrottle,
+    LoginUsernameThrottle,
+    MediaStreamThrottle,
+    MediaTicketThrottle,
+    SensitiveAuthThrottle,
+)
 from .youtube import download_bytes, fetch_oembed
 
 User = get_user_model()
@@ -90,6 +121,8 @@ logger = logging.getLogger("store.payments")
 # Auth events (failed logins, lockouts, OTP issue/verify) so ops can spot an
 # attack in progress. Never log codes, tokens, or passwords.
 logger_auth = logging.getLogger("store.auth")
+# One INFO line per media ticket issued, so downloads/opens are countable.
+logger_media = logging.getLogger("store.media")
 
 # Upper bounds on batch/admin endpoints so a single request can't tie up a
 # worker with unbounded work (see audit M3). Generous enough for real bulk use.
@@ -124,6 +157,18 @@ def ratings_for(book_ids) -> dict:
         .values("book_id")
         .annotate(avg=Avg("rating"))
     }
+
+
+class StandardPagination(PageNumberPagination):
+    """20 per page by default; clients on fast links may ask for up to 50."""
+
+    page_size = 20
+    page_size_query_param = "page_size"
+    max_page_size = 50
+
+
+class ReviewPagination(StandardPagination):
+    page_size = 10  # reviews are long-ish text; keep the first paint small
 
 
 class _ProtectedDestroyMixin:
@@ -200,35 +245,81 @@ def _harden_media_headers(resp):
     return resp
 
 
+def _is_local_storage(storage) -> bool:
+    return isinstance(storage, FileSystemStorage)
+
+
+def _file_validators(file_field, size):
+    """(weak ETag, last-modified epoch|None) from size + mtime - no hashing.
+
+    Lets the offline client revalidate a downloaded file with a cheap 304 instead
+    of fetching it again. Falls back to a size-only tag if the storage can't say
+    when the file changed."""
+    try:
+        mtime = int(file_field.storage.get_modified_time(file_field.name).timestamp())
+    except (NotImplementedError, OSError, ValueError, AttributeError):
+        mtime = None
+    return f'W/"{size:x}-{mtime or 0:x}"', mtime
+
+
+def _with_validators(resp, etag, mtime):
+    resp["ETag"] = etag
+    if mtime is not None:
+        resp["Last-Modified"] = http_date(mtime)
+    return resp
+
+
 def stream_protected_file(request, file_field, download_name):
     """Stream a protected file with HTTP Range support (so audio can seek).
 
     Returns 200 for a full body, or 206 (Partial Content) when the client sends
-    a Range header — required for <audio> scrubbing and resuming.
+    a Range header — required for <audio> scrubbing and resuming. Callers have
+    ALREADY done the ownership checks.
+
+    With object storage the bytes aren't ours to stream: the owner is sent a 302
+    to a short-lived presigned URL and S3/R2 serves the file (Range included).
     """
+    if not _is_local_storage(file_field.storage):
+        url = file_field.storage.url(
+            file_field.name,
+            expire=getattr(settings, "PROTECTED_PRESIGN_SECONDS", 300),
+        )
+        return _harden_media_headers(HttpResponseRedirect(url))
+
     content_type = mimetypes.guess_type(download_name)[0] or "application/octet-stream"
     size = file_field.size
+    etag, mtime = _file_validators(file_field, size)
     range_header = request.headers.get("Range")
 
     if not range_header:
+        # Offline clients revalidate downloaded files: 304 with no body.
+        not_modified = get_conditional_response(
+            request, etag=etag, last_modified=mtime
+        )
+        if not_modified is not None:
+            return _harden_media_headers(_with_validators(not_modified, etag, mtime))
         resp = FileResponse(
             file_field.open("rb"), content_type=content_type
         )
         resp["Accept-Ranges"] = "bytes"
         resp["Content-Length"] = str(size)
-        return _harden_media_headers(resp)
+        return _harden_media_headers(_with_validators(resp, etag, mtime))
 
     match = RANGE_RE.match(range_header)
     if not match:
         return _harden_media_headers(
-            FileResponse(file_field.open("rb"), content_type=content_type)
+            _with_validators(
+                FileResponse(file_field.open("rb"), content_type=content_type), etag, mtime
+            )
         )
 
     start_s, end_s = match.groups()
     if not start_s and not end_s:
         # "bytes=-" is malformed; serve the whole body.
         return _harden_media_headers(
-            FileResponse(file_field.open("rb"), content_type=content_type)
+            _with_validators(
+                FileResponse(file_field.open("rb"), content_type=content_type), etag, mtime
+            )
         )
     if start_s:
         start = int(start_s)
@@ -267,7 +358,7 @@ def stream_protected_file(request, file_field, download_name):
     resp["Content-Range"] = f"bytes {start}-{end}/{size}"
     resp["Accept-Ranges"] = "bytes"
     resp["Content-Length"] = str(length)
-    return _harden_media_headers(resp)
+    return _harden_media_headers(_with_validators(resp, etag, mtime))
 
 
 # ---- Auth -----------------------------------------------------------------
@@ -433,9 +524,17 @@ class LoginView(ObtainAuthToken):
         return Response({"token": token.key, "user": UserSerializer(user).data})
 
 
-@api_view(["GET"])
+@api_view(["GET", "PATCH"])
 @permission_classes([permissions.IsAuthenticated])
 def me(request):
+    if request.method == "PATCH":
+        body = AccountUpdateSerializer(data=request.data)
+        body.is_valid(raise_exception=True)
+        if "marketing_opt_in" in body.validated_data:
+            profile = profile_for(request.user)
+            profile.marketing_opt_in = body.validated_data["marketing_opt_in"]
+            profile.save(update_fields=["marketing_opt_in"])
+        request.user = User.objects.select_related("profile").get(pk=request.user.pk)
     return Response(UserSerializer(request.user).data)
 
 
@@ -637,6 +736,7 @@ class AuthorViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
         ctx = self.get_serializer_context()
         ctx["ratings_by_book"] = ratings_for(book_ids)
         ctx["owned_book_ids"] = owned_book_ids(self.request.user, book_ids)
+        ctx.update(book_extras(self.request.user, book_ids))
         return ctx
 
     def list(self, request, *args, **kwargs):
@@ -697,10 +797,73 @@ class BookViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
             qs = qs.exclude(audio_file="")
         if params.get("has_video", "").lower() in _TRUTHY:
             qs = qs.exclude(Q(video_file="") & Q(video_url=""))
+        if self.action == "list":
+            qs = self._apply_browse_filters(qs, params)
 
         # avg_rating: sortable (?ordering=-avg_rating) and read by the
         # serializer, so no per-book rating query.
-        return qs.annotate(avg_rating=Avg("reviews__rating")).order_by("title")
+        qs = qs.annotate(
+            avg_rating=Avg("reviews__rating"), review_n=Count("reviews")
+        ).order_by("title")
+        if self.action == "retrieve":
+            # Everything the detail serializer reads, in a fixed number of
+            # queries: the quiz (and just enough of it to know it is playable)
+            # and the outside links.
+            qs = qs.select_related("quiz").prefetch_related(
+                "links", "quiz__questions__choices"
+            )
+        return qs
+
+    @staticmethod
+    def _decimal_param(params, name):
+        raw = (params.get(name) or "").strip()
+        if not raw:
+            return None
+        try:
+            value = Decimal(raw)
+        except InvalidOperation:
+            raise serializers.ValidationError({name: "Must be a number."})
+        if not value.is_finite() or value < 0:
+            raise serializers.ValidationError({name: "Must be a non-negative number."})
+        return value
+
+    def _apply_browse_filters(self, qs, params):
+        """Catalogue browse filters: ?category=<slug> ?format=pdf|audio|video
+        ?price=free|paid ?min_price= ?max_price= ?publisher=<slug>.
+        (``format`` needs REST_FRAMEWORK URL_FORMAT_OVERRIDE = None.)"""
+        category = (params.get("category") or "").strip()
+        if category:
+            # A top-level category also covers its sub-categories' books.
+            qs = qs.filter(Q(category__slug=category) | Q(category__parent__slug=category))
+        publisher = (params.get("publisher") or "").strip()
+        if publisher:
+            qs = qs.filter(
+                publisher__slug=publisher, publisher__status=Publisher.Status.APPROVED
+            )
+        fmt = (params.get("format") or "").strip().lower()
+        if fmt:
+            if fmt == "pdf":
+                qs = qs.exclude(pdf_file="")
+            elif fmt == "audio":
+                qs = qs.exclude(audio_file="")
+            elif fmt == "video":
+                qs = qs.exclude(Q(video_file="") & Q(video_url=""))
+            else:
+                raise serializers.ValidationError({"format": "Use pdf, audio or video."})
+        price = (params.get("price") or "").strip().lower()
+        if price:
+            if price == "free":
+                qs = qs.filter(price=0)
+            elif price == "paid":
+                qs = qs.filter(price__gt=0)
+            else:
+                raise serializers.ValidationError({"price": "Use free or paid."})
+        low, high = self._decimal_param(params, "min_price"), self._decimal_param(params, "max_price")
+        if low is not None:
+            qs = qs.filter(price__gte=low)
+        if high is not None:
+            qs = qs.filter(price__lte=high)
+        return qs
 
     def get_serializer_class(self):
         if self.action in ("create", "update", "partial_update", "bulk"):
@@ -731,6 +894,13 @@ class BookViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
             if book.avg_rating is not None
         }
         ctx["owned_book_ids"] = owned_book_ids(request.user, book_ids)
+        # review_count rides on the same annotation as the rating (no extra query).
+        ctx.update(
+            book_extras(
+                request.user, book_ids,
+                review_counts={book.id: book.review_n for book in objects},
+            )
+        )
 
         serializer = BookListSerializer(objects, many=True, context=ctx)
         if page is not None:
@@ -795,20 +965,81 @@ class BookViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
             serializer = ReadingProgressSerializer(obj, data=request.data, partial=True)
             serializer.is_valid(raise_exception=True)
             serializer.save()
+            # One cheap upsert per save: feeds the reading streak.
+            activity.record(request.user)
             return Response(serializer.data)
         return Response(ReadingProgressSerializer(obj).data)
 
+    # -- Quiz ---------------------------------------------------------------
+
+    def _quiz_for_reader(self, request, pk):
+        """(book, quiz, questions) or an error Response: readers only, and only
+        books that actually have a playable quiz."""
+        book = self.get_object()
+        if not user_owns_book(request.user, book):
+            return None, Response(
+                {"detail": "Buy this book to take its quiz."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        quiz = quizzes.get_quiz(book)
+        questions = quizzes.playable_questions(quiz) if quiz else []
+        if not questions:
+            return None, Response(
+                {"detail": "This book has no quiz yet."}, status=status.HTTP_404_NOT_FOUND
+            )
+        return (quiz, questions), None
+
+    @action(detail=True, methods=["get"], permission_classes=[permissions.IsAuthenticated])
+    def quiz(self, request, pk=None):
+        found, error = self._quiz_for_reader(request, pk)
+        if error:
+            return error
+        quiz, questions = found
+        return Response(quizzes.quiz_payload(request.user, quiz, questions))
+
+    @action(
+        detail=True,
+        methods=["post"],
+        url_path="quiz/submit",
+        permission_classes=[permissions.IsAuthenticated],
+    )
+    def quiz_submit(self, request, pk=None):
+        found, error = self._quiz_for_reader(request, pk)
+        if error:
+            return error
+        quiz, questions = found
+        try:
+            result = quizzes.grade(request.user, quiz, questions, request.data.get("answers"))
+        except quizzes.QuizInputError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(result)
+
     # -- Protected file streaming -----------------------------------------
 
-    @action(detail=True, methods=["get"], permission_classes=[permissions.AllowAny])
+    @action(
+        detail=True,
+        methods=["get"],
+        permission_classes=[permissions.AllowAny],
+        throttle_classes=[MediaStreamThrottle],
+    )
     def file(self, request, pk=None):
         return self._stream(request, pk, "pdf")
 
-    @action(detail=True, methods=["get"], permission_classes=[permissions.AllowAny])
+    @action(
+        detail=True,
+        methods=["get"],
+        permission_classes=[permissions.AllowAny],
+        throttle_classes=[MediaStreamThrottle],
+    )
     def audio(self, request, pk=None):
         return self._stream(request, pk, "audio")
 
-    @action(detail=True, methods=["get"], permission_classes=[permissions.AllowAny])
+    @action(
+        detail=True,
+        methods=["get"],
+        permission_classes=[permissions.AllowAny],
+        throttle_classes=[MediaStreamThrottle],
+    )
     def video(self, request, pk=None):
         return self._stream(request, pk, "video")
 
@@ -817,6 +1048,7 @@ class BookViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
         methods=["post"],
         url_path="media-ticket",
         permission_classes=[permissions.IsAuthenticated],
+        throttle_classes=[UserRateThrottle, MediaTicketThrottle],
     )
     def media_ticket(self, request, pk=None):
         """Mint a short-lived, scoped ticket for streaming one medium.
@@ -837,6 +1069,11 @@ class BookViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
                 {"detail": "You do not own this book."},
                 status=status.HTTP_403_FORBIDDEN,
             )
+        # One line per ticket = one countable open/download (ops can grep or
+        # ship these to a log drain; no ticket value is ever logged).
+        logger_media.info(
+            "media_ticket user_id=%s book_id=%s kind=%s", request.user.pk, book.id, kind
+        )
         return Response(
             {
                 "ticket": make_media_ticket(request.user, book.id, kind),
@@ -890,71 +1127,240 @@ class BookViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
 
 # ---- Library --------------------------------------------------------------
 
+def _readable_book_filter(user) -> Q:
+    """Q matching the books ``user`` has acquired: bought directly, inside a
+    purchased collection, or inside a published free (open) collection - the
+    same rules as store/access.py, expressed as ``id IN (subquery)`` so the
+    database does the work. (Staff/publisher read-anything rules are layered on
+    top by the callers that want them.)"""
+    return (
+        Q(id__in=Purchase.objects.filter(user=user).values("book_id"))
+        | Q(
+            id__in=CollectionItem.objects.filter(
+                collection__purchases__user=user
+            ).values("book_id")
+        )
+        | Q(
+            id__in=CollectionItem.objects.filter(
+                collection__is_published=True,
+                collection__is_open=True,
+                book__is_published=True,
+            ).values("book_id")
+        )
+    )
+
+
 class LibraryView(APIView):
-    """Books the current user owns, each paired with their reading progress."""
+    """Books the current user owns, each paired with their reading progress.
+
+    A book can be bought directly, come with a purchased collection, or sit in a
+    free (open) collection (UX-3). When it qualifies several ways the stronger
+    claim wins (purchase > collection > free) and, within one source, the
+    earliest date.
+
+    The ownership set, the "when/how" of each book, the ordering and the page are
+    all computed in the database; only the requested page of books is loaded and
+    serialized, so a 5,000-book library costs the same as a 5-book one.
+
+    Query params: ``?q=`` (title/author contains), ``?kind=pdf|audio|video`` (books
+    that have that medium) and ``?ordering=added|recent|title``. ``added`` (default)
+    is newest acquisition first; ``recent`` is last opened first (never-opened last,
+    then by acquisition); ``title`` is A-Z. Each entry carries ``last_opened_at``.
+    """
 
     permission_classes = [permissions.IsAuthenticated]
-
-    # When a book qualifies several ways, the stronger claim wins.
-    _SOURCE_RANK = {"purchase": 0, "collection": 1, "free": 2}
+    ORDERINGS = ("added", "recent", "title")
 
     def get(self, request):
         user = request.user
-        # book_id -> (book, acquired_at, source). A book can be bought
-        # directly, come with a purchased collection, or sit in a free (open)
-        # collection (UX-3) — the same rules as store/access.py.
-        acquired = {}
-
-        def offer(book, acquired_at, source):
-            current = acquired.get(book.id)
-            if current is not None:
-                rank, cur_rank = self._SOURCE_RANK[source], self._SOURCE_RANK[current[2]]
-                # Keep the better source; within one source, the earliest date.
-                if rank > cur_rank or (rank == cur_rank and acquired_at >= current[1]):
-                    return
-            acquired[book.id] = (book, acquired_at, source)
-
-        for p in Purchase.objects.filter(user=user).select_related(
-            "book", "book__author"
-        ):
-            offer(p.book, p.purchased_at, "purchase")
-
-        for cp in CollectionPurchase.objects.filter(user=user).select_related(
-            "collection"
-        ).prefetch_related("collection__items__book__author"):
-            for item in cp.collection.items.all():
-                offer(item.book, cp.purchased_at, "collection")
-
-        for shelf in Collection.objects.filter(
-            is_published=True, is_open=True
-        ).prefetch_related("items__book__author"):
-            for item in shelf.items.all():
-                # Drafts in a free shelf aren't browsable, so don't list them.
-                if item.book.is_published:
-                    offer(item.book, shelf.created_at, "free")
-
+        params = request.query_params
+        ordering = (params.get("ordering") or "added").strip().lower()
+        if ordering not in self.ORDERINGS:
+            raise serializers.ValidationError(
+                {"ordering": f"Use one of: {', '.join(self.ORDERINGS)}."}
+            )
+        kind = (params.get("kind") or "").strip().lower()
+        if kind and kind not in ("pdf", "audio", "video"):
+            raise serializers.ValidationError({"kind": "Use pdf, audio or video."})
+        search = (params.get("q") or "").strip()
+        last_opened = Subquery(
+            ReadingProgress.objects.filter(user=user, book=OuterRef("pk")).values("updated_at")[:1]
+        )
+        purchase_at = Subquery(
+            Purchase.objects.filter(user=user, book=OuterRef("pk")).values("purchased_at")[:1]
+        )
+        collection_at = Subquery(
+            CollectionPurchase.objects.filter(
+                user=user, collection__items__book=OuterRef("pk")
+            )
+            .order_by("purchased_at")
+            .values("purchased_at")[:1]
+        )
+        free_at = Subquery(
+            CollectionItem.objects.filter(
+                book=OuterRef("pk"),
+                collection__is_published=True,
+                collection__is_open=True,
+                book__is_published=True,  # drafts in a free shelf aren't browsable
+            )
+            .order_by("collection__created_at")
+            .values("collection__created_at")[:1]
+        )
+        books = (
+            Book.objects.filter(_readable_book_filter(user))
+            .select_related("author", "publisher")
+            .annotate(
+                _purchase_at=purchase_at, _collection_at=collection_at, _free_at=free_at,
+                last_opened_at=last_opened,
+            )
+            .annotate(
+                acquired_at=Coalesce(
+                    "_purchase_at", "_collection_at", "_free_at", output_field=DateTimeField()
+                ),
+                acquired_source=Case(
+                    When(_purchase_at__isnull=False, then=Value("purchase")),
+                    When(_collection_at__isnull=False, then=Value("collection")),
+                    default=Value("free"),
+                ),
+            )
+        )
+        if search:
+            books = books.filter(
+                Q(title__icontains=search) | Q(author__name__icontains=search)
+            )
+        if kind == "pdf":
+            books = books.exclude(pdf_file="")
+        elif kind == "audio":
+            books = books.exclude(audio_file="")
+        elif kind == "video":
+            books = books.exclude(Q(video_file="") & Q(video_url=""))
+        if ordering == "recent":
+            books = books.order_by(
+                F("last_opened_at").desc(nulls_last=True), "-acquired_at", "-id"
+            )
+        elif ordering == "title":
+            books = books.order_by(Lower("title"), "id")
+        else:
+            books = books.order_by("-acquired_at", "-id")
+        paginator = StandardPagination()
+        page = paginator.paginate_queryset(books, request, view=self)
+        page_ids = [b.id for b in page]
         progress_by_book = {
-            p.book_id: p for p in ReadingProgress.objects.filter(user=user)
+            p.book_id: p
+            for p in ReadingProgress.objects.filter(user=user, book_id__in=page_ids)
         }
         entries = [
             {
                 "book": book,
-                "progress": progress_by_book.get(book_id),
-                "purchased_at": acquired_at,
-                "source": source,
+                "progress": progress_by_book.get(book.id),
+                "purchased_at": book.acquired_at,
+                "source": book.acquired_source,
+                "last_opened_at": book.last_opened_at,
             }
-            for book_id, (book, acquired_at, source) in acquired.items()
+            for book in page
         ]
-        entries.sort(key=lambda e: e["purchased_at"], reverse=True)
         # Bulk ratings, and every listed book is readable by definition, so
         # the nested BookListSerializer runs no per-book query (PERF-1).
+        ratings, review_counts = ratings_and_counts(page_ids)
         context = {
             "request": request,
-            "ratings_by_book": ratings_for(list(acquired)),
-            "owned_book_ids": set(acquired),
+            "ratings_by_book": ratings,
+            "owned_book_ids": set(page_ids),
+            **book_extras(user, page_ids, review_counts=review_counts),
         }
         serializer = LibraryEntrySerializer(entries, many=True, context=context)
-        return Response(serializer.data)
+        return paginator.get_paginated_response(serializer.data)
+
+
+MANIFEST_MAX_ITEMS = 500
+_MANIFEST_KINDS = (
+    # (kind, Book field, URL segment)
+    ("pdf", "pdf_file", "file"),
+    ("audio", "audio_file", "audio"),
+    ("video", "video_file", "video"),
+)
+
+
+def _manifest_kind(book, kind, field_name, segment):
+    """One ``kinds`` entry for a stored file, or None when there is nothing
+    usable (no file, or the file has gone missing from disk)."""
+    field = getattr(book, field_name)
+    if not field:
+        return None
+    if _is_local_storage(field.storage):
+        try:
+            stat = os.stat(field.path)
+        except (OSError, ValueError):
+            return None  # row says there's a file, the disk disagrees
+        size, version = stat.st_size, f"{stat.st_size}-{int(stat.st_mtime)}"
+        modified = datetime.fromtimestamp(stat.st_mtime, tz=dt_timezone.utc)
+    else:
+        # Remote storage: a HEAD per file per request would be slow. Uploads
+        # never overwrite (the storage renames on collision), so the object key
+        # changes whenever the file does and works as the version.
+        size, version, modified = None, os.path.basename(field.name), None
+    return (
+        {
+            "kind": kind,
+            "size": size,
+            "version": version,
+            "path": f"/api/books/{book.id}/{segment}/",
+        },
+        modified,
+    )
+
+
+class OfflineManifestView(APIView):
+    """GET /api/library/offline-manifest/ - what this user could keep offline.
+
+    One item per book they may read (library rules + staff + their own publisher
+    books), with the protected files that exist and a ``version`` per file so the
+    client knows when its downloaded copy is stale. Unpublished books are left out
+    for non-staff because the stream endpoints refuse them anyway. A book whose
+    video is an external link reports ``external_video`` instead of a ``video``
+    kind (the stream endpoint just redirects there). Newest 500; no pagination.
+    """
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        user = request.user
+        qs = Book.objects.all()
+        if not user.is_staff:
+            qs = qs.filter(
+                Q(is_published=True) | Q(publisher__user=user)
+            ).filter(_readable_book_filter(user) | Q(publisher__user=user))
+        qs = qs.order_by("-updated_at", "-id")[:MANIFEST_MAX_ITEMS]
+
+        items = []
+        for book in qs:
+            kinds, updated = [], book.updated_at
+            for kind, field_name, segment in _MANIFEST_KINDS:
+                if kind == "video" and book.video_url:
+                    continue  # the stream endpoint redirects to the external URL
+                found = _manifest_kind(book, kind, field_name, segment)
+                if found is None:
+                    continue
+                entry, modified = found
+                kinds.append(entry)
+                if modified is not None and modified > updated:
+                    updated = modified
+            thumb = None
+            if book.cover_thumb:
+                thumb = request.build_absolute_uri(book.cover_thumb.url)
+            items.append(
+                {
+                    "book_id": book.id,
+                    "title": book.title,
+                    "cover_thumb": thumb,
+                    "updated_at": updated.isoformat(),
+                    "kinds": kinds,
+                    "external_video": bool(book.video_url),
+                }
+            )
+        return Response(
+            {"generated_at": timezone.now().isoformat(), "items": items}
+        )
 
 
 # ---- Reading aids ---------------------------------------------------------
@@ -1003,13 +1409,18 @@ class ReviewViewSet(viewsets.ModelViewSet):
     queryset = Review.objects.select_related("user", "book").all()
     serializer_class = ReviewSerializer
     permission_classes = [permissions.IsAuthenticatedOrReadOnly]
-    pagination_class = None  # returned as a plain array
+    pagination_class = ReviewPagination
 
     def get_queryset(self):
         qs = super().get_queryset()
         book_id = int_param(self.request, "book")
         if book_id is not None:
             qs = qs.filter(book_id=book_id)
+        # ?mine=1 -> just my own review, so "edit your review" works even when it
+        # isn't on the first page of a busy book.
+        user = self.request.user
+        if self.request.query_params.get("mine") in ("1", "true") and user.is_authenticated:
+            qs = qs.filter(user=user)
         return qs
 
     def _is_owner_or_staff(self, review) -> bool:
@@ -1062,7 +1473,9 @@ class CollectionViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
     def get_queryset(self):
         # items__book__author so the detail page's get_books can read author
         # names straight from the prefetch cache (no per-book query).
-        qs = Collection.objects.prefetch_related("items__book__author").all()
+        qs = Collection.objects.prefetch_related(
+            "items__book__author", "items__book__publisher"
+        ).all()
         user = self.request.user
         if not (user and user.is_authenticated):
             # The public never sees draft (unpublished) collections.
@@ -1104,7 +1517,7 @@ class CollectionViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
         """Collections to advertise in the home-screen brochure."""
         qs = Collection.objects.filter(
             is_published=True, is_featured=True
-        ).prefetch_related("items__book")
+        ).prefetch_related("items__book__author", "items__book__publisher")
         serializer = CollectionListSerializer(
             qs, many=True, context=self.get_serializer_context()
         )
@@ -1117,7 +1530,7 @@ class CollectionViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
             user=request.user
         ).values_list("collection_id", flat=True)
         qs = Collection.objects.filter(id__in=owned_ids).prefetch_related(
-            "items__book"
+            "items__book__author", "items__book__publisher"
         )
         # One query for the user's progress, shared across all collections.
         progress = dict(
@@ -1191,12 +1604,16 @@ class CheckoutView(APIView):
         try:
             if data["item_type"] == "book":
                 book = get_object_or_404(visible_books, pk=data["book_id"])
-                payment = commerce.start_book_checkout(request.user, book)
+                payment = commerce.start_book_checkout(
+                    request.user, book, promo_code=data.get("promo_code") or None
+                )
             else:
                 collection = get_object_or_404(
                     visible_collections, slug=data["collection_slug"]
                 )
-                payment = commerce.start_collection_checkout(request.user, collection)
+                payment = commerce.start_collection_checkout(
+                    request.user, collection, promo_code=data.get("promo_code") or None
+                )
         except CheckoutError as exc:
             code = (
                 status.HTTP_503_SERVICE_UNAVAILABLE
@@ -1225,6 +1642,17 @@ class CheckoutView(APIView):
             "currency": payment.currency,
             "description": payment.description,
         }
+        if payment.promo_code:
+            # Same decimal-rupee string format as ``amount_display``; ``amount``
+            # above is already the discounted figure that will be charged.
+            discount = payment.discount_amount or 0
+            common.update(
+                {
+                    "promo_code": payment.promo_code,
+                    "discount_display": str(discount),
+                    "original_display": str(payment.amount + discount),
+                }
+            )
         if payment.gateway == Payment.Gateway.RAZORPAY:
             return {
                 **common,
@@ -1445,7 +1873,9 @@ class PaymentHistoryView(APIView):
             created_at__lt=timezone.now() - self.STALE_AFTER,
         ).update(status=Payment.Status.FAILED, error_message="Expired before payment.")
         qs = Payment.objects.filter(user=request.user).select_related("collection")
-        return Response(PaymentSerializer(qs, many=True).data)
+        paginator = StandardPagination()
+        page = paginator.paginate_queryset(qs, request, view=self)
+        return paginator.get_paginated_response(PaymentSerializer(page, many=True).data)
 
 
 @api_view(["GET"])
@@ -1561,17 +1991,27 @@ class AdminStatsView(APIView):
             .aggregate(s=Sum("amount"))["s"]
             or 0
         )
+        books = Book.objects.aggregate(
+            total=Count("id"),
+            published=Count("id", filter=Q(is_published=True)),
+            drafts=Count("id", filter=Q(is_published=False)),
+            pending=Count("id", filter=Q(review_status=Book.ReviewStatus.PENDING)),
+            with_pdf=Count("id", filter=~Q(pdf_file="")),
+            with_audio=Count("id", filter=~Q(audio_file="")),
+            with_video=Count("id", filter=~(Q(video_file="") & Q(video_url=""))),
+        )
+        people = User.objects.aggregate(
+            total=Count("id"), staff=Count("id", filter=Q(is_staff=True))
+        )
         return Response(
             {
-                "books": Book.objects.count(),
-                "published_books": Book.objects.filter(is_published=True).count(),
-                "draft_books": Book.objects.filter(is_published=False).count(),
+                "books": books["total"],
+                "published_books": books["published"],
+                "draft_books": books["drafts"],
                 "pending_publishers": Publisher.objects.filter(
                     status=Publisher.Status.PENDING
                 ).count(),
-                "pending_books": Book.objects.filter(
-                    review_status=Book.ReviewStatus.PENDING
-                ).count(),
+                "pending_books": books["pending"],
                 "publisher_balance_due": str(
                     publishing_money(
                         EarningEntry.objects.filter(payout__isnull=True).aggregate(
@@ -1581,16 +2021,14 @@ class AdminStatsView(APIView):
                     )
                 ),
                 "collections": Collection.objects.count(),
-                "users": User.objects.count(),
-                "staff": User.objects.filter(is_staff=True).count(),
+                "users": people["total"],
+                "staff": people["staff"],
                 "purchases": Purchase.objects.count()
                 + CollectionPurchase.objects.count(),
                 "revenue": revenue,
-                "with_pdf": Book.objects.exclude(pdf_file="").count(),
-                "with_audio": Book.objects.exclude(audio_file="").count(),
-                "with_video": Book.objects.exclude(
-                    Q(video_file="") & Q(video_url="")
-                ).count(),
+                "with_pdf": books["with_pdf"],
+                "with_audio": books["with_audio"],
+                "with_video": books["with_video"],
                 "recent_purchases": [
                     {
                         "username": p.user.username,

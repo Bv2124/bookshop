@@ -6,10 +6,13 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/lib/auth";
 import { ApiError } from "@/lib/api";
 import { safeNext } from "@/lib/navigation";
+import { isValidEmail } from "@/lib/validation";
 import Container from "@/components/Container";
+import GoogleSignIn from "@/components/GoogleSignIn";
 import { Alert, btnPrimary, card, input, label, muted, Spinner } from "@/components/ui";
+import PasswordInput from "@/components/PasswordInput";
 
-type Field = "username" | "email" | "confirmEmail" | "password";
+type Field = "username" | "email" | "password";
 const FIELDS: Field[] = ["username", "email", "password"];
 
 /** Split a DRF error into per-field messages and one form-level message, so a
@@ -36,13 +39,13 @@ const PASSWORD_RULES =
   "At least 8 characters, not just numbers, not too similar to your username.";
 
 function RegisterForm() {
-  const { register } = useAuth();
+  const { register, loginWithGoogle } = useAuth();
   const router = useRouter();
   const params = useSearchParams();
   // Honour ?next= like the login page, but only for same-origin paths (FE-6).
   const next = safeNext(params.get("next"));
 
-  const [form, setForm] = useState({ username: "", email: "", confirmEmail: "", password: "" });
+  const [form, setForm] = useState({ username: "", email: "", password: "" });
   const [errors, setErrors] = useState<Partial<Record<Field, string>>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -56,8 +59,8 @@ function RegisterForm() {
     setFormError(null);
     setErrors({});
     // Typo guard: the code is mailed to this address and there's no other way in.
-    if (form.email.trim().toLowerCase() !== form.confirmEmail.trim().toLowerCase()) {
-      setErrors({ confirmEmail: "The email addresses don't match." });
+    if (!isValidEmail(form.email)) {
+      setErrors({ email: "Enter a valid email address, like name@example.com." });
       return;
     }
     setBusy(true);
@@ -78,6 +81,13 @@ function RegisterForm() {
     }
   }
 
+  async function onGoogle(credential: string) {
+    setFormError(null);
+    await loginWithGoogle(credential);
+    router.push(next);
+    router.refresh();
+  }
+
   const loginHref =
     next === "/library" ? "/login" : `/login?next=${encodeURIComponent(next)}`;
 
@@ -94,7 +104,7 @@ function RegisterForm() {
     <Container>
       <div className="mx-auto max-w-sm">
         <Link href="/" className="mb-6 flex flex-col items-center gap-3" aria-label="Vaasi home">
-          <img src="/icon_transparent.png" alt="Vaasi" className="h-12 w-auto" />
+          <img src="/icon_transparent.webp" alt="Vaasi" width={435} height={200} className="h-12 w-auto" />
           <span className="font-serif text-xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">
             vaasi
           </span>
@@ -108,6 +118,7 @@ function RegisterForm() {
             <Alert>{formError}</Alert>
           </div>
         )}
+        <GoogleSignIn onCredential={onGoogle} onError={setFormError} disabled={busy} />
         <div>
           <label className={label} htmlFor="username">
             Username
@@ -140,38 +151,16 @@ function RegisterForm() {
             aria-describedby={describedBy("email", "email-hint")}
           />
           <p id="email-hint" className={`mt-1 text-xs ${muted}`}>
-            Required — it&apos;s the only way to reset your password.
+            We&apos;ll email a 6-digit code to confirm it, and it&apos;s the only way to reset your password.
           </p>
           {errorText("email")}
-        </div>
-        <div>
-          <label className={label} htmlFor="confirmEmail">
-            Confirm email
-          </label>
-          <input
-            id="confirmEmail"
-            type="email"
-            className={input}
-            value={form.confirmEmail}
-            onChange={(e) => set("confirmEmail", e.target.value)}
-            onPaste={(e) => e.preventDefault()}
-            autoComplete="off"
-            required
-            aria-invalid={errors.confirmEmail ? true : undefined}
-            aria-describedby={describedBy("confirmEmail")}
-          />
-          <p className={`mt-1 text-xs ${muted}`}>
-            We&apos;ll email a 6-digit code to confirm this address before you can sign in.
-          </p>
-          {errorText("confirmEmail")}
         </div>
         <div>
           <label className={label} htmlFor="password">
             Password
           </label>
-          <input
+          <PasswordInput
             id="password"
-            type="password"
             className={input}
             value={form.password}
             onChange={(e) => set("password", e.target.value)}

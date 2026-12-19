@@ -12,7 +12,7 @@ export const metadata: Metadata = {
 
 const css = `
 .nf-root{--ground:#FFFFFF;--main:#2B1F5C;--second:#6B5B9E;position:fixed;inset:0;z-index:40;overflow:auto;background:var(--ground);color:var(--second);display:grid;place-items:center;padding:24px}
-.nf-root main{text-align:center;max-width:640px;width:100%}
+.nf-root .nf-main{text-align:center;max-width:640px;width:100%}
 .nf-logo{width:min(360px,70vw);height:auto;display:block;margin:0 auto 40px;animation:nf-draw 1.6s cubic-bezier(.6,0,.2,1) both}
 .nf-code{display:flex;justify-content:center;align-items:center;gap:clamp(6px,2vw,16px);font-family:Georgia,"DejaVu Serif",serif;font-weight:700;color:var(--main);font-size:clamp(96px,26vw,180px);line-height:1;margin:0}
 .nf-zero{width:.8em;height:.8em;border:.09em solid var(--main);border-radius:50%;display:grid;place-items:center;animation:nf-bob 3s ease-in-out infinite}
@@ -31,7 +31,7 @@ export default function NotFound() {
   return (
     <div className="nf-root">
       <style>{css}</style>
-      <main>
+      <div className="nf-main">
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img className="nf-logo" src="/vaasi-404-logo.webp" alt="Vaasi" />
         <p className="nf-code" aria-hidden="true">
@@ -51,7 +51,7 @@ export default function NotFound() {
           Back to home
         </Link>
         <div className="nf-tag">Read. Listen. Watch. Repeat.</div>
-      </main>
+      </div>
     </div>
   );
 }

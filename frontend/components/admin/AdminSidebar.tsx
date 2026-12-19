@@ -13,6 +13,12 @@ interface NavItem {
 const ITEMS: NavItem[] = [
   { href: "/admin", label: "Dashboard", icon: "📊", isActive: (p) => p === "/admin" },
   {
+    href: "/admin/setup",
+    label: "System setup",
+    icon: "⚙️",
+    isActive: (p) => p.startsWith("/admin/setup"),
+  },
+  {
     href: "/admin/books",
     label: "Books",
     icon: "📚",

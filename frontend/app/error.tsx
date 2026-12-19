@@ -8,6 +8,7 @@ import { useEffect } from "react";
 import Link from "next/link";
 import Container from "@/components/Container";
 import { btnPrimary, btnSecondary, muted } from "@/components/ui";
+import { reportClientError } from "@/lib/reportError";
 
 export default function ErrorPage({
   error,
@@ -20,6 +21,7 @@ export default function ErrorPage({
     // Keep the details in the console for whoever is debugging; the page
     // itself only shows customer-friendly copy.
     console.error(error);
+    reportClientError(error);
   }, [error]);
 
   return (

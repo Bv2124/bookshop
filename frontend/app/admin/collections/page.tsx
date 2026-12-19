@@ -74,7 +74,7 @@ export default function AdminCollectionsPage() {
         {loading ? (
           <PageLoader />
         ) : collections.length === 0 ? (
-          <p className="py-16 text-center text-sm text-zinc-400">No collections yet.</p>
+          <p className="py-16 text-center text-sm text-zinc-500 dark:text-zinc-400">No collections yet.</p>
         ) : (
           <table className="w-full text-sm">
             <thead className="border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 text-left text-xs uppercase tracking-wide text-zinc-500 dark:text-zinc-400">

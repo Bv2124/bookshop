@@ -34,12 +34,14 @@ from __future__ import annotations
 import logging
 import secrets
 import threading
+from pathlib import Path
 
 from django.conf import settings
 from django.contrib.auth.hashers import check_password, make_password
-from django.core.mail import send_mail
+from django.core.mail import EmailMultiAlternatives
 from django.utils import timezone
 
+from . import email_layout
 from .models import EmailOTP
 
 logger = logging.getLogger("store.auth")
@@ -173,17 +175,79 @@ def verify(user, purpose: str, code: str) -> tuple[bool, str]:
 # Sending
 # ---------------------------------------------------------------------------
 
-def _deliver(to: str, subject: str, body: str) -> None:
+_LOGO_PATH = Path(__file__).resolve().parent / "email_assets" / "vaasi-logo.png"
+
+
+def _logo_bytes() -> bytes | None:
+    """The logo PNG, or None if the file is missing.
+
+    Sent inline (``cid:``) rather than as a hosted URL: it renders even when the client
+    blocks remote images, and on a developer machine where ``localhost`` is unreachable
+    to Gmail."""
     try:
-        send_mail(
-            subject,
-            body,
-            getattr(settings, "DEFAULT_FROM_EMAIL", "no-reply@vaasi.local"),
-            [to],
-            fail_silently=False,
-        )
+        return _LOGO_PATH.read_bytes()
+    except OSError:
+        logger.warning("Email logo %s is missing; sending without it.", _LOGO_PATH)
+        return None
+
+
+class _InlineLogoEmail(EmailMultiAlternatives):
+    """An HTML email whose logo is embedded as a ``multipart/related`` part.
+
+    Django 6 dropped the undocumented ``mixed_subtype = "related"`` trick (it now raises
+    AttributeError, which silently killed every HTML email), and ``attach()`` can't place
+    a part inside the HTML alternative. So the image is added to the finished MIME tree.
+    """
+
+    logo: bytes | None = None
+
+    def message(self, *args, **kwargs):
+        msg = super().message(*args, **kwargs)
+        if self.logo and msg.is_multipart():
+            html_part = next(
+                (p for p in msg.iter_parts() if p.get_content_type() == "text/html"), None
+            )
+            if html_part is not None:
+                html_part.add_related(
+                    self.logo,
+                    "image",
+                    "png",
+                    cid=f"<{email_layout.LOGO_CID}>",
+                    disposition="inline",
+                    filename="vaasi-logo.png",
+                )
+        return msg
+
+
+def deliver_or_raise(to, subject, text, html="", headers=None) -> None:
+    """Send ``text`` (and ``html`` as an alternative, with the logo inline) and let
+    any transport error propagate. For the admin "send test email" button, which
+    must tell the admin *why* a send failed; user-facing mail goes through
+    :func:`_deliver`, which swallows errors on purpose."""
+    msg = _InlineLogoEmail(
+        subject,
+        text,
+        getattr(settings, "DEFAULT_FROM_EMAIL", "no-reply@vaasi.local"),
+        [to],
+        headers=headers or {},
+    )
+    if html:
+        msg.attach_alternative(html, "text/html")
+        msg.logo = _logo_bytes()
+    msg.send(fail_silently=False)
+
+
+def _deliver(to, subject, text, html="", headers=None) -> None:
+    """Send ``text`` (and ``html`` as an alternative, with the logo inline)."""
+    try:
+        deliver_or_raise(to, subject, text, html, headers)
     except Exception:
         logger.exception("Failed to send %r email to a user.", subject)
+
+
+def is_console_backend() -> bool:
+    """True when mail is only printed to the log (no SMTP host configured)."""
+    return str(getattr(settings, "EMAIL_BACKEND", "")).endswith("console.EmailBackend")
 
 
 def _send_async() -> bool:
@@ -197,7 +261,7 @@ def _send_async() -> bool:
     )
 
 
-def _send(to: str, subject: str, body: str) -> None:
+def _send(to: str, subject: str, body: str, html: str = "", headers=None) -> None:
     """Send mail, swallowing transport errors.
 
     A dead SMTP host must not turn into a 500 that tells an attacker their
@@ -209,10 +273,10 @@ def _send(to: str, subject: str, body: str) -> None:
         return
     if _send_async():
         threading.Thread(
-            target=_deliver, args=(to, subject, body), daemon=True
+            target=_deliver, args=(to, subject, body, html, headers), daemon=True
         ).start()
     else:
-        _deliver(to, subject, body)
+        _deliver(to, subject, body, html, headers)
 
 
 def send_signup_code(user) -> None:
@@ -220,13 +284,29 @@ def send_signup_code(user) -> None:
     if not user.email:
         return
     code = issue(user, EmailOTP.Purpose.SIGNUP)
+    minutes = _ttl() // 60
     _send(
         user.email,
         "Verify your Vaasi email address",
         f"Hi {user.username},\n\n"
         f"Your Vaasi verification code is: {code}\n\n"
-        f"It expires in {_ttl() // 60} minutes. If you didn't create this "
+        f"It expires in {minutes} minutes. If you didn't create this "
         f"account, you can ignore this message.\n",
+        email_layout.render_email(
+            heading="Confirm your email address",
+            greeting=f"Hi {user.username},",
+            paragraphs=[
+                "Welcome to Vaasi! Enter this code to finish creating your account "
+                "and start reading, listening and watching."
+            ],
+            code=code,
+            code_caption="Your verification code",
+            button=("Enter your code", f"{settings.SITE_URL}/verify-email"),
+            footnote=f"The code expires in {minutes} minutes. If you didn't create a Vaasi "
+            "account, you can safely ignore this email.",
+            preheader=f"Your Vaasi verification code is {code}",
+            recipient=user.email,
+        ),
     )
     logger.info("Issued signup OTP for user=%s.", user.pk)
 
@@ -236,45 +316,125 @@ def send_reset_code(user) -> None:
     if not user.email:
         return
     code = issue(user, EmailOTP.Purpose.RESET)
+    minutes = _ttl() // 60
     _send(
         user.email,
         "Reset your Vaasi password",
         f"Hi {user.username},\n\n"
         f"Your Vaasi password reset code is: {code}\n\n"
-        f"It expires in {_ttl() // 60} minutes. If you didn't request a reset, "
+        f"It expires in {minutes} minutes. If you didn't request a reset, "
         f"someone may have entered your address by mistake — you can safely "
         f"ignore this message and your password will not change.\n",
+        email_layout.render_email(
+            heading="Reset your password",
+            greeting=f"Hi {user.username},",
+            paragraphs=["We received a request to reset the password on your Vaasi account. "
+                        "Use this code to choose a new one."],
+            code=code,
+            code_caption="Your password reset code",
+            button=("Reset password", f"{settings.SITE_URL}/reset-password"),
+            footnote=f"The code expires in {minutes} minutes. If you didn't ask for this, someone may "
+            "have typed your address by mistake. Ignore this email and your password will not change.",
+            preheader=f"Your Vaasi password reset code is {code}",
+            recipient=user.email,
+        ),
     )
     logger.info("Issued reset OTP for user=%s.", user.pk)
 
 
-def send_notice(user, subject: str, body: str) -> None:
-    """A plain transactional notice (publisher/book decisions, payouts).
-    Best-effort and silent for users without an address."""
-    _send(getattr(user, "email", ""), subject, body)
+def send_marketing(user, subject: str, text: str, html: str = "", *, unsubscribe_url: str = "") -> bool:
+    """A reminder / new-release email: plain text plus (optionally) HTML, with a
+    one-click ``List-Unsubscribe`` header. The caller has already checked consent
+    and frequency (store/engagement.py). Returns False when there is no address."""
+    to = getattr(user, "email", "")
+    if not to:
+        return False
+    headers = {}
+    if unsubscribe_url:
+        headers["List-Unsubscribe"] = f"<{unsubscribe_url}>"
+    _send(to, subject, text, html, headers)
+    return True
+
+
+def send_notice(user, subject: str, body: str, cta: tuple[str, str] | None = None) -> None:
+    """A transactional notice (publisher/book decisions, payouts).
+
+    ``body`` stays the plain-text message; the HTML twin is derived from it, so a
+    notice written as text still gets the branded layout. ``cta`` is an optional
+    ``(label, path-or-url)`` button. Best-effort and silent for users without an address."""
+    to = getattr(user, "email", "")
+    if not to:
+        return
+    greeting, paragraphs = email_layout.text_to_email(body)
+    url = cta[1] if cta and cta[1].startswith("http") else (f"{settings.SITE_URL}{cta[1]}" if cta else "")
+    _send(
+        to,
+        subject,
+        body,
+        email_layout.render_email(
+            heading=subject,
+            greeting=greeting,
+            paragraphs=paragraphs,
+            button=(cta[0], url) if cta else None,
+            preheader=(paragraphs[0] if paragraphs else subject)[:120],
+            recipient=to,
+        ),
+    )
 
 
 def send_order_receipt(payment) -> None:
     """Confirmation mail for a settled, charged payment. Best-effort: a mail
     failure must never affect the purchase that already succeeded."""
     user = payment.user
-    if not user.email or payment.gateway in ("free",):
+    # A promo code that made the item free still gets a receipt (it shows the
+    # discount); plain free grants don't.
+    if not user.email or (payment.gateway in ("free",) and not payment.promo_code):
         return
+    is_test = payment.gateway == "dev"
     test_note = (
         "\nThis was a TEST purchase made in developer mode - no money was charged.\n"
-        if payment.gateway == "dev"
+        if is_test
         else ""
     )
+    discount_lines = ""
+    rows = [("Item", payment.description)]
+    if payment.promo_code and payment.discount_amount:
+        original = payment.amount + payment.discount_amount
+        discount_lines = (
+            f"  Price:    {payment.currency} {original}\n"
+            f"  Promo:    {payment.promo_code} (-{payment.currency} {payment.discount_amount})\n"
+        )
+        rows += [
+            ("Price", f"{payment.currency} {original}"),
+            ("Promo", f"{payment.promo_code} (-{payment.currency} {payment.discount_amount})"),
+        ]
+    rows += [
+        ("Amount paid", f"{payment.currency} {payment.amount}"),
+        ("Order id", str(payment.gateway_order_id)),
+        ("Payment id", str(payment.gateway_payment_id or "-")),
+    ]
     _send(
         user.email,
         f"Your Vaasi order: {payment.description}",
         f"Hi {user.username},\n\n"
         f"Thanks for your purchase. Here are the details:\n\n"
         f"  Item:     {payment.description}\n"
+        f"{discount_lines}"
         f"  Amount:   {payment.currency} {payment.amount}\n"
         f"  Order id: {payment.gateway_order_id}\n"
         f"  Payment:  {payment.gateway_payment_id or '-'}\n"
         f"{test_note}\n"
         f"It is now in your library. Keep the order id handy if you ever need "
         f"to contact support.\n",
+        email_layout.render_email(
+            heading="Thanks for your purchase",
+            greeting=f"Hi {user.username},",
+            paragraphs=["Your order is confirmed and the title is now in your library."],
+            details=rows,
+            after=(["This was a TEST purchase made in developer mode. No money was charged."] if is_test else []),
+            button=("Open your library", f"{settings.SITE_URL}/library"),
+            footnote="Keep your order id handy if you ever need to contact support.",
+            preheader=f"{payment.description} is now in your library.",
+            recipient=user.email,
+        ),
     )

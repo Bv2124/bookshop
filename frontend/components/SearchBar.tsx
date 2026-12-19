@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { input, muted } from "./ui";
 
 /**
- * Debounced search input. Calls onSearch ~350ms after the user stops typing
+ * Debounced search input. Calls onSearch 300 ms after the user stops typing
  * so we don't fire a request on every keystroke.
  */
 export default function SearchBar({
@@ -30,7 +30,7 @@ export default function SearchBar({
       if (next === lastSent.current) return;
       lastSent.current = next;
       onSearch(next);
-    }, 350);
+    }, 300);
     return () => clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [value]);

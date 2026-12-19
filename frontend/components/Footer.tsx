@@ -22,7 +22,7 @@ export default function Footer() {
       <div className="mx-auto flex max-w-6xl flex-col items-center gap-4 px-4 py-8 text-center sm:flex-row sm:justify-between sm:text-left">
         <div className="flex items-center gap-2">
           {/* Decorative: the wordmark next to it already says "vaasi". */}
-          <img src="/icon_transparent.png" alt="" className="h-7 w-auto" />
+          <img src="/icon_transparent.webp" alt="" width={435} height={200} loading="lazy" decoding="async" className="h-7 w-auto" />
           <span className="font-serif text-lg font-bold tracking-tight text-zinc-900 dark:text-zinc-100">
             vaasi
           </span>

@@ -1,14 +1,15 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
-import { listCollections } from "@/lib/api";
-import type { Collection } from "@/lib/types";
+import { Suspense, useCallback } from "react";
+import { useSearchParams } from "next/navigation";
+import { listCollections, paths } from "@/lib/api";
+import { useApiData } from "@/lib/useApiData";
 import Container from "@/components/Container";
 import CollectionCard from "@/components/CollectionCard";
 import Pagination from "@/components/Pagination";
 import SearchBar from "@/components/SearchBar";
-import { Alert, PageLoader } from "@/components/ui";
+import { CollectionGridSkeleton } from "@/components/Skeletons";
+import { LoadError } from "@/components/ui";
 
 /** Positive integer from the query string, else 1. */
 function pageParam(raw: string | null): number {
@@ -19,23 +20,18 @@ function pageParam(raw: string | null): number {
 function CollectionsInner() {
   // Page and search live in the URL so Back from a collection restores them.
   const params = useSearchParams();
-  const router = useRouter();
   const page = pageParam(params.get("page"));
   const search = params.get("q") ?? "";
 
-  // Responses are tagged with their query: "loading" = the latest result is
-  // for a different query, and a stale response can't overwrite a newer one.
-  const key = `${page}|${search}`;
-  const [result, setResult] = useState<{
-    key: string;
-    collections: Collection[];
-    count: number;
-    error: string | null;
-  } | null>(null);
-  const loading = result?.key !== key;
-  const collections = result?.collections ?? [];
-  const count = result?.count ?? 0;
-  const error = loading ? null : result.error;
+  // Cached per query (latest answer wins); the previous list stays visible,
+  // dimmed, while the next page / search loads.
+  const { data, error, loading, stale, reload } = useApiData(
+    paths.collections({ page, search }),
+    () => listCollections({ page, search }),
+    { keepPrevious: true }
+  );
+  const collections = data?.results ?? [];
+  const count = data?.count ?? 0;
 
   /** Merge changes into the query string; defaults are left out. */
   const setQuery = useCallback(
@@ -49,25 +45,10 @@ function CollectionsInner() {
         }
       }
       const query = qs.toString();
-      router.replace(query ? `/collections?${query}` : "/collections", { scroll: false });
+      window.history.replaceState(null, "", query ? `/collections?${query}` : "/collections");
     },
-    [params, router]
+    [params]
   );
-
-  useEffect(() => {
-    let cancelled = false;
-    listCollections({ page, search })
-      .then((res) => {
-        if (!cancelled) setResult({ key, collections: res.results, count: res.count, error: null });
-      })
-      .catch(() => {
-        if (!cancelled)
-          setResult({ key, collections: [], count: 0, error: "Couldn't load collections." });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [key, page, search]);
 
   return (
     <Container>
@@ -88,10 +69,10 @@ function CollectionsInner() {
         />
       </div>
 
-      {error && <div className="mb-4"><Alert>{error}</Alert></div>}
-
-      {loading ? (
-        <PageLoader />
+      {error ? (
+        <LoadError message="Couldn't load collections." onRetry={reload} />
+      ) : loading ? (
+        <CollectionGridSkeleton />
       ) : collections.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-zinc-300 dark:border-zinc-700 py-20 text-center">
           <p className="text-zinc-500 dark:text-zinc-400">
@@ -99,16 +80,21 @@ function CollectionsInner() {
           </p>
         </div>
       ) : (
-        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+        <div
+          className={`grid gap-5 transition-opacity sm:grid-cols-2 lg:grid-cols-3 ${stale ? "opacity-60" : ""}`}
+          aria-busy={stale}
+        >
           {collections.map((c) => (
             <CollectionCard key={c.id} collection={c} />
           ))}
         </div>
       )}
 
-      <div className="mt-6">
-        <Pagination count={count} page={page} onPageChange={(p) => setQuery({ page: p })} />
-      </div>
+      {!loading && !error && (
+        <div className="mt-6">
+          <Pagination count={count} page={page} onPageChange={(p) => setQuery({ page: p })} />
+        </div>
+      )}
     </Container>
   );
 }
@@ -119,7 +105,7 @@ export default function CollectionsPage() {
     <Suspense
       fallback={
         <Container>
-          <PageLoader />
+          <CollectionGridSkeleton />
         </Container>
       }
     >

@@ -66,6 +66,25 @@ function BooksInner() {
     }
   }
 
+  /** Publish / unpublish: optimistic, rolled back with an inline error on failure. */
+  async function toggleLive(book: PublisherBook) {
+    const next = !book.is_published;
+    const setFlag = (value: boolean) =>
+      setBooks((prev) => prev.map((b) => (b.id === book.id ? { ...b, is_published: value } : b)));
+    setBusyId(book.id);
+    setError(null);
+    setFlag(next);
+    try {
+      const saved = await setMyBookLive(book.id, next);
+      setBooks((prev) => prev.map((b) => (b.id === book.id ? saved : b)));
+    } catch (err) {
+      setFlag(book.is_published);
+      setError(serverMessage(err, "Couldn't update that book."));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   function remove(book: PublisherBook) {
     if (!window.confirm(`Delete “${book.title}”? This can't be undone.`)) return;
     void act(book, () => deleteMyBook(book.id), "Couldn't delete that book.");
@@ -144,7 +163,7 @@ function BooksInner() {
                 <tr key={b.id} className="align-top hover:bg-zinc-50/60 dark:hover:bg-zinc-800/40">
                   <td className="px-4 py-3">
                     <div className="flex items-start gap-3">
-                      <BookCover src={b.cover_image} title={b.title} className="h-14 w-10 shrink-0 rounded" />
+                      <BookCover src={b.cover_thumb ?? b.cover_image} title={b.title} className="h-14 w-10 shrink-0 rounded" />
                       <div>
                         <Link href={`/publisher/books/${b.id}/edit`} className="font-medium text-zinc-900 hover:underline dark:text-zinc-100">
                           {b.title}
@@ -180,9 +199,7 @@ function BooksInner() {
                         <button
                           className={`${btnSecondary} !px-2.5 !py-1 text-xs`}
                           disabled={busyId === b.id}
-                          onClick={() =>
-                            act(b, () => setMyBookLive(b.id, !b.is_published), "Couldn't update that book.")
-                          }
+                          onClick={() => toggleLive(b)}
                         >
                           {b.is_published ? "Unpublish" : "Publish"}
                         </button>

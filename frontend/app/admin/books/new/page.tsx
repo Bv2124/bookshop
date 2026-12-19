@@ -156,7 +156,7 @@ function MultipleTab() {
       )}
 
       <div className="space-y-2">
-        <div className="hidden grid-cols-[1fr_1fr_120px_40px] gap-2 px-1 text-xs font-medium uppercase text-zinc-400 sm:grid">
+        <div className="hidden grid-cols-[1fr_1fr_120px_40px] gap-2 px-1 text-xs font-medium uppercase text-zinc-500 dark:text-zinc-400 sm:grid">
           <span>Title</span>
           <span>Author</span>
           <span>Price</span>
@@ -174,7 +174,7 @@ function MultipleTab() {
               aria-label={`Row ${i + 1} price`}
               onChange={(e) => setRow(i, { price: e.target.value })} />
             <button type="button" aria-label={`Remove row ${i + 1}`}
-              className="rounded-md border border-zinc-200 dark:border-zinc-800 text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-red-600"
+              className="rounded-md border border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-red-600"
               onClick={() => setRows((prev) => prev.filter((_, idx) => idx !== i))}>
               ✕
             </button>
@@ -341,7 +341,7 @@ function YouTubeTab() {
               {p.info ? (
                 <>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={p.info.thumbnail_url} alt=""
+                  <img src={p.info.thumbnail_url} alt="" width={96} height={56} loading="lazy" decoding="async"
                     className="h-14 w-24 shrink-0 rounded object-cover" />
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">{p.info.title}</p>
@@ -351,7 +351,7 @@ function YouTubeTab() {
               ) : (
                 <div className="min-w-0">
                   <p className="truncate text-sm font-medium text-red-600">⚠ {p.error}</p>
-                  <p className="truncate text-xs text-zinc-400">{p.url}</p>
+                  <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">{p.url}</p>
                 </div>
               )}
             </div>

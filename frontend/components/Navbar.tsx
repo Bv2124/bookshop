@@ -5,12 +5,21 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth";
 import { useTheme, type ThemePref } from "@/lib/theme";
+import dynamic from "next/dynamic";
+
+// The news crawl sits under the bar and isn't needed for first paint: its own chunk,
+// with a placeholder of the same height so nothing jumps when it arrives.
+const NewsTicker = dynamic(() => import("./NewsTicker"), {
+  loading: () => <div aria-hidden className="h-7 border-t border-red-700 bg-zinc-950" />,
+});
+import SideDrawer, { type DrawerSection } from "./SideDrawer";
 
 /**
- * Top bar, kept deliberately small: brand + three browse links on the left, and
- * on the right a light/dark toggle and ONE account menu that holds everything
- * personal (library, orders, account, seller tools, admin, theme, log out).
- * Phones get the same destinations in a single slide-down list.
+ * Top bar, kept deliberately small: a menu button, the brand and three browse
+ * links on the left, and on the right a light/dark toggle and ONE account menu
+ * that holds everything personal (library, orders, account, seller tools, admin,
+ * theme, log out). The menu button opens a slide-in drawer (SideDrawer) with every
+ * destination — it is also how phones navigate.
  */
 export default function Navbar() {
   const pathname = usePathname();
@@ -25,6 +34,7 @@ export default function Navbar() {
   const userOpen = userPath === pathname;
   const closeMenu = () => setMenuPath(null);
   const userRef = useRef<HTMLDivElement>(null);
+  const menuBtnRef = useRef<HTMLButtonElement>(null);
 
   // Escape closes either menu; a click outside closes the account dropdown.
   useEffect(() => {
@@ -67,6 +77,8 @@ export default function Navbar() {
   const accountLinks = user
     ? [
         { href: "/library", label: "My Library" },
+        { href: "/wishlist", label: "Wishlist" },
+        { href: "/offline", label: "Offline library" },
         { href: "/orders", label: "Orders" },
         { href: "/account", label: "Account" },
       ]
@@ -74,7 +86,48 @@ export default function Navbar() {
   const toolLinks = user
     ? [sellerLink, ...(user.is_staff ? [{ href: "/admin", label: "Admin console" }] : [])]
     : [{ href: "/publisher/apply", label: "Sell on Vaasi" }];
-  const mobileLinks = [...links, ...accountLinks, ...toolLinks];
+  const drawerSections: DrawerSection[] = [
+    {
+      title: "Browse",
+      links: [
+        { href: "/", label: "Home", icon: "🏠" },
+        { href: "/books", label: "Store", icon: "🛒" },
+        { href: "/collections", label: "Collections", icon: "📚" },
+        { href: "/publishers", label: "Publishers", icon: "🏢" },
+      ],
+    },
+    {
+      title: "Explore",
+      links: [
+        { href: "/#formats", label: "Read · Listen · Watch", icon: "🎧" },
+        { href: "/#study-corner", label: "Study quiz", icon: "🎓" },
+      ],
+    },
+    ...(accountLinks.length
+      ? [
+          {
+            title: "Your space",
+            links: [
+              { href: "/library", label: "My Library", icon: "📖" },
+              { href: "/wishlist", label: "Wishlist", icon: "♡" },
+              { href: "/offline", label: "Offline library", icon: "⬇️" },
+              { href: "/orders", label: "Orders", icon: "🧾" },
+              { href: "/account", label: "Account", icon: "👤" },
+            ],
+          },
+        ]
+      : []),
+    {
+      title: user ? "Tools" : "Sell",
+      links: toolLinks.map((l) => ({
+        ...l,
+        icon: l.href === "/admin" ? "🛠" : "✍️",
+      })),
+    },
+  ];
+  // Anchor links ("/#study-corner") point at a spot on a page, never "the current page".
+  const drawerActive = (href: string) =>
+    href.includes("#") ? false : href === "/" ? pathname === "/" : isActive(href);
 
   async function handleLogout() {
     closeMenu();
@@ -102,12 +155,27 @@ export default function Navbar() {
     }`;
 
   return (
+    <>
     <header className={`sticky top-0 z-50 border-b backdrop-blur-md ${headerCls}`}>
-      <nav className="mx-auto flex h-16 max-w-6xl items-center gap-6 px-4">
+      <nav className="mx-auto flex h-16 max-w-6xl items-center gap-4 px-4 sm:gap-6">
+        {/* Menu button: opens the slide-in drawer */}
+        <button
+          ref={menuBtnRef}
+          type="button"
+          onClick={() => setMenuPath(pathname)}
+          aria-haspopup="dialog"
+          aria-expanded={menuOpen}
+          aria-controls="side-drawer"
+          aria-label="Open menu"
+          className={`-ml-2 flex h-9 w-9 shrink-0 items-center justify-center rounded-md ${mutedLink} ${hoverBg}`}
+        >
+          <MenuIcon />
+        </button>
+
         {/* Brand */}
         <Link href="/" className="flex shrink-0 items-center gap-2.5" aria-label="Vaasi home">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/icon_transparent.png" alt="" className="h-9 w-auto shrink-0" />
+          <img src="/icon_transparent.webp" alt="" width={435} height={200} fetchPriority="high" className="h-9 w-auto shrink-0" />
           <span className="font-serif text-[1.65rem] font-bold leading-none tracking-tight">vaasi</span>
         </Link>
 
@@ -210,85 +278,29 @@ export default function Navbar() {
               </Link>
             </div>
           )}
-
-          {/* Mobile menu toggle (the links above are hidden below sm) */}
-          <button
-            type="button"
-            onClick={() => setMenuPath(menuOpen ? null : pathname)}
-            aria-expanded={menuOpen}
-            aria-controls="mobile-menu"
-            aria-label={menuOpen ? "Close menu" : "Open menu"}
-            className={`flex h-9 w-9 items-center justify-center rounded-md sm:hidden ${hoverBg}`}
-          >
-            {menuOpen ? <CloseIcon /> : <MenuIcon />}
-          </button>
         </div>
       </nav>
 
-      {menuOpen && (
-        <div id="mobile-menu" className={`border-t sm:hidden ${divider}`}>
-          <nav aria-label="Mobile" className="mx-auto flex max-w-6xl flex-col gap-1 px-4 py-3">
-            {mobileLinks.map((link) => (
-              <Link
-                key={link.href + link.label}
-                href={link.href}
-                onClick={closeMenu}
-                aria-current={isActive(link.href) ? "page" : undefined}
-                className={navLink(isActive(link.href))}
-              >
-                {link.label}
-              </Link>
-            ))}
-            {!loading && (
-              <div className={`mt-2 flex items-center gap-2 border-t pt-3 text-sm ${divider}`}>
-                {user ? (
-                  <>
-                    <span className={`mr-auto truncate ${dark ? "text-zinc-400" : "text-zinc-500"}`}>
-                      Signed in as{" "}
-                      <span className={dark ? "font-medium text-white" : "font-medium text-zinc-900"}>
-                        {user.username}
-                      </span>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={handleLogout}
-                      className={`rounded-md border px-3 py-1.5 font-medium ${
-                        dark
-                          ? "border-white/20 text-white hover:bg-white/10"
-                          : "border-zinc-300 text-zinc-700 hover:bg-zinc-100"
-                      }`}
-                    >
-                      Log out
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <Link
-                      href="/login"
-                      onClick={closeMenu}
-                      className={`flex-1 rounded-md border px-3 py-1.5 text-center font-medium ${
-                        dark ? "border-white/20 text-white hover:bg-white/10" : "border-zinc-300 text-zinc-700 hover:bg-zinc-100"
-                      }`}
-                    >
-                      Log in
-                    </Link>
-                    <Link
-                      href="/register"
-                      onClick={closeMenu}
-                      className={`flex-1 rounded-md px-3 py-1.5 text-center font-semibold ${
-                        dark ? "bg-white text-zinc-900 hover:bg-zinc-200" : "bg-zinc-900 text-white hover:bg-zinc-700"
-                      }`}
-                    >
-                      Sign up
-                    </Link>
-                  </>
-                )}
-              </div>
-            )}
-          </nav>
-        </div>
+      {/* New-feature ticker: the home page and the admin / publisher dashboards, but not
+          the readers and players, where it would crowd the content. */}
+      {(pathname === "/" || pathname?.startsWith("/admin") || pathname?.startsWith("/publisher")) && (
+        <NewsTicker />
       )}
     </header>
+
+    <SideDrawer
+      open={menuOpen}
+      onClose={closeMenu}
+      dark={dark}
+      sections={drawerSections}
+      isActive={drawerActive}
+      user={user}
+      authLoading={loading}
+      onLogout={handleLogout}
+      footer={<ThemeControl dark={dark} />}
+      returnFocusRef={menuBtnRef}
+    />
+    </>
   );
 }
 
@@ -373,14 +385,6 @@ function MenuIcon() {
   return (
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
       <path d="M4 6h16M4 12h16M4 18h16" />
-    </svg>
-  );
-}
-
-function CloseIcon() {
-  return (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
-      <path d="M6 6l12 12M18 6L6 18" />
     </svg>
   );
 }

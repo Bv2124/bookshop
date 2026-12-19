@@ -36,6 +36,7 @@ from .publisher_serializers import (
     PublisherProfileSerializer,
     ReasonSerializer,
 )
+from .bookstats import book_extras
 from .serializers import BookListSerializer
 from .views import IsSuperUser, _ProtectedDestroyMixin, ratings_for
 
@@ -118,6 +119,7 @@ class PublicPublisherViewSet(viewsets.ReadOnlyModelViewSet):
             "request": request,
             "ratings_by_book": ratings_for(ids),
             "owned_book_ids": owned_book_ids(request.user, ids),
+            **book_extras(request.user, ids),
         }
         data["books"] = BookListSerializer(books, many=True, context=ctx).data
         return Response(data)

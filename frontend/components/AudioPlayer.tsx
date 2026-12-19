@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
-import { getBook } from "@/lib/api";
+import { getBook, paths } from "@/lib/api";
+import { useApiData } from "@/lib/useApiData";
+import { track } from "@/lib/analytics";
 import { useMediaSrc } from "@/lib/useMediaSrc";
 import type { Book } from "@/lib/types";
 import { useMediaProgress } from "@/lib/useMediaProgress";
@@ -25,18 +27,18 @@ export default function AudioPlayer({ bookId }: { bookId: number }) {
     progressLoaded: ready,
     mediaProps,
   } = useMediaProgress<HTMLAudioElement>({ bookId, field: "audio_position" });
-  const [book, setBook] = useState<Book | null>(null);
+  // Cached by the book page, so the title and cover are usually there at once.
+  const { data: book } = useApiData<Book>(paths.book(bookId), () => getBook(bookId));
   const [current, setCurrent] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
   const [error, setError] = useState<string | null>(null);
 
   // Short-lived signed ticket rather than the account token (see useMediaSrc).
-  const { src, error: srcError } = useMediaSrc(bookId, "audio");
+  // A copy saved for offline use is played from the device when there is one.
+  const { src, error: srcError, local, fallbackToNetwork } = useMediaSrc(bookId, "audio");
 
-  useEffect(() => {
-    getBook(bookId).then(setBook).catch(() => {});
-  }, [bookId]);
+  const started = useRef(false);
 
   function togglePlay() {
     const el = audioRef.current;
@@ -167,12 +169,22 @@ export default function AudioPlayer({ bookId }: { bookId: number }) {
             setCurrent(e.currentTarget.currentTime);
             mediaProps.onTimeUpdate(e);
           }}
-          onPlay={() => setPlaying(true)}
+          onPlay={() => {
+            setPlaying(true);
+            if (!started.current) {
+              started.current = true;
+              track("listen_start", { book: bookId, offline: local });
+            }
+          }}
           onPause={() => {
             setPlaying(false);
             mediaProps.onPause();
           }}
-          onError={() => setError("Could not load audio. Make sure you own this book and an audiobook was uploaded.")}
+          onError={() => {
+            // A broken offline copy (evicted, corrupt): stream it instead.
+            if (local) fallbackToNetwork();
+            else setError("Could not load audio. Make sure you own this book and an audiobook was uploaded.");
+          }}
         />
       </div>
     </div>

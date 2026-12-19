@@ -286,11 +286,14 @@ npm run lint       # eslint
 | Seed demo books | `python manage.py shell -c "exec(open('seed_demo.py').read())"` |
 | Seed video books | `python manage.py shell -c "exec(open('seed_videos.py').read())"` |
 | Seed demo collections | `python manage.py shell -c "exec(open('seed_collections.py').read())"` |
+| Smoke-test a running local stack (API + site) | `venv\Scripts\python.exe scripts\smoke_test.py` (needs both servers up; local SQLite only; creates and removes a throwaway member) |
 | Seed extra books (Harry Potter + QA sample) | `python manage.py shell -c "exec(open('seed_extras.py').read())"` |
 | Generate / backfill book covers | `python manage.py seed_covers` (`--force` redoes all; `--collections` adds collection art) |
 | Run Django API | `python manage.py runserver` |
 | Run Django API (no venv activation) | `.\venv\Scripts\python.exe manage.py runserver` |
 | Run backend tests | `python manage.py test` |
+| Send reminder / new-release emails | `python manage.py send_engagement_emails [--dry-run] [--kind abandoned\|continue\|digest\|all] [--limit N]` |
+| Delete old analytics events | `python manage.py prune_events --days 90` |
 | Install frontend deps | `cd frontend && npm install` |
 | Run frontend (dev) | `cd frontend && npm run dev` |
 | Build / start frontend | `cd frontend && npm run build && npm run start` |
@@ -322,19 +325,33 @@ accepted in the query string — see `store/signing.py`.
 | `POST` | `/api/auth/password/reset/` | Start a reset with `{ email }`. Response never reveals whether the account exists |
 | `POST` | `/api/auth/password/reset/confirm/` | Finish with `{ email, code, new_password }` |
 | `POST` | `/api/auth/password/change/` | `{ current_password, new_password }` (signed in) |
-| `GET`  | `/api/books/` | Catalogue (search, ordering, paginated 20/page) |
-| `GET`  | `/api/books/{id}/` | Book detail + reviews |
+| `GET`  | `/api/books/` | Catalogue (search, ordering, paginated 20/page; filters: `category`, `format=pdf\|audio\|video`, `price=free\|paid`, `min_price`, `max_price`, `publisher`) |
+| `GET`  | `/api/books/{id}/` | Book detail (rating, `review_count`, `readers_count`, `in_wishlist`, `category`, `has_sample`) |
+| `GET`  | `/api/categories/` | Categories with published-book counts (public, not paginated) |
+| `GET`  | `/api/books/{id}/sample/` | Free sample: a PDF of the first pages (public, throttled `sample`) |
+| `GET/POST` | `/api/wishlist/` | Saved books (paginated) / save one `{ book }` (idempotent) |
+| `DELETE` | `/api/wishlist/{book_id}/` | Remove a saved book |
+| `POST` | `/api/promo/validate/` | `{ code, type: "book"\|"collection", id }` → `{ valid, code, discount, original, final }` or 400 with a reason |
+| `GET`  | `/api/books/{id}/certificate/` | Your quiz certificate for the book (404 until you pass) |
+| `GET`  | `/api/certificates/{code}/` | Public certificate check (name shown as first name + last initial) |
+| `GET`  | `/api/me/streak/` | `{ current_streak, longest_streak, active_days_last_30, today_active, last_7 }` |
+| `PATCH` | `/api/auth/me/` | Change preferences: `{ marketing_opt_in }` |
+| `GET`  | `/api/auth/config/` | `{ google_client_id }` (null = Google sign-in off) |
+| `POST` | `/api/auth/google/` | `{ credential }` → `{ token, user }` (404 unless `GOOGLE_CLIENT_ID` is set) |
+| `GET`  | `/api/unsubscribe/?token=` | One-click email unsubscribe (no login) |
+| `POST` | `/api/events/` | First-party analytics event → always `204` (anonymous allowed) |
+| `GET`  | `/api/sitemap-data/` | `{ books, collections, publishers }` for a server-rendered sitemap |
 | `GET/PUT` | `/api/books/{id}/progress/` | Read/save reading position (owners only) |
 | `POST` | `/api/books/{id}/media-ticket/` | Mint a short-lived streaming ticket (`{ kind }`) |
 | `GET`  | `/api/books/{id}/file/` | Stream the PDF (owners only) |
 | `GET`  | `/api/books/{id}/audio/` | Stream the audiobook (owners only, Range) |
 | `GET`  | `/api/books/{id}/video/` | Stream/redirect the video (owners only) |
 | `GET`  | `/api/payments/config/` | Checkout mode: `live` / `dev` / `unavailable` |
-| `POST` | `/api/payments/checkout/` | Start a purchase → gateway order + checkout config |
+| `POST` | `/api/payments/checkout/` | Start a purchase → gateway order + checkout config (optional `promo_code`) |
 | `POST` | `/api/payments/verify/` | Verify the payment signature → grants ownership |
 | `POST` | `/api/payments/webhook/razorpay/` | Razorpay → server settlement (signed; grants ownership) |
 | `GET`  | `/api/payments/` | The current user's order history |
-| `GET`  | `/api/library/` | Owned books + progress (incl. books from bought collections) |
+| `GET`  | `/api/library/` | Owned books + progress + `last_opened_at` (incl. books from bought collections). `?q=`, `?kind=pdf\|audio\|video`, `?ordering=added\|recent\|title` |
 | `GET`  | `/api/collections/` | Browse collections (public, paginated) |
 | `GET`  | `/api/collections/{slug}/` | Collection detail + its ordered books |
 | `GET`  | `/api/collections/featured/` | Featured collections for the home brochure |
@@ -351,6 +368,7 @@ accepted in the query string — see `store/signing.py`.
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
 | `GET`  | `/api/admin/stats/` | Dashboard counts + recent purchases |
+| `GET`  | `/api/admin/analytics/funnel/?days=30` | Event counts, view → checkout → purchase funnel, top viewed books, client errors |
 | `POST` | `/api/books/` | Create a book (multipart: cover/PDF/audio/video, or `author_name`) |
 | `PATCH`/`DELETE` | `/api/books/{id}/` | Edit / delete a book |
 | `POST` | `/api/books/bulk/` | Create many books from metadata rows |
@@ -492,6 +510,61 @@ Notes: amounts exclude gateway fees (the platform absorbs them); no GST/TDS/KYC 
 `/api/admin/reports/publishers/?export=csv` and the publisher's own sales report export CSV.
 After deploying, run `python manage.py migrate` (migration `0009_publishers`).
 
+## Performance
+
+- **Pagination** - `/api/library/`, `/api/payments/` and `/api/reviews/` return
+  `{count, next, previous, results}` (20 per page, `?page_size=` up to 50; reviews use 10).
+  `GET /api/reviews/?book=ID&mine=1` finds the signed-in user's own review.
+- **Cover thumbnails** - `Book.cover_thumb` is a ~400px webp built on save and sent in list
+  responses (about 7 KB instead of about 50 KB). For books that already exist run
+  `python manage.py backfill_cover_thumbs` once (`--all` rebuilds every thumbnail).
+- **HTTP caching** - anonymous catalogue GETs carry `Cache-Control: public, max-age=30,
+  stale-while-revalidate=120`; signed-in GETs are `private, no-cache` with an ETag (a repeat
+  request gets an empty `304`). `/api/auth/` and `/api/payments/` are `no-store`. JSON is gzipped;
+  media and range requests are never compressed.
+- **Database** - indexes on the catalogue, collection, review and payment lookups, and (Postgres
+  only) trigram indexes for title/name search. Connections are health-checked before reuse.
+- **Query budget** - the book detail page runs ~10 queries (it was ~45: related books did a
+  rating aggregate and ownership checks per card); the library, collection and author endpoints
+  stay flat as the catalogue grows. The library orders and paginates in the database and only
+  loads the page it returns. Book *list* responses truncate `description` to 240 characters (the
+  detail endpoint keeps the full text); collection previews use the small cover thumbnail; an
+  author's nested `books` is capped at the 12 newest.
+- **Workers** - gunicorn runs `--workers 2 --worker-class gthread --threads 8`, so a few slow PDF
+  or audio streams cannot starve the API. Health checks hit `GET /healthz/` (no auth, no
+  throttle; `?db=1` also runs `SELECT 1`).
+- **Offline reading** - protected files carry a weak `ETag` + `Last-Modified` (size and mtime, no
+  hashing) and answer `If-None-Match` / `If-Modified-Since` with `304`. `GET
+  /api/library/offline-manifest/` (signed in, `private, no-cache`) lists up to 500 readable
+  books with their stored files (`pdf` / `audio` / `video`, size, a `version` that changes when
+  the file does, and the API path), plus `external_video` for books that only link a video.
+- **Object storage** - set `AWS_STORAGE_BUCKET_NAME` (S3 or Cloudflare R2) and covers go to the
+  bucket while PDFs/audio/video go to a private location; owners are redirected (`302`) to a
+  5-minute presigned URL after the usual ownership check. See DEPLOY.md.
+- **After deploying**, run `python manage.py migrate` (migrations `0009` to `0014`) and then
+  `python manage.py backfill_cover_thumbs`. (`build.sh` does both.)
+
+## Security & operations
+
+- **Uploads** are checked by content as well as extension: a PDF must contain `%PDF-` in its first
+  KB, audio must look like MP3/M4A/OGG/WAV/FLAC, video like MP4/MOV/WebM/MKV. Publishers may only
+  link videos hosted on YouTube or Vimeo over https (`DJANGO_VIDEO_URL_ALLOWED_HOSTS`); admins are
+  unrestricted.
+- **Throttle scopes** - besides `anon`, `user`, `auth`, `auth_user`, `auth_sensitive` and
+  `payments`, two media scopes are per *user* (also when the request only carries a `?ticket=`):
+  `media_ticket` (`60/min`, `DJANGO_THROTTLE_MEDIA_TICKET`) and `media_stream` (`300/min`,
+  `DJANGO_THROTTLE_MEDIA_STREAM`; range requests are frequent). Each ticket issued logs one line,
+  `media_ticket user_id=.. book_id=.. kind=..`, on the `store.media` logger so opens are countable.
+- **Admin path** - the Django admin lives at `/admin/` unless `DJANGO_ADMIN_PATH` says otherwise
+  (e.g. `ops-9f3k/`). That is obscurity, not authentication: two-factor login for staff is out of
+  scope for this project, so use a strong password and keep the path private.
+- **Sentry** - set `SENTRY_DSN` to report errors (no PII, no performance tracing). Off when unset.
+- **Startup audit** - with `DEBUG` off the app logs WARNINGs (never crashes) for a missing SMTP
+  user/password, Razorpay keys, `DJANGO_REDIS_URL`, or media left on a local disk with no bucket.
+- **Demo seeding** - `build.sh` only runs the seed scripts when `SEED_DEMO=1` (set in
+  `render.yaml`; switch it to `0` once real content is live). Migrations, collectstatic and the
+  thumbnail backfill always run.
+
 ## Data model
 
 - **Author** — name, bio.
@@ -514,6 +587,66 @@ After deploying, run `python manage.py migrate` (migration `0009_publishers`).
   percent complete.
 - **Bookmark** / **Annotation** — per-page bookmarks and highlights/notes.
 - **Review** — 1–5 star rating + comment, one per user per book.
+- **Category** — a browsable shelf (`Book.category`, optional); `sample_pages` on a book
+  says how many opening pages are free.
+- **WishlistItem** — a book a user saved for later (unique per user + book).
+- **PromoCode** / **PromoRedemption** — discount codes (percent *or* flat, validity window,
+  usage limits, minimum price, optional item restriction) and one row per *completed*
+  use. `Payment` also stores `promo`, `promo_code`, `discount_amount` and
+  `reminder_sent_at`.
+- **Certificate** — awarded the first time a reader passes a book's quiz; public `code`.
+- **ReadingActivity** — one row per user per active day (streaks).
+- **AnalyticsEvent** — first-party product events (see "Product features" below).
+- **UserProfile** — `marketing_opt_in` (default on) and `last_engagement_email_at`; created
+  lazily, a user with no row has the defaults.
+
+---
+
+## Product features
+
+Everything here lives in `store/feature_views.py` and small helper modules; each is
+covered by `store/tests_features.py` / `store/tests_engagement.py`.
+
+- **Categories & filters** — `Book.category` (admin-managed `Category`), filters on
+  `/api/books/`: `?category=<slug>`, `?format=pdf|audio|video`, `?price=free|paid`,
+  `?min_price=&max_price=`, `?publisher=<slug>` (they combine with search/ordering).
+  `REST_FRAMEWORK["URL_FORMAT_OVERRIDE"]` is `None` so `?format=` is ours, not DRF's.
+- **Social proof & wishlist** — book cards carry `review_count`, `readers_count` (purchases of
+  the book) and `in_wishlist`, all computed in bulk (`store/bookstats.py`), so lists stay
+  at a constant query count. You can't wishlist an unpublished book or one you own.
+- **Free sample** — `GET /api/books/{id}/sample/` returns the first `sample_pages` pages
+  (default 5, `0` = off) built with `pypdf`, **never more than total − 1 pages**, cached,
+  works with local and S3/R2 storage.
+- **Promo codes** — the amount charged is always recomputed on the server from the catalogue
+  price and the code. `Payment.amount` is what was *actually charged*; the discount and code are
+  stored next to it, so publisher earnings, the gateway amount checks and refunds all work off
+  the paid figure (a full refund is "refund ≥ paid amount"). A redemption is written only when
+  the payment completes (inside the idempotent `complete_payment`, so verify + webhook can't
+  double count). Limited codes are protected from simultaneous checkouts: unpaid discounted
+  payments from the last hour hold a slot while an order is created. A code that makes the
+  price 0 skips the gateway entirely (a `free` payment, access granted, receipt sent; no
+  publisher earnings). Admin: **Promo codes** with redemption counts.
+- **Library** — `?q=`, `?kind=`, `?ordering=recent` (last opened first, never-opened last).
+- **Certificates** — created on the first passing quiz attempt; the quiz submit response
+  includes `certificate_code`.
+- **Streaks** — every reading-progress save upserts one `ReadingActivity` row for the day. The
+  app has no per-user timezone, so the day is computed in `ACTIVITY_TIMEZONE` (UTC by default).
+- **Analytics** — `POST /api/events/` stores allow-listed events (`view_book`, `begin_checkout`,
+  `purchase`, `read_start`, `listen_start`, `watch_start`, `quiz_complete`, `signup_verify`,
+  `download_offline`, `client_error`, `wishlist_add`, `search`, `sample_open`, `promo_applied`);
+  anything else is ignored, props are capped at 2 KB, `client_error` messages at 300 chars.
+  Events are **first-party and contain no PII**: no emails, names or IP addresses, only the
+  numeric user id (when signed in), a client-generated random session id, the page path and
+  small props. Nothing is sent to a third party. `prune_events --days 90` removes old rows.
+- **Engagement emails** — `send_engagement_emails` (cron; see the commented example in
+  `render.yaml`): abandoned checkout (1–48 h), continue reading (idle 7–30 days) and a weekly
+  new-release digest (≤ 5 titles, preferring categories the user bought from). Only verified,
+  opted-in users, max one engagement email per user per 3 days; receipts/codes are unaffected.
+  Every email has a signed one-click unsubscribe link and a `List-Unsubscribe` header.
+- **Google sign-in** — set `GOOGLE_CLIENT_ID`; the ID token is verified server-side against
+  Google's `tokeninfo` endpoint (audience, issuer, verified email). New accounts are created
+  verified with an unusable password; an existing account with the same email is linked.
+- **Sitemap feed** — `GET /api/sitemap-data/` (cached 5 min) for a server-rendered sitemap.
 
 ---
 
@@ -541,6 +674,23 @@ dev-friendly. For production you **must** set a real `DJANGO_SECRET_KEY` and
 | `PLATFORM_COMMISSION_PERCENT` | `20` | Platform's cut of publisher sales (per-publisher override in admin) |
 | `PUBLISHER_COUNT_DEV_SALES` | = `DEBUG` | Whether no-charge dev checkouts create publisher earnings |
 | `DJANGO_THROTTLE_ANON/USER/AUTH/PAYMENTS` | `60/min` · `1000/hour` · `30/min` · `20/min` | DRF rate limits |
+| `DJANGO_THROTTLE_MEDIA_TICKET` / `DJANGO_THROTTLE_MEDIA_STREAM` | `60/min` · `300/min` | Per-user media limits |
+| `DJANGO_THROTTLE_SAMPLE` / `_PROMO` / `_EVENTS` | `30/min` · `20/min` · `120/min` | Free samples, promo-code checks, analytics events |
+| `GOOGLE_CLIENT_ID` | — | Google OAuth web client id. Unset = Google sign-in disabled |
+| `API_PUBLIC_URL` / `SITE_URL` | `http://localhost:8000` / `http://localhost:3000` | Public API + website URLs used in emails (unsubscribe + book links) |
+| `ACTIVITY_TIMEZONE` | `TIME_ZONE` (UTC) | Timezone a reading "day" (streak) is counted in, e.g. `Asia/Kolkata` |
+| `ENGAGEMENT_EMAIL_GAP_DAYS` | `3` | Max one engagement email per user per this many days |
+| `DJANGO_ADMIN_PATH` | `admin/` | Where the Django admin is served |
+| `DJANGO_VIDEO_URL_ALLOWED_HOSTS` | YouTube + Vimeo hosts | Hosts a publisher may link a video from (https only) |
+| `SENTRY_DSN` (+ `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE`) | — | Enables Sentry error reporting |
+| `AWS_STORAGE_BUCKET_NAME` | — | Turns on S3/R2 object storage (everything below needs it) |
+| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | — | Bucket credentials |
+| `AWS_S3_ENDPOINT_URL` / `AWS_S3_REGION_NAME` | — | R2 / S3-compatible endpoint, region |
+| `AWS_S3_CUSTOM_DOMAIN` | — | Public domain for covers (CDN / R2 public bucket) |
+| `AWS_PROTECTED_BUCKET_NAME` | same bucket, `protected/` prefix | Private bucket for PDFs/audio/video |
+| `AWS_PROTECTED_DEFAULT_ACL` | `private` | Empty for providers without ACLs (R2) |
+| `DJANGO_PROTECTED_PRESIGN_SECONDS` | `300` | Lifetime of the presigned download URL |
+| `SEED_DEMO` | `0` (`render.yaml`: `1`) | Build-time: seed the demo catalogue |
 | `DJANGO_LOG_LEVEL` | `INFO` | App log verbosity |
 | `DJANGO_LOG_DIR` | — | If set, also writes rotating `bookshop.log` files there |
 
@@ -569,8 +719,9 @@ Razorpay key is needed on the frontend — it comes from the checkout response.
   **brochure carousel** (image / video / audio) advertising featured collections.
 - ✅ Production hardening — HTTPS redirect, HSTS, secure cookies (gated on `DEBUG`),
   DRF rate limiting (anon/user/auth/payments scopes), and structured + rotating logging.
-- ✅ **Automated tests** — 38 API tests covering auth, the full payment flow (dev + live
-  signature verification, idempotency, webhooks), ownership, streaming, and reviews.
+- ✅ **Automated tests** — 500 backend tests plus 187 frontend unit tests and a live smoke test (`scripts/smoke_test.py`) covering auth, the full payment flow (dev + live
+  signature verification, idempotency, webhooks), ownership, streaming, publishers, quizzes,
+  query budgets and the hardening features above.
 - ✅ Seed scripts and a Postman collection for quick exploration.
 
 ### Suggested roadmap (not yet built)
@@ -579,8 +730,8 @@ Razorpay key is needed on the frontend — it comes from the checkout response.
    URLs, and serve via a CDN instead of streaming through Django.
 2. **Refunds & receipts** — admin-initiated refunds (Razorpay refund API + the
    `refunded` status already modelled) and emailed invoices/receipts.
-3. **Search & discovery** — categories/tags, "continue reading" and recommendations on
-   the home page, full-text search.
+3. **Search & discovery** — recommendations on the home page and full-text search
+   (categories, filters, wishlist and samples are built).
 4. **Account features** — email verification, password reset, profile (order history is
    already exposed at `/api/payments/`).
 5. **Deployment** — containerize (Docker), switch to PostgreSQL, run Django under

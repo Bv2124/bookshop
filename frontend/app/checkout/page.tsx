@@ -10,15 +10,19 @@ import {
   getPaymentConfig,
   isNotFound,
   startCheckout,
+  validatePromo,
   verifyPayment,
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
+import { track } from "@/lib/analytics";
 import { priceLabel } from "@/lib/format";
+import { normalizePromoCode, percentOff, promoMessage, promoReason } from "@/lib/promo";
 import { loadRazorpay, type RazorpaySuccessResponse } from "@/lib/razorpay";
-import type { Book, Collection, PaymentConfig } from "@/lib/types";
+import { MEDIA, mediaOf, type Medium } from "@/lib/resume";
+import type { Book, Collection, PaymentConfig, PromoValidation } from "@/lib/types";
 import BookCover from "@/components/BookCover";
 import Container from "@/components/Container";
-import { Alert, btnPrimary, btnSecondary, card, muted, PageLoader, Spinner } from "@/components/ui";
+import { Alert, btnPrimary, btnSecondary, card, input, muted, PageLoader, Spinner } from "@/components/ui";
 
 /* eslint-disable @next/next/no-img-element */
 
@@ -48,6 +52,10 @@ interface Summary {
   price: string;
   cover: string | null;
   itemUrl: string; // where to send the buyer once they own it
+  /** Books only: the formats included (for the "start now" button) and the quiz. */
+  media?: Medium[];
+  hasQuiz?: boolean;
+  bookId?: number;
 }
 
 function CheckoutInner() {
@@ -68,7 +76,12 @@ function CheckoutInner() {
   const [wasTest, setWasTest] = useState(false);
   const [config, setConfig] = useState<PaymentConfig | null>(null);
   const confirmingRef = useRef(false);
-  const redirectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Promo code ("Have a code?"): what the server says it is worth for this item.
+  const [promoOpen, setPromoOpen] = useState(false);
+  const [promoInput, setPromoInput] = useState("");
+  const [promo, setPromo] = useState<PromoValidation | null>(null);
+  const [promoError, setPromoError] = useState<string | null>(null);
+  const [promoBusy, setPromoBusy] = useState(false);
 
   // Which flow is live (real / test / off) — shown before the user clicks Pay.
   useEffect(() => {
@@ -76,14 +89,6 @@ function CheckoutInner() {
       .then(setConfig)
       .catch(() => setConfig(null)); // unknown: let the server decide at checkout
   }, []);
-
-  // Don't navigate after the page has been left.
-  useEffect(
-    () => () => {
-      if (redirectTimer.current) clearTimeout(redirectTimer.current);
-    },
-    []
-  );
 
   // Send unauthenticated users to login, returning here (with query) afterwards.
   useEffect(() => {
@@ -114,8 +119,11 @@ function CheckoutInner() {
             title: book.title,
             subtitle: book.author_name ? `by ${book.author_name}` : "",
             price: book.price,
-            cover: book.cover_image,
+            cover: book.cover_thumb ?? book.cover_image,
             itemUrl: `/books/${book.id}`,
+            media: mediaOf(book),
+            hasQuiz: Boolean(book.has_quiz),
+            bookId: book.id,
           });
         } else {
           const c: Collection = await getCollection(target.slug);
@@ -150,23 +158,60 @@ function CheckoutInner() {
     ? fetchError
     : "Nothing to check out — the link is missing an item.";
 
-  // After a successful payment, head to the item so the buyer can read it.
+  // After a successful payment, show the success panel (start now / quiz / library).
+  const targetKind = target?.kind;
   const finish = useCallback(() => {
+    track("purchase", { type: targetKind });
     setDone(true);
-    if (summary) {
-      redirectTimer.current = setTimeout(() => router.replace(summary.itemUrl), 1200);
+  }, [targetKind]);
+
+  async function applyPromo(e?: React.FormEvent) {
+    e?.preventDefault();
+    if (!target || promoBusy) return;
+    const code = normalizePromoCode(promoInput);
+    if (!code) return;
+    setPromoBusy(true);
+    setPromoError(null);
+    try {
+      const quote = await validatePromo({
+        code,
+        type: target.kind,
+        id: target.kind === "book" ? target.id : target.slug,
+      });
+      setPromo(quote);
+      setPayError(null);
+      track("promo_applied", { code: quote.code, type: target.kind, discount: Number(quote.discount) });
+    } catch (err) {
+      setPromo(null);
+      if (err instanceof ApiError && err.status === 400) {
+        setPromoError(promoMessage(err.fieldErrors.code?.[0], err.message));
+      } else if (err instanceof ApiError && err.status === 429) {
+        setPromoError("Too many attempts. Please wait a minute and try again.");
+      } else {
+        setPromoError(err instanceof ApiError ? err.message : "Couldn't check that code. Please try again.");
+      }
+    } finally {
+      setPromoBusy(false);
     }
-  }, [router, summary]);
+  }
+
+  function removePromo() {
+    setPromo(null);
+    setPromoInput("");
+    setPromoError(null);
+  }
 
   async function pay() {
     if (!target || !summary) return;
+    track("begin_checkout", { type: target.kind });
     setBusy(true);
     setPayError(null);
     try {
       const session = await startCheckout(
         target.kind === "book"
           ? { item_type: "book", book_id: target.id }
-          : { item_type: "collection", collection_slug: target.slug }
+          : { item_type: "collection", collection_slug: target.slug },
+        promo?.code
       );
 
       if (session.provider === "free") {
@@ -258,7 +303,16 @@ function CheckoutInner() {
       });
       rzp.open();
     } catch (err) {
-      setPayError(err instanceof ApiError ? err.message : "Couldn't start checkout.");
+      // The code may have lapsed since it was applied: drop it and say why.
+      const reason = err instanceof ApiError ? promoReason(err.fieldErrors.code?.[0]) : null;
+      if (reason && err instanceof ApiError) {
+        setPromo(null);
+        setPromoOpen(true);
+        setPromoError(promoMessage(reason, err.message));
+        setPayError(null);
+      } else {
+        setPayError(err instanceof ApiError ? err.message : "Couldn't start checkout.");
+      }
       setBusy(false);
     }
   }
@@ -280,14 +334,23 @@ function CheckoutInner() {
       </Container>
     );
 
-  const free = Number(summary.price) === 0;
+  // What will actually be charged: the promo-adjusted price when a code is applied.
+  const originalFree = Number(summary.price) === 0;
+  const finalPrice = promo ? promo.final : summary.price;
+  const free = Number(finalPrice) === 0;
   const testMode = !free && config?.mode === "dev";
   const unavailable = !free && config?.mode === "unavailable";
+  const off = promo ? percentOff(promo.original, promo.discount) : null;
 
-  if (done)
+  if (done) {
+    // The reader for the first format owned (read > listen > watch); a collection
+    // has no single reader, so its primary action opens the collection.
+    const startMedium = summary.media?.[0] ?? null;
+    const start = startMedium && summary.bookId ? MEDIA[startMedium] : null;
+    const startLabel = startMedium === "read" ? "reading" : startMedium === "listen" ? "listening" : "watching";
     return (
       <Container>
-        <div className={`${card} mx-auto max-w-md p-8 text-center`}>
+        <div className={`${card} mx-auto max-w-md p-8 text-center`} role="status">
           <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-2xl text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300" aria-hidden="true">
             ✓
           </div>
@@ -296,14 +359,32 @@ function CheckoutInner() {
           </h1>
           <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
             {wasTest && "No money was charged. "}
-            “{summary.title}” is now in your library. Taking you there…
+            {promo && !originalFree && `Code ${promo.code} saved you ${priceLabel(promo.discount)}. `}
+            “{summary.title}” is now in your library.
           </p>
-          <Link href={summary.itemUrl} className={`${btnPrimary} mt-5`}>
-            Continue →
-          </Link>
+          <div className="mt-6 flex flex-col gap-2">
+            {start && summary.bookId ? (
+              <Link href={`${start.href}/${summary.bookId}`} className={btnPrimary}>
+                <span aria-hidden="true">{start.icon}</span> Start {startLabel} now
+              </Link>
+            ) : (
+              <Link href={summary.itemUrl} className={btnPrimary}>
+                {target?.kind === "collection" ? "Open the collection" : "View the book"} →
+              </Link>
+            )}
+            {summary.hasQuiz && summary.bookId && (
+              <Link href={`/books/${summary.bookId}/quiz`} className={btnSecondary}>
+                <span aria-hidden="true">🧠</span> Take the quiz
+              </Link>
+            )}
+            <Link href="/library" className={btnSecondary}>
+              Go to library
+            </Link>
+          </div>
         </div>
       </Container>
     );
+  }
 
   return (
     <Container>
@@ -318,7 +399,7 @@ function CheckoutInner() {
           <div className="flex gap-4">
             <div className="h-24 w-16 shrink-0 overflow-hidden rounded-md shadow-sm">
               {summary.cover ? (
-                <img src={summary.cover} alt="" className="h-full w-full object-cover" />
+                <img src={summary.cover} alt="" width={64} height={96} decoding="async" className="h-full w-full object-cover" />
               ) : (
                 <BookCover src={null} title={summary.title} className="h-full w-full" />
               )}
@@ -333,15 +414,86 @@ function CheckoutInner() {
 
           <dl className="mt-5 space-y-2 border-t border-zinc-100 dark:border-zinc-800 pt-4 text-sm">
             <div className="flex justify-between text-zinc-600 dark:text-zinc-400">
-              <dt>Subtotal</dt>
-              <dd>{priceLabel(summary.price)}</dd>
+              <dt>{promo ? "Original price" : "Subtotal"}</dt>
+              <dd className={promo ? "line-through" : undefined}>{priceLabel(summary.price)}</dd>
             </div>
+            {promo && (
+              <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
+                <dt>
+                  Discount ({promo.code}
+                  {off ? ` · ${off}% off` : ""})
+                </dt>
+                <dd>−{priceLabel(promo.discount)}</dd>
+              </div>
+            )}
             <div className="flex justify-between border-t border-zinc-100 dark:border-zinc-800 pt-2 text-base font-semibold text-zinc-900 dark:text-zinc-100">
               <dt>Total</dt>
-              <dd>{priceLabel(summary.price)}</dd>
+              <dd>{priceLabel(finalPrice)}</dd>
             </div>
           </dl>
         </div>
+
+        {/* Promo code: collapsed until asked for; only on priced items */}
+        {!originalFree && (
+          <div className="mt-4">
+            {promo ? (
+              <div
+                role="status"
+                className="flex items-center justify-between gap-3 rounded-md border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-900 dark:border-emerald-900/50 dark:bg-emerald-950/40 dark:text-emerald-200"
+              >
+                <span>
+                  <span aria-hidden="true">🏷️</span> <strong>{promo.code}</strong> applied
+                  {promo.description ? ` — ${promo.description}` : ""}
+                </span>
+                <button
+                  type="button"
+                  onClick={removePromo}
+                  className="shrink-0 font-medium underline underline-offset-2"
+                  aria-label={`Remove code ${promo.code}`}
+                >
+                  Remove
+                </button>
+              </div>
+            ) : promoOpen ? (
+              <form onSubmit={applyPromo} className="space-y-2" noValidate>
+                <label htmlFor="promo-code" className="block text-sm font-medium text-zinc-700 dark:text-zinc-300">
+                  Promo code
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    id="promo-code"
+                    value={promoInput}
+                    onChange={(e) => setPromoInput(e.target.value)}
+                    autoComplete="off"
+                    autoCapitalize="characters"
+                    spellCheck={false}
+                    maxLength={40}
+                    aria-invalid={promoError ? true : undefined}
+                    aria-describedby={promoError ? "promo-error" : undefined}
+                    className={input}
+                  />
+                  <button type="submit" className={btnSecondary} disabled={promoBusy || !promoInput.trim()}>
+                    {promoBusy ? <Spinner /> : "Apply"}
+                  </button>
+                </div>
+                {promoError && (
+                  <p id="promo-error" role="alert" className="text-sm text-red-700 dark:text-red-300">
+                    {promoError}
+                  </p>
+                )}
+              </form>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setPromoOpen(true)}
+                aria-expanded={false}
+                className="text-sm font-medium text-zinc-700 underline underline-offset-2 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-white"
+              >
+                Have a code?
+              </button>
+            )}
+          </div>
+        )}
 
         {testMode && (
           <div
@@ -386,7 +538,7 @@ function CheckoutInner() {
           ) : testMode ? (
             "Complete test purchase"
           ) : (
-            `Pay ${priceLabel(summary.price)}`
+            `Pay ${priceLabel(finalPrice)}`
           )}
         </button>
 

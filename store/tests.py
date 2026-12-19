@@ -233,7 +233,7 @@ class DevCheckoutTests(BaseAPITest):
         self.assertEqual(verify.status_code, status.HTTP_200_OK, verify.data)
         self.assertEqual(verify.data["payment"]["status"], "paid")
         lib = self.client.get("/api/library/")
-        self.assertEqual([e["book"]["id"] for e in lib.data], [self.book.id])
+        self.assertEqual([e["book"]["id"] for e in lib.data["results"]], [self.book.id])
         # A real Payment row was recorded.
         self.assertTrue(
             Payment.objects.filter(
@@ -313,7 +313,7 @@ class DevCheckoutTests(BaseAPITest):
                 user=self.alice, collection=collection
             ).exists()
         )
-        lib_ids = {e["book"]["id"] for e in self.client.get("/api/library/").data}
+        lib_ids = {e["book"]["id"] for e in self.client.get("/api/library/").data["results"]}
         self.assertEqual(lib_ids, {self.book.id, self.video_book.id})
 
 
@@ -546,11 +546,11 @@ class ProgressTests(BaseAPITest):
 
 
 class ReviewTests(BaseAPITest):
-    def test_reviews_endpoint_returns_plain_list(self):
-        # Regression guard: these sub-resources must NOT be paginated.
+    def test_reviews_are_paginated(self):
         Review.objects.create(user=self.alice, book=self.book, rating=5)
         r = self.client.get(f"/api/reviews/?book={self.book.id}")
-        self.assertIsInstance(r.data, list)
+        self.assertEqual(r.data["count"], 1)
+        self.assertEqual(len(r.data["results"]), 1)
 
     def test_review_requires_ownership(self):
         self.auth(self.bob)

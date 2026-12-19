@@ -1,182 +1,81 @@
-"use client";
-
-import { useCallback, useEffect, useState } from "react";
-import { notFound, useParams } from "next/navigation";
-import Link from "next/link";
-import { ApiError, getBook, isNotFound } from "@/lib/api";
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import { publicMediaUrl, serverGet } from "@/lib/server/api";
+import { SITE_URL } from "@/lib/site";
+import { absoluteUrl, bookDescription, bookJsonLd, bookTitleTag, jsonLdString } from "@/lib/seo";
 import type { Book } from "@/lib/types";
-import { formatDuration, priceLabel } from "@/lib/format";
-import BookCover from "@/components/BookCover";
-import BuyButton from "@/components/BuyButton";
-import RatingStars from "@/components/RatingStars";
-import ReviewSection from "@/components/ReviewSection";
-import InlineVideo from "@/components/InlineVideo";
-import Container from "@/components/Container";
-import { Alert, Badge, btnPrimary, btnSecondary, card, PageLoader } from "@/components/ui";
+import BookDetail from "./BookDetail";
 
-export default function BookDetailPage() {
-  const params = useParams<{ id: string }>();
-  const id = Number(params.id);
+type Props = { params: Promise<{ id: string }> };
 
-  const [book, setBook] = useState<Book | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [missing, setMissing] = useState(false);
+/** A positive integer id, else null (the page then 404s). */
+function parseId(raw: string): number | null {
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
 
-  const load = useCallback(() => {
-    getBook(id)
-      .then(setBook)
-      .catch((err) =>
-        // DRF's "No Book matches the given query." isn't for customers: an
-        // unknown book renders the branded 404 page instead.
-        isNotFound(err)
-          ? setMissing(true)
-          : setError(
-              err instanceof ApiError && err.status === 0
-                ? err.message
-                : "Couldn't load this book. Please try again."
-            )
-      )
-      .finally(() => setLoading(false));
-  }, [id]);
+// Public data only (no token): the signed-in, personalised copy loads in the browser.
+async function fetchBook(id: number) {
+  const res = await serverGet<Book>(`/books/${id}/`, 60);
+  if (!res.ok) return res;
+  return { ok: true as const, data: { ...res.data, cover_image: publicMediaUrl(res.data.cover_image) } };
+}
 
-  useEffect(() => {
-    load();
-  }, [load]);
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const id = parseId((await params).id);
+  if (id === null) notFound();
+  const res = await fetchBook(id);
+  // Before anything streams, so the response status is a real 404.
+  if (!res.ok && res.status === 404) notFound();
+  // API down: generic metadata; the client island still loads the book itself.
+  if (!res.ok) return { title: "Book | Vaasi", alternates: { canonical: `/books/${id}` } };
 
-  if (missing || !Number.isFinite(id)) notFound();
+  const book = res.data;
+  const title = bookTitleTag(book);
+  const description = bookDescription(book);
+  const image = absoluteUrl(book.cover_image, SITE_URL);
+  const url = `/books/${book.id}`;
+  return {
+    title: { absolute: title },
+    description,
+    alternates: { canonical: url },
+    openGraph: {
+      title,
+      description,
+      url,
+      siteName: "Vaasi",
+      type: "book",
+      ...(image ? { images: [{ url: image, alt: `Cover of ${book.title}` }] } : {}),
+    },
+    twitter: {
+      card: image ? "summary_large_image" : "summary",
+      title,
+      description,
+      ...(image ? { images: [image] } : {}),
+    },
+    // Price for link previews / shopping crawlers.
+    other: {
+      "product:price:amount": Number(book.price).toFixed(2),
+      "product:price:currency": "INR",
+    },
+  };
+}
 
-  if (loading)
-    return (
-      <Container>
-        <PageLoader label="Loading…" />
-      </Container>
-    );
-
-  if (error || !book)
-    return (
-      <Container className="space-y-4">
-        <Alert>{error ?? "Couldn't load this book. Please try again."}</Alert>
-        <Link href="/books" className={btnSecondary}>
-          ← Back to store
-        </Link>
-      </Container>
-    );
-
-  const audioLength = formatDuration(book.audio_duration);
-  const videoLength = formatDuration(book.video_duration);
-
+export default async function BookPage({ params }: Props) {
+  const id = parseId((await params).id);
+  if (id === null) notFound();
+  const res = await fetchBook(id);
+  if (!res.ok && res.status === 404) notFound();
+  const book = res.ok ? res.data : undefined;
   return (
-    <Container className="space-y-8">
-      <Link href="/books" className="text-sm text-zinc-500 dark:text-zinc-400 hover:underline">
-        ← Back to store
-      </Link>
-
-      <div className="grid gap-6 sm:grid-cols-[200px_1fr]">
-        <BookCover
-          src={book.cover_image}
-          title={book.title}
-          className="aspect-[3/4] w-full rounded-lg shadow-sm"
+    <>
+      {book && (
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: jsonLdString(bookJsonLd(book, SITE_URL)) }}
         />
-
-        <div>
-          <h1 className="text-2xl font-bold text-zinc-900 dark:text-zinc-100">{book.title}</h1>
-          <p className="mt-1 text-zinc-500 dark:text-zinc-400">by {book.author_name}</p>
-          {book.publisher_slug && book.publisher_name && (
-            <p className="mt-0.5 text-sm text-zinc-500 dark:text-zinc-400">
-              Published by{" "}
-              <Link
-                href={`/publishers/${book.publisher_slug}`}
-                className="font-medium text-zinc-700 underline underline-offset-2 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-white"
-              >
-                {book.publisher_name}
-              </Link>
-            </p>
-          )}
-
-          <div className="mt-2 flex items-center gap-3">
-            <RatingStars value={book.average_rating} />
-            {book.average_rating != null && (
-              <span className="text-sm text-zinc-500 dark:text-zinc-400">{book.average_rating} / 5</span>
-            )}
-          </div>
-
-          <div className="mt-2 flex flex-wrap items-center gap-2">
-            {book.has_pdf && (
-              <Badge>
-                <span aria-hidden="true">📖</span>&nbsp;PDF
-                {book.page_count ? ` · ${book.page_count} pages` : ""}
-              </Badge>
-            )}
-            {book.has_audio && (
-              <Badge>
-                <span aria-hidden="true">🎧</span>&nbsp;Audiobook
-                {audioLength && ` · ${audioLength}`}
-              </Badge>
-            )}
-            {book.has_video && (
-              <Badge>
-                <span aria-hidden="true">🎬</span>&nbsp;Video
-                {videoLength && ` · ${videoLength}`}
-              </Badge>
-            )}
-            {book.is_owned && <Badge tone="green">In your library</Badge>}
-          </div>
-
-          {book.description && (
-            <p className="mt-4 whitespace-pre-line text-zinc-600 dark:text-zinc-400">
-              {book.description}
-            </p>
-          )}
-
-          <div className="mt-6">
-            {book.is_owned ? (
-              <div className="space-y-4">
-                <div className="flex flex-wrap items-center gap-2">
-                  {book.has_pdf && (
-                    <Link href={`/read/${book.id}`} className={btnPrimary}>
-                      📖 Read
-                    </Link>
-                  )}
-                  {book.has_audio && (
-                    <Link href={`/listen/${book.id}`} className={btnSecondary}>
-                      🎧 Listen
-                    </Link>
-                  )}
-                  {book.has_video && (
-                    <Link href={`/watch/${book.id}`} className={btnSecondary}>
-                      🎬 Watch fullscreen
-                    </Link>
-                  )}
-                  {!book.has_pdf && !book.has_audio && !book.has_video && (
-                    <p className="text-sm text-zinc-500 dark:text-zinc-400">
-                      You own this, but no readable files have been uploaded yet.
-                    </p>
-                  )}
-                </div>
-                {book.has_video && (
-                  <InlineVideo
-                    bookId={book.id}
-                    externalUrl={book.video_url}
-                    poster={book.cover_image}
-                  />
-                )}
-              </div>
-            ) : (
-              <div>
-                <p className="mb-2 text-2xl font-bold text-zinc-900 dark:text-zinc-100">
-                  {priceLabel(book.price)}
-                </p>
-                <BuyButton bookId={book.id} price={book.price} inStock={book.in_stock} />
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-
-      <div className={`${card} p-6`}>
-        <ReviewSection bookId={book.id} canReview={book.is_owned} />
-      </div>
-    </Container>
+      )}
+      <BookDetail bookId={id} initialBook={book} />
+    </>
   );
 }

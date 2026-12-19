@@ -1,8 +1,29 @@
 /* eslint-disable @next/next/no-img-element */
 
-export default function PublisherLogo({ src, name, className = "" }: { src: string | null; name: string; className?: string }) {
+export default function PublisherLogo({
+  src,
+  name,
+  className = "",
+  priority = false,
+}: {
+  src: string | null;
+  name: string;
+  className?: string;
+  priority?: boolean;
+}) {
   if (src) {
-    return <img src={src} alt={`${name} logo`} className={`object-cover ${className}`} />;
+    return (
+      <img
+        src={src}
+        alt={`${name} logo`}
+        width={96}
+        height={96}
+        loading={priority ? "eager" : "lazy"}
+        decoding="async"
+        fetchPriority={priority ? "high" : "auto"}
+        className={`object-cover ${className}`}
+      />
+    );
   }
   return (
     <div

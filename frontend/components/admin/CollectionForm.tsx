@@ -290,7 +290,7 @@ export default function CollectionForm({
         </legend>
 
         {selected.length === 0 ? (
-          <p className="mb-3 text-sm text-zinc-400">No books added yet — search below.</p>
+          <p className="mb-3 text-sm text-zinc-500 dark:text-zinc-400">No books added yet — search below.</p>
         ) : (
           <>
             {picked.size > 0 ? (
@@ -303,7 +303,7 @@ export default function CollectionForm({
                 <span className="text-zinc-500 dark:text-zinc-400">Drag any selected row to move them together.</span>
               </div>
             ) : (
-              <p className="mb-2 text-xs text-zinc-400">
+              <p className="mb-2 text-xs text-zinc-500 dark:text-zinc-400">
                 Drag the ⠿ handle to reorder (or use ↑ ↓). Tick rows to move several at once.
               </p>
             )}
@@ -350,13 +350,13 @@ export default function CollectionForm({
                   <input type="checkbox" checked={picked.has(b.id)}
                     onChange={() => togglePick(b.id)}
                     className="shrink-0" aria-label={`Select ${b.title}`} />
-                  <span className="cursor-grab select-none px-0.5 text-zinc-400 active:cursor-grabbing" aria-hidden>
+                  <span className="cursor-grab select-none px-0.5 text-zinc-500 dark:text-zinc-400 active:cursor-grabbing" aria-hidden>
                     ⠿
                   </span>
-                  <span className="w-5 text-center text-xs font-semibold text-zinc-400">{i + 1}</span>
+                  <span className="w-5 text-center text-xs font-semibold text-zinc-500 dark:text-zinc-400">{i + 1}</span>
                   {/* pointer-events-none so grabbing the cover drags the ROW, not the image. */}
                   <span className="pointer-events-none shrink-0">
-                    <BookCover src={b.cover_image} title={b.title}
+                    <BookCover src={b.cover_thumb ?? b.cover_image} title={b.title}
                       className="h-9 w-7 overflow-hidden rounded" />
                   </span>
                   <span className="min-w-0 flex-1">
@@ -364,11 +364,11 @@ export default function CollectionForm({
                     <span className="block truncate text-xs text-zinc-500 dark:text-zinc-400">{b.author_name}</span>
                   </span>
                   <button type="button" onClick={() => move(i, -1)} disabled={i === 0}
-                    className="px-1 text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 disabled:opacity-30" aria-label={`Move ${b.title} up`}>↑</button>
+                    className="px-1 text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 disabled:opacity-30" aria-label={`Move ${b.title} up`}>↑</button>
                   <button type="button" onClick={() => move(i, 1)} disabled={i === selected.length - 1}
-                    className="px-1 text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 disabled:opacity-30" aria-label={`Move ${b.title} down`}>↓</button>
+                    className="px-1 text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 disabled:opacity-30" aria-label={`Move ${b.title} down`}>↓</button>
                   <button type="button" onClick={() => removeAt(i)}
-                    className="px-1 text-zinc-400 hover:text-red-600" aria-label={`Remove ${b.title}`}>✕</button>
+                    className="px-1 text-zinc-500 dark:text-zinc-400 hover:text-red-600" aria-label={`Remove ${b.title}`}>✕</button>
                 </li>
               ))}
             </ol>
@@ -379,14 +379,14 @@ export default function CollectionForm({
         <input id="c-search" className={input} value={query}
           placeholder="Search the catalogue by title or author…"
           onChange={(e) => setQuery(e.target.value)} />
-        {searching && <p className="mt-2 text-xs text-zinc-400">Searching…</p>}
+        {searching && <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">Searching…</p>}
         {visibleResults.length > 0 && (
           <ul className="mt-2 max-h-56 divide-y divide-zinc-100 dark:divide-zinc-800 overflow-y-auto rounded-md border border-zinc-200 dark:border-zinc-800">
             {visibleResults.map((b) => (
               <li key={b.id}>
                 <button type="button" onClick={() => add(b)}
                   className="flex w-full items-center gap-3 px-2 py-1.5 text-left hover:bg-zinc-50 dark:hover:bg-zinc-800/60">
-                  <BookCover src={b.cover_image} title={b.title}
+                  <BookCover src={b.cover_thumb ?? b.cover_image} title={b.title}
                     className="h-9 w-7 shrink-0 overflow-hidden rounded" />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">{b.title}</span>

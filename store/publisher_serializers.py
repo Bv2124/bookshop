@@ -1,6 +1,9 @@
 """Serializers for the publisher marketplace (self-service, admin and public)."""
 from __future__ import annotations
 
+from urllib.parse import urlsplit
+
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 from rest_framework import serializers
@@ -10,6 +13,7 @@ from .models import (
     MONEY_MAX_DIGITS,
     Author,
     Book,
+    Category,
     EarningEntry,
     Payout,
     Publisher,
@@ -23,6 +27,26 @@ def _http_url(value: str) -> str:
     # The streaming endpoint 302s buyers to this address, so only web links.
     if value and not value.lower().startswith(("http://", "https://")):
         raise serializers.ValidationError("Enter a link starting with http:// or https://.")
+    return value
+
+
+def _video_host_url(value: str) -> str:
+    """A publisher's external video must be https and on an allow-listed host
+    (``settings.VIDEO_URL_ALLOWED_HOSTS``): every buyer is redirected there, so an
+    arbitrary host would turn the stream endpoint into an open redirect. Admin
+    uploads (store/serializers.py) are deliberately not restricted."""
+    if not value:
+        return value
+    parts = urlsplit(value.strip())
+    if parts.scheme.lower() != "https":
+        raise serializers.ValidationError("Video links must start with https://.")
+    host = (parts.hostname or "").lower()
+    allowed = [h.lower() for h in getattr(settings, "VIDEO_URL_ALLOWED_HOSTS", [])]
+    if host not in allowed:
+        raise serializers.ValidationError(
+            "Video links must be hosted on YouTube or Vimeo "
+            "(for example https://www.youtube.com/watch?v=... or https://vimeo.com/...)."
+        )
     return value
 
 
@@ -134,11 +158,17 @@ class PublisherBookSerializer(serializers.ModelSerializer):
     has_audio = serializers.BooleanField(read_only=True)
     has_video = serializers.BooleanField(read_only=True)
     sales_count = serializers.IntegerField(read_only=True, default=0)
+    # Optional shelf (id from GET /api/categories/); null clears it.
+    category = serializers.PrimaryKeyRelatedField(
+        queryset=Category.objects.all(), required=False, allow_null=True
+    )
+    # Opening pages anyone may read free (0 = off; never the whole book).
+    sample_pages = serializers.IntegerField(required=False, min_value=0, max_value=50)
 
     class Meta:
         model = Book
         fields = [
-            "id", "title", "author", "author_name", "price", "published",
+            "id", "title", "author", "author_name", "category", "sample_pages", "price", "published",
             "description", "cover_image", "pdf_file", "audio_file", "video_file",
             "video_url", "has_pdf", "has_audio", "has_video", "page_count",
             "audio_duration", "video_duration", "in_stock", "is_published",
@@ -154,7 +184,7 @@ class PublisherBookSerializer(serializers.ModelSerializer):
         return v
 
     def validate_video_url(self, v):
-        return _http_url(v)
+        return _video_host_url(_http_url(v))
 
     def validate_cover_image(self, v):
         return _validate_upload(v, "image") if v else v

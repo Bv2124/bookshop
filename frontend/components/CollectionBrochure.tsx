@@ -1,8 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
-import { getFeaturedCollections } from "@/lib/api";
+import { getFeaturedCollections, paths } from "@/lib/api";
+import { useApiData } from "@/lib/useApiData";
+import { useVisibleInterval } from "@/lib/useVisibleInterval";
+import { Skeleton } from "@/components/ui";
 import type { Collection } from "@/lib/types";
 import { priceLabel } from "@/lib/format";
 import { isYouTube, youtubeId } from "@/lib/youtube";
@@ -40,6 +43,8 @@ function SlideMedia({ c, active }: { c: Collection; active: boolean }) {
       <img
         src={(c.promo_image || c.cover_image)!}
         alt=""
+        loading={active ? "eager" : "lazy"}
+        decoding="async"
         className="absolute inset-0 h-full w-full object-cover"
       />
     );
@@ -65,7 +70,11 @@ function usePrefersReducedMotion(): boolean {
 }
 
 export default function CollectionBrochure() {
-  const [items, setItems] = useState<Collection[]>([]);
+  const featured = useApiData(paths.featuredCollections(), getFeaturedCollections);
+  const items = useMemo(
+    () => (featured.data ?? []).filter((c) => c.is_published),
+    [featured.data]
+  );
   const [idx, setIdx] = useState(0);
   // Hover/focus inside the brochure pauses rotation for as long as it lasts.
   const [hovering, setHovering] = useState(false);
@@ -76,21 +85,19 @@ export default function CollectionBrochure() {
   const reducedMotion = usePrefersReducedMotion();
   const autoRotate = rotationChoice ?? !reducedMotion;
 
-  useEffect(() => {
-    getFeaturedCollections()
-      .then((cs) => setItems(cs.filter((c) => c.is_published)))
-      .catch(() => {});
-  }, []);
+  // Promo audio belongs to its slide, so rotation also holds while it plays. It
+  // also holds while the tab is hidden or the carousel is off-screen. Reduced
+  // motion is already honoured by `autoRotate` (an explicit Play overrides it).
+  const rootRef = useRef<HTMLElement>(null);
+  useVisibleInterval(() => setIdx((i) => (i + 1) % items.length), 6500, rootRef, {
+    enabled: autoRotate && !hovering && !audioPlaying && items.length > 1,
+    ignoreReducedMotion: true,
+  });
 
-  useEffect(() => {
-    // Promo audio belongs to its slide, so rotation also holds while it plays.
-    if (!autoRotate || hovering || audioPlaying || items.length <= 1) return;
-    const t = setInterval(() => setIdx((i) => (i + 1) % items.length), 6500);
-    return () => clearInterval(t);
-  }, [autoRotate, hovering, audioPlaying, items.length]);
-
+  // Reserve the carousel's space while the first answer is on its way.
+  if (featured.loading) return <Skeleton className="aspect-[16/10] w-full rounded-3xl sm:aspect-[21/9]" />;
   if (items.length === 0) return null;
-  const active = items[idx];
+  const active = items[idx % items.length];
   const audioSrc = active.promo_audio;
 
   function stopAudio() {
@@ -122,6 +129,7 @@ export default function CollectionBrochure() {
 
   return (
     <section
+      ref={rootRef}
       className="relative"
       aria-roledescription="carousel"
       aria-label="Featured collections"

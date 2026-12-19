@@ -3,13 +3,14 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ApiError, changePassword, sendEmailCode, verifyEmail } from "@/lib/api";
+import { ApiError, changePassword, sendEmailCode, updateMe, verifyEmail } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { serverMessage } from "@/lib/errors";
 import ProtectedRoute from "@/components/ProtectedRoute";
 import Container from "@/components/Container";
 import { PublisherStatusBadge } from "@/components/publisher/StatusBadge";
 import { Alert, Badge, btnPrimary, btnSecondary, card, input, label, muted, Spinner } from "@/components/ui";
+import PasswordInput from "@/components/PasswordInput";
 
 const PASSWORD_RULES =
   "At least 8 characters, not just numbers, not too similar to your username.";
@@ -122,6 +123,64 @@ function EmailSection() {
   );
 }
 
+/** Product-update emails on/off. Flips at once; a failed save flips it back. */
+function EmailPrefsSection() {
+  const { user, refreshUser } = useAuth();
+  const [override, setOverride] = useState<boolean | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (!user) return null;
+
+  const saved = Boolean(user.marketing_opt_in);
+  // The local value wins until the refreshed user catches up with it.
+  if (override !== null && override === saved) setOverride(null);
+  const on = override ?? saved;
+
+  async function toggle() {
+    if (busy) return;
+    const next = !on;
+    setBusy(true);
+    setError(null);
+    setOverride(next);
+    try {
+      await updateMe({ marketing_opt_in: next });
+      await refreshUser();
+    } catch (err) {
+      setOverride(null);
+      setError(serverMessage(err, "Couldn't save that preference. Please try again."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className={`${card} space-y-3 p-6`} aria-labelledby="prefs-heading">
+      <h2 id="prefs-heading" className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+        Email updates
+      </h2>
+      {error && (
+        <div role="alert">
+          <Alert>{error}</Alert>
+        </div>
+      )}
+      <label className="flex cursor-pointer items-start gap-3 text-sm text-zinc-700 dark:text-zinc-300">
+        <input
+          type="checkbox"
+          checked={on}
+          onChange={() => void toggle()}
+          className="mt-0.5 h-4 w-4 shrink-0 accent-zinc-900 dark:accent-zinc-100"
+        />
+        <span>
+          Send me news about new books and offers.
+          <span className={`mt-0.5 block text-xs ${muted}`}>
+            Order receipts and account emails are always sent. Every update has an unsubscribe link.
+          </span>
+        </span>
+      </label>
+    </section>
+  );
+}
+
 function PasswordSection() {
   const { logout } = useAuth();
   const router = useRouter();
@@ -170,9 +229,8 @@ function PasswordSection() {
           <label className={label} htmlFor="current-password">
             Current password
           </label>
-          <input
+          <PasswordInput
             id="current-password"
-            type="password"
             className={input}
             value={current}
             onChange={(e) => setCurrent(e.target.value)}
@@ -191,9 +249,8 @@ function PasswordSection() {
           <label className={label} htmlFor="new-password">
             New password
           </label>
-          <input
+          <PasswordInput
             id="new-password"
-            type="password"
             className={input}
             value={next}
             onChange={(e) => setNext(e.target.value)}
@@ -279,6 +336,7 @@ function AccountInner() {
         </p>
       </div>
       <EmailSection />
+      <EmailPrefsSection />
       <PasswordSection />
       <PublisherSection />
     </Container>

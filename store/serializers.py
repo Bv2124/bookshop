@@ -18,6 +18,7 @@ from .models import (
     Author,
     Book,
     Bookmark,
+    Category,
     Collection,
     CollectionItem,
     CollectionPurchase,
@@ -51,6 +52,53 @@ _ALLOWED_EXTS = {
 }
 
 
+# ---- Content sniffing -----------------------------------------------------
+# The extension is attacker-chosen, so also check the first bytes of the file
+# actually look like the claimed kind. (Images are decoded by Pillow already.)
+_SNIFF_BYTES = 1024
+_KIND_LABEL = {"pdf": "PDF", "audio": "audio", "video": "video"}
+
+
+def _looks_like_pdf(head: bytes) -> bool:
+    return b"%PDF-" in head[:_SNIFF_BYTES]
+
+
+def _looks_like_audio(head: bytes) -> bool:
+    return (
+        head.startswith(b"ID3")                                   # MP3 with an ID3 tag
+        or (len(head) > 1 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0)  # MP3 / AAC frame sync
+        or head[4:8] == b"ftyp"                                   # M4A / MP4 audio
+        or head.startswith(b"OggS")                               # OGG
+        or (head.startswith(b"RIFF") and head[8:12] == b"WAVE")   # WAV
+        or head.startswith(b"fLaC")                               # FLAC
+    )
+
+
+def _looks_like_video(head: bytes) -> bool:
+    return (
+        head[4:8] in (b"ftyp", b"moov", b"mdat", b"wide")  # MP4 / M4V / MOV
+        or head.startswith(b"\x1a\x45\xdf\xa3")              # WebM / Matroska
+    )
+
+
+_SNIFFERS = {"pdf": _looks_like_pdf, "audio": _looks_like_audio, "video": _looks_like_video}
+
+
+def _read_head(value) -> bytes | None:
+    """First bytes of an uploaded file, leaving its read position untouched."""
+    if not hasattr(value, "read"):
+        return None
+    try:
+        if hasattr(value, "seek"):
+            value.seek(0)
+        head = value.read(_SNIFF_BYTES) or b""
+        if hasattr(value, "seek"):
+            value.seek(0)
+        return head
+    except (OSError, ValueError):
+        return None
+
+
 def _validate_upload(value, kind):
     if not value:
         return value
@@ -62,6 +110,15 @@ def _validate_upload(value, kind):
         )
     if getattr(value, "size", 0) > _MAX_UPLOAD_MB[kind] * 1024 * 1024:
         raise serializers.ValidationError(f"File too large (max {_MAX_UPLOAD_MB[kind]} MB).")
+    sniff = _SNIFFERS.get(kind)
+    if sniff is not None:
+        head = _read_head(value)
+        if head is not None and not sniff(head):
+            raise serializers.ValidationError(
+                f"This file doesn't look like a real {_KIND_LABEL[kind]} file "
+                f"(its contents don't match the '{ext}' extension). "
+                "Export it again from the original program and re-upload."
+            )
     return value
 
 
@@ -77,13 +134,19 @@ class UserSerializer(serializers.ModelSerializer):
     email_verified = serializers.SerializerMethodField()
     # null when the user never applied to sell; otherwise the application state.
     publisher_status = serializers.SerializerMethodField()
+    # Reminder / new-release emails (transactional mail is always sent).
+    marketing_opt_in = serializers.SerializerMethodField()
 
     class Meta:
         model = User
         fields = [
             "id", "username", "email", "is_staff", "is_superuser",
-            "email_verified", "publisher_status",
+            "email_verified", "publisher_status", "marketing_opt_in",
         ]
+
+    def get_marketing_opt_in(self, obj) -> bool:
+        profile = getattr(obj, "profile", None)
+        return profile.marketing_opt_in if profile else True
 
     def get_email_verified(self, obj) -> bool:
         record = getattr(obj, "email_verification", None)
@@ -92,6 +155,12 @@ class UserSerializer(serializers.ModelSerializer):
     def get_publisher_status(self, obj) -> str | None:
         profile = getattr(obj, "publisher_profile", None)
         return profile.status if profile else None
+
+
+class AccountUpdateSerializer(serializers.Serializer):
+    """PATCH /auth/me/ - the preferences a user may change themselves."""
+
+    marketing_opt_in = serializers.BooleanField(required=False)
 
 
 def normalize_email(value: str) -> str:
@@ -285,9 +354,32 @@ class PasswordChangeSerializer(serializers.Serializer):
 
 # ---- Catalogue ------------------------------------------------------------
 
+LIST_DESCRIPTION_CHARS = 240
+
+
+class _BookListManySerializer(serializers.ListSerializer):
+    """List wrapper for BookListSerializer: when the caller didn't hand over the
+    bulk numbers (review/reader counts, wishlist, categories), compute them ONCE for
+    the whole list here instead of once per book. Held on the child so a context
+    dict shared between several lists (e.g. one per author) is never polluted."""
+
+    def to_representation(self, data):
+        items = data.all() if hasattr(data, "all") else data
+        items = list(items)
+        if "review_counts" not in self.context:
+            from .bookstats import book_extras
+
+            request = self.context.get("request")
+            self.child._extras = book_extras(
+                getattr(request, "user", None), [b.pk for b in items]
+            )
+        return super().to_representation(items)
+
+
 class BookListSerializer(serializers.ModelSerializer):
     author_name = serializers.CharField(source="author.name", read_only=True)
     cover_image = serializers.ImageField(read_only=True)
+    cover_thumb = serializers.ImageField(read_only=True)
     has_pdf = serializers.BooleanField(read_only=True)
     has_audio = serializers.BooleanField(read_only=True)
     has_video = serializers.BooleanField(read_only=True)
@@ -298,9 +390,19 @@ class BookListSerializer(serializers.ModelSerializer):
     # books are offline anyway, but owners can still see them in their library).
     publisher_name = serializers.SerializerMethodField()
     publisher_slug = serializers.SerializerMethodField()
+    # Cards only show a teaser; the full text ships with the detail endpoint.
+    description = serializers.SerializerMethodField()
+    category = serializers.SerializerMethodField()
+    # Social proof + save-for-later, all computed in bulk (see bookstats.py).
+    review_count = serializers.SerializerMethodField()
+    readers_count = serializers.SerializerMethodField()
+    in_wishlist = serializers.SerializerMethodField()
+    # Free sample: a PDF with the first few pages, open to everyone.
+    has_sample = serializers.SerializerMethodField()
 
     class Meta:
         model = Book
+        list_serializer_class = _BookListManySerializer
         fields = [
             "id",
             "title",
@@ -313,6 +415,7 @@ class BookListSerializer(serializers.ModelSerializer):
             "publisher_slug",
             "description",
             "cover_image",
+            "cover_thumb",
             "has_pdf",
             "has_audio",
             "has_video",
@@ -322,7 +425,64 @@ class BookListSerializer(serializers.ModelSerializer):
             "is_published",
             "average_rating",
             "is_owned",
+            "category",
+            "review_count",
+            "readers_count",
+            "in_wishlist",
+            "has_sample",
+            "sample_pages",
         ]
+
+    # -- bulk numbers ---------------------------------------------------------
+
+    def _extra(self, key, obj):
+        """The precomputed ``key`` map: from the view's context, else from the list
+        wrapper's one-shot computation, else (a lone book) computed on demand."""
+        data = self.context.get(key)
+        if data is None:
+            extras = getattr(self, "_extras", None)
+            if extras is None:
+                from .bookstats import book_extras
+
+                request = self.context.get("request")
+                extras = self._extras = book_extras(
+                    getattr(request, "user", None), [obj.pk]
+                )
+            data = extras[key]
+        return data
+
+    def get_category(self, obj):
+        if not obj.category_id:
+            return None
+        from .bookstats import category_map
+
+        cat = (self.context.get("category_map") or category_map()).get(obj.category_id)
+        if cat is None:  # created after the map was built
+            row = Category.objects.filter(pk=obj.category_id).first()
+            cat = {"id": row.id, "name": row.name, "slug": row.slug} if row else None
+        return dict(cat) if cat else None
+
+    def get_review_count(self, obj) -> int:
+        return self._extra("review_counts", obj).get(obj.pk, 0)
+
+    def get_readers_count(self, obj) -> int:
+        return self._extra("readers_counts", obj).get(obj.pk, 0)
+
+    def get_in_wishlist(self, obj) -> bool:
+        return obj.pk in self._extra("wishlist_ids", obj)
+
+    def get_has_sample(self, obj) -> bool:
+        return bool(
+            obj.pdf_file
+            and obj.sample_pages > 0
+            and (obj.page_count is None or obj.page_count >= 2)
+        )
+
+    def get_description(self, obj) -> str:
+        text = obj.description or ""
+        if len(text) <= LIST_DESCRIPTION_CHARS:
+            return text
+        return text[:LIST_DESCRIPTION_CHARS].rstrip() + "\u2026"
 
     def _live_publisher(self, obj):
         p = obj.publisher if obj.publisher_id else None
@@ -383,6 +543,11 @@ class BookWriteSerializer(serializers.ModelSerializer):
         max_digits=MONEY_MAX_DIGITS, decimal_places=MONEY_DECIMAL_PLACES, min_value=0
     )
 
+    category = serializers.PrimaryKeyRelatedField(
+        queryset=Category.objects.all(), required=False, allow_null=True
+    )
+    sample_pages = serializers.IntegerField(required=False, min_value=0, max_value=50)
+
     pdf_file =serializers.FileField(write_only=True, required=False, allow_null=True)
     audio_file = serializers.FileField(write_only=True, required=False, allow_null=True)
     video_file = serializers.FileField(write_only=True, required=False, allow_null=True)
@@ -407,6 +572,8 @@ class BookWriteSerializer(serializers.ModelSerializer):
             "video_duration",
             "page_count",
             "is_published",
+            "category",
+            "sample_pages",
         ]
 
     def validate(self, attrs):
@@ -453,9 +620,76 @@ class BookDetailSerializer(BookListSerializer):
     # point <video> straight at the CDN (avoids redirect quirks in media
     # elements). Empty for non-owners and for uploaded/private video files.
     video_url = serializers.SerializerMethodField()
+    # The detail page shows the whole description (the list serializer teases it).
+    description = serializers.CharField(read_only=True)
+    # "Keep learning": a quiz flag plus related catalogue books and outside links.
+    has_quiz = serializers.SerializerMethodField()
+    related_books = serializers.SerializerMethodField()
+    links = serializers.SerializerMethodField()
 
     class Meta(BookListSerializer.Meta):
-        fields = BookListSerializer.Meta.fields + ["video_url"]
+        fields = BookListSerializer.Meta.fields + [
+            "video_url", "has_quiz", "related_books", "links",
+        ]
+
+    def _prepared(self, obj) -> dict:
+        """Related books + readable ids for this book and its related books,
+        resolved ONCE per serialization (a handful of queries, not per book).
+
+        ``is_owned`` / ``video_url`` for the book itself and ``is_owned`` for each
+        related card all read from this, so none runs its own per-book queries."""
+        cache = self.__dict__.setdefault("_prepared_cache", {})
+        if obj.pk not in cache:
+            from .access import owned_book_ids
+
+            related = list(
+                obj.related_books.filter(is_published=True)
+                .select_related("author", "publisher")
+                # An annotation, so each card's rating costs no extra query.
+                .annotate(avg_rating=Avg("reviews__rating"))
+                .order_by("title")[:8]
+            )
+            owned = self.context.get("owned_book_ids")
+            if owned is None:
+                request = self.context.get("request")
+                user = getattr(request, "user", None)
+                owned = owned_book_ids(user, [obj.pk] + [b.pk for b in related])
+            from .bookstats import book_extras
+
+            request = self.context.get("request")
+            extras = book_extras(
+                getattr(request, "user", None), [obj.pk] + [b.pk for b in related]
+            )
+            cache[obj.pk] = {"related": related, "owned": owned, "extras": extras}
+        return cache[obj.pk]
+
+    def _extra(self, key, obj):
+        # Reuse the numbers fetched for the related cards (one batch, same book ids).
+        data = self.context.get(key)
+        return data if data is not None else self._prepared(obj)["extras"][key]
+
+    def get_is_owned(self, obj) -> bool:
+        return obj.id in self._prepared(obj)["owned"]
+
+    def get_has_quiz(self, obj) -> bool:
+        from .quizzes import get_quiz, has_playable_question
+
+        quiz = get_quiz(obj)
+        return bool(quiz and has_playable_question(quiz))
+
+    def get_related_books(self, obj) -> list:
+        prep = self._prepared(obj)
+        ctx = dict(self.context)
+        ctx["owned_book_ids"] = prep["owned"]
+        ctx.update(prep["extras"])
+        return BookListSerializer(prep["related"], many=True, context=ctx).data
+
+    def get_links(self, obj) -> list:
+        return [
+            {"id": l.id, "title": l.title, "url": l.url, "kind": l.kind,
+             "description": l.description}
+            for l in obj.links.all()
+        ]
 
     def get_video_url(self, obj) -> str:
         if not obj.video_url:
@@ -509,6 +743,8 @@ class LibraryEntrySerializer(serializers.Serializer):
     progress = ReadingProgressSerializer(allow_null=True)
     purchased_at = serializers.DateTimeField()
     source = serializers.CharField()
+    # Last time they read/listened/watched it (null = never opened).
+    last_opened_at = serializers.DateTimeField(allow_null=True)
 
 
 # ---- Reading aids ---------------------------------------------------------
@@ -554,6 +790,9 @@ class ReviewSerializer(serializers.ModelSerializer):
 
 # ---- Authors (unchanged shape) --------------------------------------------
 
+AUTHOR_BOOKS_CAP = 12
+
+
 class AuthorSerializer(serializers.ModelSerializer):
     # A method field so the books come from the view's prefetch (published
     # only for non-staff — SEC-2) and share its bulk ratings/ownership context
@@ -565,7 +804,13 @@ class AuthorSerializer(serializers.ModelSerializer):
         fields = ["id", "name", "bio", "books"]
 
     def get_books(self, obj):
-        return BookListSerializer(obj.books.all(), many=True, context=self.context).data
+        # Cap the nested list: a prolific author must not make /authors/ huge.
+        # Newest first. Python-side on purpose - ``books`` is a prefetch, and
+        # slicing the queryset would bypass it with one query per author.
+        books = sorted(
+            obj.books.all(), key=lambda b: (b.published, b.id), reverse=True
+        )[:AUTHOR_BOOKS_CAP]
+        return BookListSerializer(books, many=True, context=self.context).data
 
 
 # ---- Collections ----------------------------------------------------------
@@ -630,7 +875,8 @@ class CollectionListSerializer(serializers.ModelSerializer):
         covers = []
         # Iterate the prefetched items (no per-row query); stop after 5 covers.
         for item in obj.items.all():
-            img = item.book.cover_image
+            # The ~400px thumbnail is plenty for a stacked-card preview.
+            img = item.book.cover_thumb or item.book.cover_image
             if img:
                 url = img.url
                 covers.append(request.build_absolute_uri(url) if request else url)
@@ -683,6 +929,9 @@ class CollectionDetailSerializer(CollectionListSerializer):
         ctx = dict(self.context)
         ctx["ratings_by_book"] = ratings
         ctx["owned_book_ids"] = owned_book_ids(user, book_ids)
+        from .bookstats import book_extras
+
+        ctx.update(book_extras(user, book_ids))
         return BookListSerializer(books, many=True, context=ctx).data
 
 
@@ -839,6 +1088,8 @@ class PaymentSerializer(serializers.ModelSerializer):
             "gateway_order_id",
             "gateway_payment_id",
             "status",
+            "promo_code",
+            "discount_amount",
             "created_at",
         ]
         read_only_fields = fields
@@ -901,6 +1152,13 @@ class CheckoutRequestSerializer(serializers.Serializer):
     item_type = serializers.ChoiceField(choices=["book", "collection"])
     book_id = serializers.IntegerField(required=False)
     collection_slug = serializers.SlugField(required=False)
+    # Optional discount code. The amount charged is recomputed server-side.
+    promo_code = serializers.CharField(
+        required=False, allow_blank=True, allow_null=True, max_length=40
+    )
+
+    def validate_promo_code(self, value):
+        return (value or "").strip()
 
     def validate(self, attrs):
         if attrs["item_type"] == "book" and attrs.get("book_id") is None:

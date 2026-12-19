@@ -53,3 +53,34 @@ class LoginUsernameThrottle(SimpleRateThrottle):
             "scope": self.scope,
             "ident": username.strip().lower(),
         }
+
+
+class _PerUserMediaThrottle(SimpleRateThrottle):
+    """Bucket per *user* for protected media. Signed-in requests are keyed by user
+    id; ``<audio>`` / PDF.js requests that carry only a ``?ticket=`` are keyed by
+    the user inside the (signature-checked) ticket, so the same reader shares one
+    bucket whichever way they authenticate. Falls back to the client IP."""
+
+    def get_cache_key(self, request, view):
+        user = getattr(request, "user", None)
+        if user is not None and user.is_authenticated:
+            ident = f"user-{user.pk}"
+        else:
+            from .signing import read_media_ticket
+
+            claim = read_media_ticket(request.query_params.get("ticket", ""))
+            ident = f"user-{claim['user_id']}" if claim else self.get_ident(request)
+        return self.cache_format % {"scope": self.scope, "ident": ident}
+
+
+class MediaTicketThrottle(_PerUserMediaThrottle):
+    """Minting streaming tickets (one per medium opened). DEFAULT_THROTTLE_RATES['media_ticket']."""
+
+    scope = "media_ticket"
+
+
+class MediaStreamThrottle(_PerUserMediaThrottle):
+    """The streaming endpoints. Generous, because PDF.js and <audio>/<video> issue
+    many small Range requests. DEFAULT_THROTTLE_RATES['media_stream']."""
+
+    scope = "media_stream"

@@ -117,7 +117,20 @@ REST_FRAMEWORK = {
         "payments": os.environ.get("DJANGO_THROTTLE_PAYMENTS", "20/min"),
         # Endpoints that verify a secret (current password, emailed code).
         "auth_sensitive": os.environ.get("DJANGO_THROTTLE_AUTH_SENSITIVE", "10/min"),
+        # Protected media (store/throttles.py). Tickets are minted once per
+        # medium opened; the stream bucket is far looser because every PDF.js
+        # page / audio seek is its own Range request.
+        "media_ticket": os.environ.get("DJANGO_THROTTLE_MEDIA_TICKET", "60/min"),
+        "media_stream": os.environ.get("DJANGO_THROTTLE_MEDIA_STREAM", "300/min"),
+        # Free PDF samples (public, but each miss builds a PDF), promo-code
+        # lookups (stops code guessing) and first-party analytics events.
+        "sample": os.environ.get("DJANGO_THROTTLE_SAMPLE", "30/min"),
+        "promo": os.environ.get("DJANGO_THROTTLE_PROMO", "20/min"),
+        "events": os.environ.get("DJANGO_THROTTLE_EVENTS", "120/min"),
     },
+    # ``?format=`` is a catalogue filter (pdf/audio/video), so DRF must not
+    # treat it as a renderer override (that would 404 on ?format=pdf).
+    "URL_FORMAT_OVERRIDE": None,
     # How many reverse proxies sit in front of the app, so the IP throttles
     # read the right hop of X-Forwarded-For. Unset = DRF's default (None),
     # which trusts the header's first address when present. Set
@@ -156,6 +169,8 @@ OTP_RESEND_SECONDS = int(os.environ.get("DJANGO_OTP_RESEND_SECONDS", "60"))
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    # Compress JSON/CSV API bodies (never the streamed media - see the module doc).
+    'store.middleware.JSONGZipMiddleware',
     # WhiteNoise serves the collected static files (Django admin CSS/JS, etc.)
     # AND public media (book covers) straight from the app in production — no
     # separate static host required. See bookshop/whitenoise.py.
@@ -166,6 +181,9 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    # ETag + 304 for GETs, and Cache-Control rules for the API.
+    'django.middleware.http.ConditionalGetMiddleware',
+    'store.middleware.ApiCacheControlMiddleware',
 ]
 
 ROOT_URLCONF = 'bookshop.urls'
@@ -202,7 +220,7 @@ if DATABASE_URL:
 
     DATABASES = {
         "default": dj_database_url.parse(
-            DATABASE_URL, conn_max_age=600, ssl_require=True
+            DATABASE_URL, conn_max_age=600, conn_health_checks=True, ssl_require=True
         )
     }
 elif os.environ.get("DJANGO_DB_ENGINE", "sqlite") == "postgresql":
@@ -215,6 +233,7 @@ elif os.environ.get("DJANGO_DB_ENGINE", "sqlite") == "postgresql":
             "HOST": os.environ.get("DJANGO_DB_HOST", "localhost"),
             "PORT": os.environ.get("DJANGO_DB_PORT", "5432"),
             "CONN_MAX_AGE": 600,
+            "CONN_HEALTH_CHECKS": True,
         }
     }
 else:
@@ -302,6 +321,79 @@ STORAGES = {
 # always point at this server regardless of the requesting host.
 MEDIA_URL = os.environ.get("DJANGO_MEDIA_URL", "/media/")
 MEDIA_ROOT = BASE_DIR / 'media'
+
+# --- Object storage (S3 / Cloudflare R2 / any S3-compatible bucket) ---------
+# OFF by default: with no AWS_STORAGE_BUCKET_NAME everything stays on local disk
+# exactly as before. When the bucket is set:
+#   * public media (covers, thumbnails, publisher logos, promo images) goes to the
+#     bucket via django-storages and is served from its public URL / CDN domain;
+#   * protected files (PDF / audio / video) go to a PRIVATE bucket (or a private
+#     "protected/" prefix of the same bucket) and are never public. The streaming
+#     views check ownership and then 302 to a 300-second presigned URL, so S3
+#     itself serves the bytes (and handles Range requests).
+# See DEPLOY.md "Object storage" for the bucket policy + CORS requirements.
+AWS_STORAGE_BUCKET_NAME = os.environ.get("AWS_STORAGE_BUCKET_NAME", "").strip()
+USE_OBJECT_STORAGE = bool(AWS_STORAGE_BUCKET_NAME)
+AWS_PROTECTED_BUCKET_NAME = os.environ.get("AWS_PROTECTED_BUCKET_NAME", "").strip()
+AWS_S3_ENDPOINT_URL = os.environ.get("AWS_S3_ENDPOINT_URL", "").strip()  # R2: https://<acct>.r2.cloudflarestorage.com
+AWS_S3_REGION_NAME = os.environ.get("AWS_S3_REGION_NAME", "").strip()
+AWS_S3_CUSTOM_DOMAIN = os.environ.get("AWS_S3_CUSTOM_DOMAIN", "").strip()  # public CDN/R2 domain for covers
+AWS_ACCESS_KEY_ID = os.environ.get("AWS_ACCESS_KEY_ID", "").strip()
+AWS_SECRET_ACCESS_KEY = os.environ.get("AWS_SECRET_ACCESS_KEY", "").strip()
+# How long a presigned protected-file URL lives (seconds).
+PROTECTED_PRESIGN_SECONDS = int(os.environ.get("DJANGO_PROTECTED_PRESIGN_SECONDS", "300"))
+# Set to "" for providers without object ACLs (Cloudflare R2).
+AWS_PROTECTED_DEFAULT_ACL = os.environ.get("AWS_PROTECTED_DEFAULT_ACL", "private").strip() or None
+
+PROTECTED_S3_OPTIONS = None  # read by store.models.get_protected_storage()
+if USE_OBJECT_STORAGE:
+
+    def _s3_common():
+        opts = {}
+        if AWS_S3_ENDPOINT_URL:
+            opts["endpoint_url"] = AWS_S3_ENDPOINT_URL
+        if AWS_S3_REGION_NAME:
+            opts["region_name"] = AWS_S3_REGION_NAME
+        if AWS_ACCESS_KEY_ID:
+            opts["access_key"] = AWS_ACCESS_KEY_ID
+        if AWS_SECRET_ACCESS_KEY:
+            opts["secret_key"] = AWS_SECRET_ACCESS_KEY
+        return opts
+
+    _public_opts = {
+        **_s3_common(),
+        "bucket_name": AWS_STORAGE_BUCKET_NAME,
+        "default_acl": None,        # rely on the bucket policy / R2 public domain
+        "querystring_auth": False,  # plain, cacheable public URLs
+        "file_overwrite": False,
+    }
+    if AWS_S3_CUSTOM_DOMAIN:
+        _public_opts["custom_domain"] = AWS_S3_CUSTOM_DOMAIN
+    STORAGES["default"] = {
+        "BACKEND": "storages.backends.s3.S3Storage",
+        "OPTIONS": _public_opts,
+    }
+    PROTECTED_S3_OPTIONS = {
+        **_s3_common(),
+        "bucket_name": AWS_PROTECTED_BUCKET_NAME or AWS_STORAGE_BUCKET_NAME,
+        # Same bucket -> keep private files under their own prefix.
+        "location": "" if AWS_PROTECTED_BUCKET_NAME else "protected/",
+        "default_acl": AWS_PROTECTED_DEFAULT_ACL,
+        "querystring_auth": True,
+        "querystring_expire": PROTECTED_PRESIGN_SECONDS,
+        # django-storages falls back to the global AWS_S3_CUSTOM_DOMAIN setting;
+        # paid files must be presigned against the bucket, never a public CDN host.
+        "custom_domain": None,
+        "file_overwrite": False,
+    }
+    if "DJANGO_MEDIA_URL" not in os.environ:
+        # Absolute, so WhiteNoise (bookshop/whitenoise.py) mounts nothing.
+        if AWS_S3_CUSTOM_DOMAIN:
+            MEDIA_URL = f"https://{AWS_S3_CUSTOM_DOMAIN}/"
+        elif AWS_S3_ENDPOINT_URL:
+            MEDIA_URL = f"{AWS_S3_ENDPOINT_URL.rstrip('/')}/{AWS_STORAGE_BUCKET_NAME}/"
+        else:
+            MEDIA_URL = f"https://{AWS_STORAGE_BUCKET_NAME}.s3.amazonaws.com/"
 
 # Public covers are served by WhiteNoise in production (see
 # bookshop/whitenoise.py) rather than Django's static.serve view, which the docs
@@ -438,29 +530,12 @@ if _LOG_DIR:
 
 # Production-only hardening (no-ops in DEBUG so local dev is unaffected).
 if not DEBUG:
-    import warnings
-
-    # Loud, not fatal: a deploy missing these still boots, but say so in the log.
-    if EMAIL_BACKEND.endswith("console.EmailBackend"):
-        warnings.warn(
-            "DJANGO_EMAIL_HOST is not set: verification and password-reset codes "
-            "are only printed to the log, so new users cannot sign up.",
-            stacklevel=1,
-        )
-    if PAYMENTS_DEV_CHECKOUT:
-        warnings.warn(
-            "PAYMENTS_DEV_CHECKOUT is on with DEBUG off: every purchase is "
-            "granted WITHOUT payment. Never leave this on in production.",
-            stacklevel=1,
-        )
-    if not (RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET) and not PAYMENTS_DEV_CHECKOUT:
-        warnings.warn(
-            "Razorpay keys are not set: checkout will report payments as "
-            "unavailable until RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET are set.",
-            stacklevel=1,
-        )
-
+    # Misconfiguration that still boots (no SMTP, no Razorpay keys, no Redis,
+    # media on local disk...) is reported as log WARNINGs at startup by
+    # store.config_checks, called from StoreConfig.ready().
     SECURE_SSL_REDIRECT = _env_bool("DJANGO_SECURE_SSL_REDIRECT", True)
+    # Load-balancer health probes may arrive over plain HTTP; never redirect them.
+    SECURE_REDIRECT_EXEMPT = [r"^healthz/$"]
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
     SECURE_HSTS_SECONDS = int(os.environ.get("DJANGO_HSTS_SECONDS", "31536000"))
@@ -482,3 +557,59 @@ PLATFORM_COMMISSION_PERCENT = os.environ.get("PLATFORM_COMMISSION_PERCENT", "20"
 # this on (default: only when DEBUG) to see the publisher dashboard fill up while
 # developing. Never counts in production, where dev checkout is off.
 PUBLISHER_COUNT_DEV_SALES = _env_bool("PUBLISHER_COUNT_DEV_SALES", DEBUG)
+
+
+# --- Video links (publisher uploads) ---------------------------------------
+# A publisher's external ``video_url`` is 302'd to for every buyer, so only embed
+# hosts we trust are accepted (https only). Admin-created books are unrestricted.
+VIDEO_URL_ALLOWED_HOSTS = _env_list(
+    "DJANGO_VIDEO_URL_ALLOWED_HOSTS",
+    "youtube.com,www.youtube.com,m.youtube.com,youtu.be,youtube-nocookie.com,"
+    "www.youtube-nocookie.com,player.vimeo.com,vimeo.com",
+)
+
+
+# --- Django admin location --------------------------------------------------
+# Move the admin off the guessable /admin/ (set e.g. DJANGO_ADMIN_PATH=ops-9f3k/).
+# Always normalised to "no leading slash, one trailing slash". NOTE: this is
+# obscurity, not authentication - two-factor login for staff is out of scope here.
+ADMIN_PATH = (os.environ.get("DJANGO_ADMIN_PATH", "admin/").strip().strip("/") or "admin") + "/"
+
+
+# --- Error reporting (Sentry) ----------------------------------------------
+# Enabled only when SENTRY_DSN is set. No PII, no performance tracing.
+SENTRY_DSN = os.environ.get("SENTRY_DSN", "").strip()
+if SENTRY_DSN:
+    import sentry_sdk
+    from sentry_sdk.integrations.django import DjangoIntegration
+
+    sentry_sdk.init(
+        dsn=SENTRY_DSN,
+        integrations=[DjangoIntegration()],
+        send_default_pii=False,
+        traces_sample_rate=0.0,
+        environment=os.environ.get(
+            "SENTRY_ENVIRONMENT", "development" if DEBUG else "production"
+        ),
+        release=os.environ.get("SENTRY_RELEASE") or None,
+    )
+
+
+# --- Product features ----------------------------------------------------------
+# Google sign-in. Unset = the feature is off (/api/auth/google/ answers 404 and
+# /api/auth/config/ reports google_client_id: null). Set it to the OAuth "Web
+# client" id from the Google Cloud console (the same id the frontend uses).
+GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
+
+# Which calendar day a reading session counts for (streaks). The app has no
+# per-user timezone, so one zone is used for everybody: UTC unless you set this
+# to e.g. "Asia/Kolkata" so a reader's day ends at their local midnight.
+ACTIVITY_TIMEZONE = os.environ.get("ACTIVITY_TIMEZONE", "").strip() or TIME_ZONE
+
+# Public base URLs used in emails: the API (unsubscribe links point at it) and the
+# website (book links in reminders).
+API_PUBLIC_URL = os.environ.get("API_PUBLIC_URL", "http://localhost:8000").rstrip("/")
+SITE_URL = os.environ.get("SITE_URL", "http://localhost:3000").rstrip("/")
+
+# Engagement emails: at most one per user per this many days.
+ENGAGEMENT_EMAIL_GAP_DAYS = int(os.environ.get("ENGAGEMENT_EMAIL_GAP_DAYS", "3"))

@@ -25,7 +25,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
-from . import emails, payments, publishing
+from . import emails, payments, promos, publishing
 from .access import user_can_read
 from .models import (
     CollectionPurchase,
@@ -67,9 +67,11 @@ def _new_dev_order_id() -> str:
 # Starting checkout
 # ---------------------------------------------------------------------------
 
-def _reusable_payment(user, *, kind, target, amount: Decimal, gateway) -> Payment | None:
-    """The user's most recent still-CREATED payment for the same item, amount
-    and gateway, if it's younger than PAYMENT_REUSE_WINDOW (else None)."""
+def _reusable_payment(
+    user, *, kind, target, amount: Decimal, gateway, promo=None
+) -> Payment | None:
+    """The user's most recent still-CREATED payment for the same item, amount,
+    gateway and promo code, if it's younger than PAYMENT_REUSE_WINDOW (else None)."""
     return (
         Payment.objects.filter(
             user=user,
@@ -78,6 +80,7 @@ def _reusable_payment(user, *, kind, target, amount: Decimal, gateway) -> Paymen
             collection=target if kind == Payment.Kind.COLLECTION else None,
             amount=amount,
             gateway=gateway,
+            promo=promo,
             status=Payment.Status.CREATED,
             created_at__gte=timezone.now() - PAYMENT_REUSE_WINDOW,
         )
@@ -86,7 +89,9 @@ def _reusable_payment(user, *, kind, target, amount: Decimal, gateway) -> Paymen
     )
 
 
-def _create_payment(user, *, kind, target, amount: Decimal, notes: dict) -> Payment:
+def _create_payment(
+    user, *, kind, target, amount: Decimal, notes: dict, quote=None
+) -> Payment:
     """Create the gateway order (real or dev) and the matching Payment row.
 
     A reload of the checkout page (or a retry) within PAYMENT_REUSE_WINDOW
@@ -101,7 +106,10 @@ def _create_payment(user, *, kind, target, amount: Decimal, notes: dict) -> Paym
         # No keys AND dev checkout disabled — refuse rather than grant for free.
         raise CheckoutError("Online payments are not available right now.", "unavailable")
 
-    existing = _reusable_payment(user, kind=kind, target=target, amount=amount, gateway=gateway)
+    promo = quote.promo if quote is not None else None
+    existing = _reusable_payment(
+        user, kind=kind, target=target, amount=amount, gateway=gateway, promo=promo
+    )
     if existing is not None:
         logger.info(
             "Re-using payment %s (%s) for user=%s %s=%s",
@@ -130,7 +138,18 @@ def _create_payment(user, *, kind, target, amount: Decimal, notes: dict) -> Paym
         currency=payments.currency(),
         gateway=gateway,
         gateway_order_id=order_id,
+        **_promo_fields(quote),
     )
+
+
+def _promo_fields(quote) -> dict:
+    if quote is None:
+        return {}
+    return {
+        "promo": quote.promo,
+        "promo_code": quote.promo.code,
+        "discount_amount": quote.discount,
+    }
 
 
 def _grant_free(user, *, kind, target) -> Payment:
@@ -159,9 +178,44 @@ def _grant_free(user, *, kind, target) -> Payment:
     return payment
 
 
-def start_book_checkout(user, book) -> Payment:
+def _start_paid(user, *, kind, target, price: Decimal, notes: dict, promo_code=None) -> Payment:
+    """Create the payment for a priced item, applying ``promo_code`` if given.
+
+    The amount charged is recomputed here from the catalogue price and the code -
+    never taken from the client. A code that takes the price to 0 skips the gateway
+    (no zero-amount order) and completes on the spot, like a free item."""
+    if not promo_code:
+        return _create_payment(user, kind=kind, target=target, amount=price, notes=notes)
+    # One transaction: the promo row stays locked from the limit check until the
+    # payment exists, so concurrent checkouts can't both take the last slot.
+    with transaction.atomic():
+        try:
+            quote = promos.reserve(user, promo_code, kind=kind, target=target, original=price)
+        except promos.PromoError as exc:
+            raise CheckoutError(exc.message, f"promo_{exc.code}") from exc
+        notes = {**notes, "promo": quote.promo.code}
+        if quote.final > 0:
+            return _create_payment(
+                user, kind=kind, target=target, amount=quote.final, notes=notes, quote=quote
+            )
+        payment = Payment.objects.create(
+            user=user,
+            kind=kind,
+            book=target if kind == Payment.Kind.BOOK else None,
+            collection=target if kind == Payment.Kind.COLLECTION else None,
+            amount=Decimal("0.00"),
+            currency=payments.currency(),
+            gateway=Payment.Gateway.FREE,
+            gateway_order_id=f"order_free{uuid.uuid4().hex[:18]}",
+            **_promo_fields(quote),
+        )
+    return complete_payment(payment, gateway_payment_id=f"pay_free_{uuid.uuid4().hex[:12]}")
+
+
+def start_book_checkout(user, book, promo_code=None) -> Payment:
     """Validate and begin checkout for a single book. Returns the Payment —
-    already PAID (gateway ``FREE``) when the book costs nothing."""
+    already PAID (gateway ``FREE``) when the book costs nothing (or a promo code
+    makes it free)."""
     if user_can_read(user, book):
         # Already bought it, or it's free to them via an open collection.
         raise CheckoutError("You already have access to this book.", "owned")
@@ -171,19 +225,22 @@ def start_book_checkout(user, book) -> Payment:
         raise CheckoutError("This book is currently unavailable.", "unavailable_item")
     price = Decimal(book.price)
     if price == 0:
+        if promo_code:
+            raise CheckoutError("This book is free - no code needed.", "promo_not_applicable")
         return _grant_free(user, kind=Payment.Kind.BOOK, target=book)
     if price < 0:
         raise CheckoutError("This book isn't for sale.", "not_for_sale")
-    return _create_payment(
+    return _start_paid(
         user,
         kind=Payment.Kind.BOOK,
         target=book,
-        amount=price,
+        price=price,
         notes={"kind": "book", "book_id": book.id, "user_id": user.id},
+        promo_code=promo_code,
     )
 
 
-def start_collection_checkout(user, collection) -> Payment:
+def start_collection_checkout(user, collection, promo_code=None) -> Payment:
     """Validate and begin checkout for a whole collection. Returns the Payment."""
     if not collection.is_published:
         raise CheckoutError("This collection isn't available.", "unavailable_item")
@@ -196,12 +253,13 @@ def start_collection_checkout(user, collection) -> Payment:
     price = Decimal(collection.price)
     if price <= 0:
         raise CheckoutError("This collection isn't sold as a bundle.", "not_for_sale")
-    return _create_payment(
+    return _start_paid(
         user,
         kind=Payment.Kind.COLLECTION,
         target=collection,
-        amount=price,
+        price=price,
         notes={"kind": "collection", "collection_id": collection.id, "user_id": user.id},
+        promo_code=promo_code,
     )
 
 
@@ -269,6 +327,10 @@ def complete_payment(
             ]
         )
         _grant(locked)
+        # Count the promo use now, in the same transaction as the PAID flip: the
+        # "already PAID" early return above is what keeps verify + webhook from
+        # counting it twice.
+        promos.record_redemption(locked)
         _credit_publishers(locked)
     logger.info(
         "Payment %s PAID via %s; granted %s to user=%s",

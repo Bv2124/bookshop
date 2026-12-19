@@ -1,10 +1,13 @@
 import type { Metadata, Viewport } from "next";
+import { preconnect } from "react-dom";
 import "./globals.css";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 import { AuthProvider } from "@/lib/auth";
 import { ThemeProvider } from "@/lib/theme";
 import SplashScreen from "@/components/SplashScreen";
+import OfflineBanner from "@/components/OfflineBanner";
+import ClientBoot from "@/components/ClientBoot";
 
 import { SITE_URL as SITE } from "@/lib/site";
 
@@ -39,13 +42,20 @@ export const viewport: Viewport = {
 };
 
 // Runs before first paint so a dark-theme visitor never sees a light flash, and so
-// a repeat visit in the same session skips the splash (see SplashScreen). The intro
-// GIF is only preloaded when the splash will actually play.
-const NO_FLASH = `(function(){try{var t=localStorage.getItem('vaasi_theme')||'system';var d=t==='dark'||(t==='system'&&window.matchMedia('(prefers-color-scheme:dark)').matches);if(d)document.documentElement.classList.add('dark');}catch(e){}try{if(sessionStorage.getItem('vaasi_splash')){document.documentElement.classList.add('splash-seen');}else{var l=document.createElement('link');l.rel='preload';l.as='image';l.href='/vaasi-initial-load.gif';document.head.appendChild(l);}}catch(e){}})();`;
+// a returning visitor skips the intro splash entirely (see SplashScreen: the intro
+// plays once per device, key vaasi_intro_seen_v1). The intro GIF is only preloaded
+// on that first visit, and not on data-saver / 2G connections.
+const NO_FLASH = `(function(){try{var t=localStorage.getItem('vaasi_theme')||'system';var d=t==='dark'||(t==='system'&&window.matchMedia('(prefers-color-scheme:dark)').matches);if(d)document.documentElement.classList.add('dark');}catch(e){}try{if(localStorage.getItem('vaasi_intro_seen_v1')){document.documentElement.classList.add('splash-seen');}else{var cn=navigator.connection;if(!(cn&&(cn.saveData||cn.effectiveType==='2g'||cn.effectiveType==='slow-2g'))){var l=document.createElement('link');l.rel='preload';l.as='image';l.href='/vaasi-initial-load.gif';document.head.appendChild(l);}}}catch(e){}})();`;
+
+// Optional dedicated origin for media streams (lib/api.ts mediaUrlWithTicket).
+const MEDIA_ORIGIN = process.env.NEXT_PUBLIC_MEDIA_ORIGIN;
 
 export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
+  // Open the connection to the media origin early so the first byte of a book or
+  // track doesn't also pay for DNS + TLS.
+  if (MEDIA_ORIGIN) preconnect(MEDIA_ORIGIN);
   return (
     <html lang="en" suppressHydrationWarning>
       <body>
@@ -56,10 +66,15 @@ export default function RootLayout({
         </noscript>
         <ThemeProvider>
           <AuthProvider>
+            <a href="#main" className="skip-link">
+              Skip to main content
+            </a>
             <SplashScreen />
             <Navbar />
+            <OfflineBanner />
+            <ClientBoot />
             {/* Full-bleed by default; content pages wrap themselves in <Container>. */}
-            <main className="min-h-[calc(100vh-4rem)]">{children}</main>
+            <main id="main" tabIndex={-1} className="min-h-[calc(100vh-4rem)]">{children}</main>
             <Footer />
           </AuthProvider>
         </ThemeProvider>

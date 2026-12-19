@@ -1,0 +1,199 @@
+"""First-party product analytics: a tiny event log and the funnel read from it.
+
+Events are written by ``POST /api/events/`` and hold NO personal data: a numeric
+user id (when signed in), a client-generated random session id, the page path and
+a small bag of props (book id, kind of search...). Nothing is sent to a third
+party. Old rows are removed by ``manage.py prune_events``.
+"""
+from __future__ import annotations
+
+import json
+from datetime import timedelta
+
+from django.db.models import Case, CharField, Count, Value, When
+from django.db.models.fields.json import KT
+from django.db.models.functions import Cast, Concat
+from django.utils import timezone
+
+from .models import AnalyticsEvent, Book
+
+ALLOWED_EVENTS = (
+    "view_book",
+    "begin_checkout",
+    "purchase",
+    "read_start",
+    "listen_start",
+    "watch_start",
+    "quiz_complete",
+    "signup_verify",
+    "download_offline",
+    "client_error",
+    "wishlist_add",
+    "search",
+    "sample_open",
+    "promo_applied",
+)
+FUNNEL = ("view_book", "begin_checkout", "purchase")
+
+MAX_PROPS_BYTES = 2048
+MAX_PROP_KEYS = 20
+MAX_KEY_LEN = 40
+MAX_STR_LEN = 200
+MAX_ERROR_MESSAGE_LEN = 300
+MAX_PATH_LEN = 300
+MAX_SESSION_LEN = 64
+
+# Props are for ids and categories, never contact details - drop anything that
+# looks like it (belt and braces; the client shouldn't send these anyway).
+_FORBIDDEN_KEYS = ("email", "password", "passwd", "token", "secret", "phone", "mobile", "address")
+
+
+def _clean_scalar(value, limit):
+    if isinstance(value, bool) or value is None:
+        return value
+    if isinstance(value, (int, float)):
+        return value
+    if isinstance(value, str):
+        return value[:limit]
+    return None  # nested objects/lists are dropped
+
+
+def clean_props(name: str, props) -> dict:
+    """A safe, small ``props`` dict from whatever the client sent. Never raises:
+    junk is dropped or truncated. Strings are capped (300 chars for client_error
+    messages, 200 otherwise); the result serializes to at most MAX_PROPS_BYTES."""
+    if not isinstance(props, dict):
+        return {}
+    limit = MAX_ERROR_MESSAGE_LEN if name == "client_error" else MAX_STR_LEN
+    out: dict = {}
+    size = 2  # the braces
+    for key, value in props.items():
+        if len(out) >= MAX_PROP_KEYS:
+            break
+        if not isinstance(key, str) or not key or any(f in key.lower() for f in _FORBIDDEN_KEYS):
+            continue
+        key = key[:MAX_KEY_LEN]
+        cleaned = _clean_scalar(value, limit)
+        if cleaned is None and value is not None:
+            continue
+        try:
+            piece = len(json.dumps({key: cleaned}, ensure_ascii=False).encode("utf-8"))
+        except (TypeError, ValueError):
+            continue
+        if size + piece > MAX_PROPS_BYTES:
+            continue
+        out[key] = cleaned
+        size += piece
+    return out
+
+
+def record(*, name, user, session, props, path) -> AnalyticsEvent | None:
+    """Store one event. Unknown names are ignored (returns None)."""
+    if name not in ALLOWED_EVENTS:
+        return None
+    session = session[:MAX_SESSION_LEN] if isinstance(session, str) and session else None
+    path = path[:MAX_PATH_LEN] if isinstance(path, str) else ""
+    return AnalyticsEvent.objects.create(
+        name=name,
+        user=user if user is not None and user.is_authenticated else None,
+        session=session,
+        props=clean_props(name, props),
+        path=path,
+    )
+
+
+def prune(days: int) -> int:
+    """Delete events older than ``days``; returns how many went."""
+    cutoff = timezone.now() - timedelta(days=days)
+    deleted, _ = AnalyticsEvent.objects.filter(created_at__lt=cutoff).delete()
+    return deleted
+
+
+def _rate(part, whole):
+    return round(part / whole, 4) if whole else None
+
+
+def funnel_report(days: int = 30) -> dict:
+    """Counts per event, unique users, the view -> checkout -> purchase funnel
+    (distinct visitors per step: a signed-in user, else the session id), the ten
+    most viewed books and the client error count. All aggregate queries."""
+    since = timezone.now() - timedelta(days=days)
+    events = AnalyticsEvent.objects.filter(created_at__gte=since)
+
+    # A "visitor" is the signed-in user, or else the anonymous session id.
+    visitor = Case(
+        When(
+            user__isnull=False,
+            then=Concat(Value("u"), Cast("user_id", CharField()), output_field=CharField()),
+        ),
+        When(
+            session__isnull=False,
+            then=Concat(Value("s"), "session", output_field=CharField()),
+        ),
+        default=None,
+        output_field=CharField(),
+    )
+    per_event = {
+        row["name"]: row
+        for row in events.annotate(visitor=visitor)
+        .values("name")
+        .annotate(
+            count=Count("id"),
+            unique_users=Count("user", distinct=True),
+            unique_visitors=Count("visitor", distinct=True),
+        )
+    }
+    event_rows = [
+        {
+            "name": name,
+            "count": per_event[name]["count"] if name in per_event else 0,
+            "unique_users": per_event[name]["unique_users"] if name in per_event else 0,
+            "unique_visitors": per_event[name]["unique_visitors"] if name in per_event else 0,
+        }
+        for name in ALLOWED_EVENTS
+    ]
+
+    steps, first, previous = [], None, None
+    for name in FUNNEL:
+        visitors = per_event[name]["unique_visitors"] if name in per_event else 0
+        first = visitors if first is None else first
+        steps.append(
+            {
+                "name": name,
+                "visitors": visitors,
+                "rate_from_previous": _rate(visitors, previous) if previous is not None else None,
+                "rate_from_first": _rate(visitors, first) if steps else None,
+            }
+        )
+        previous = visitors
+
+    top = list(
+        events.filter(name="view_book")
+        .annotate(book_ref=KT("props__book_id"))
+        .exclude(book_ref__isnull=True)
+        .values("book_ref")
+        .annotate(views=Count("id"))
+        .order_by("-views")[:50]
+    )
+    views_by_book: dict[int, int] = {}
+    for row in top:
+        try:
+            book_id = int(row["book_ref"])
+        except (TypeError, ValueError):
+            continue
+        views_by_book[book_id] = views_by_book.get(book_id, 0) + row["views"]
+    titles = dict(Book.objects.filter(id__in=views_by_book).values_list("id", "title"))
+    top_books = [
+        {"book_id": bid, "title": titles.get(bid, ""), "views": n}
+        for bid, n in sorted(views_by_book.items(), key=lambda kv: -kv[1])
+        if bid in titles
+    ][:10]
+
+    return {
+        "days": days,
+        "since": since.isoformat(),
+        "events": event_rows,
+        "funnel": steps,
+        "top_viewed_books": top_books,
+        "client_errors": per_event["client_error"]["count"] if "client_error" in per_event else 0,
+    }
