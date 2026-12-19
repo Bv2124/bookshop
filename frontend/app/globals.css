@@ -22,15 +22,10 @@
 }
 
 /* First-load splash (components/SplashScreen.tsx): skipped on repeat visits in a
-   session (class set by the inline script in layout.tsx) and for reduced motion. */
+   session (class set by the inline script in layout.tsx). Reduced-motion users get
+   a still logo + spinner from the component itself. */
 .splash-seen #app-splash {
   display: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  #app-splash {
-    display: none;
-  }
 }
 
 html,
