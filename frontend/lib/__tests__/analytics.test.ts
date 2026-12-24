@@ -60,6 +60,24 @@ describe("track", () => {
     expect(JSON.parse(await sent!.text())).toEqual({ name: "view_book", props: { book: 3 }, path: "/books/3" });
   });
 
+  it("sends the same random visitor id on every event", async () => {
+    const data = new Map<string, string>();
+    const sent: Blob[] = [];
+    browser(true, ((_url: string, body: Blob) => sent.push(body) > 0) as unknown as () => boolean);
+    vi.stubGlobal("window", {
+      location: { pathname: "/" },
+      localStorage: {
+        getItem: (k: string) => data.get(k) ?? null,
+        setItem: (k: string, v: string) => void data.set(k, v),
+      },
+    });
+    track("sample_open");
+    track("sample_end");
+    const ids = await Promise.all(sent.map(async (b) => JSON.parse(await b.text()).session));
+    expect(ids[0]).toBeTruthy();
+    expect(ids[1]).toBe(ids[0]);
+  });
+
   it("falls back to a keepalive fetch, and swallows its failure", () => {
     const fetchSpy = vi.fn(() => Promise.reject(new Error("down")));
     browser(true, () => false, fetchSpy as unknown as () => Promise<unknown>);

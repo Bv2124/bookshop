@@ -69,6 +69,21 @@ export const AUTH_EXPIRED_EVENT = "vaasi:auth-expired";
 
 // ---- Token storage (safeStorage: SSR- and blocked-storage-safe) -----------
 
+/** Set when another tab changes who is signed in: this page's screen and pending
+ *  saves belong to the old account, so it sends nothing more and reloads. */
+let sessionReplaced = false;
+
+export function watchForSessionChange(reload: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const onStorage = (e: StorageEvent) => {
+    if (e.key !== TOKEN_KEY || e.oldValue === e.newValue) return;
+    sessionReplaced = true;
+    reload();
+  };
+  window.addEventListener("storage", onStorage);
+  return () => window.removeEventListener("storage", onStorage);
+}
+
 export function getToken(): string | null {
   return safeStorage.get(TOKEN_KEY);
 }
@@ -170,6 +185,7 @@ async function roundTrip(
 }
 
 async function transport<T>(path: string, init: RequestInit | undefined, method: string): Promise<T> {
+  if (sessionReplaced) return new Promise<T>(() => {}); // the page is reloading
   const token = getToken();
   // Only idempotent reads are retried; a repeated POST could double-charge.
   const attempts = method === "GET" ? RETRY_DELAYS_MS.length + 1 : 1;
@@ -545,7 +561,7 @@ export const paths = {
     `/reviews/${buildQuery({ book: bookId, page: opts.page, mine: opts.mine ? "1" : undefined })}`,
   collections: (opts: { page?: number; search?: string } = {}) =>
     `/collections/${buildQuery({ page: opts.page, search: opts.search })}`,
-  collection: (slug: string) => `/collections/${slug}/`,
+  collection: (slug: string) => `/collections/${encodeURIComponent(slug)}/`,
   featuredCollections: () => "/collections/featured/",
   myCollections: () => "/collections/mine/",
   publishers: (opts: { page?: number; search?: string } = {}) =>
@@ -629,9 +645,9 @@ export function submitQuiz(
 }
 
 export function listAuthors(
-  opts: { page?: number; search?: string } = {}
+  opts: { page?: number; search?: string; fields?: "name" } = {}
 ): Promise<Paginated<Author>> {
-  return request(`/authors/${buildQuery({ page: opts.page, search: opts.search, ordering: "name" })}`);
+  return request(`/authors/${buildQuery({ page: opts.page, search: opts.search, fields: opts.fields, ordering: "name" })}`);
 }
 
 export function getAuthor(id: number): Promise<Author> {
@@ -738,11 +754,11 @@ export function updateCollection(
   data: FormData | Record<string, unknown>
 ): Promise<Collection> {
   const body = data instanceof FormData ? data : JSON.stringify(data);
-  return mutate(`/collections/${slug}/`, { method: "PATCH", body }, ["/collections/"]);
+  return mutate(paths.collection(slug), { method: "PATCH", body }, ["/collections/"]);
 }
 
 export function deleteCollection(slug: string): Promise<void> {
-  return mutate(`/collections/${slug}/`, { method: "DELETE" }, ["/collections/"]);
+  return mutate(paths.collection(slug), { method: "DELETE" }, ["/collections/"]);
 }
 
 // ---- Reading progress -----------------------------------------------------
@@ -779,7 +795,7 @@ export function saveProgress(
 export function saveProgressKeepalive(bookId: number, data: ProgressUpdate): void {
   try {
     const token = getToken();
-    if (!token || typeof fetch === "undefined") return;
+    if (sessionReplaced || !token || typeof fetch === "undefined") return;
     if (isOffline()) {
       // Nothing will leave the device: park it for the next start / reconnect.
       void enqueueWrite({

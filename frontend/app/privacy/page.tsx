@@ -53,8 +53,10 @@ export default function PrivacyPage() {
 
         <h2 className={h2}>On your device</h2>
         <p>
-          The site keeps your sign-in token and your light/dark theme choice in your
-          browser&apos;s local storage. We don&apos;t use advertising or tracking cookies.
+          The site keeps your sign-in token, your light/dark theme choice and a random visitor
+          number in your browser&apos;s local storage. We use the number only to count, on our own
+          servers, how people move through the store. We don&apos;t use advertising or tracking
+          cookies.
         </p>
 
         <h2 className={h2}>Who else sees it</h2>

@@ -311,6 +311,11 @@ def complete_payment(
             # the (idempotent) ledger write heals a sale whose first attempt failed.
             _credit_publishers(locked)
             return locked
+        if locked.status == Payment.Status.REFUNDED:
+            # A replayed verify call or a late webhook must never hand the item
+            # back to someone who has had their money returned.
+            logger.warning("Ignoring completion of refunded payment %s", locked.pk)
+            return locked
         if gateway_payment_id:
             locked.gateway_payment_id = gateway_payment_id
         if signature:
@@ -343,8 +348,8 @@ def complete_payment(
 
 def mark_failed(payment: Payment, message: str = "") -> Payment:
     """Record a failed/cancelled payment (no ownership granted)."""
-    if payment.status == Payment.Status.PAID:
-        return payment  # never downgrade a paid payment
+    if payment.status in (Payment.Status.PAID, Payment.Status.REFUNDED):
+        return payment  # never downgrade: REFUNDED -> FAILED could be re-completed
     payment.status = Payment.Status.FAILED
     payment.error_message = (message or "")[:300]
     payment.save(update_fields=["status", "error_message", "updated_at"])

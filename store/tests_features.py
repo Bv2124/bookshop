@@ -1099,7 +1099,7 @@ class EventTests(FeatureBase):
     def test_every_allowlisted_name_is_accepted(self):
         for name in analytics.ALLOWED_EVENTS:
             self.post({"name": name})
-        self.assertEqual(AnalyticsEvent.objects.count(), 14)
+        self.assertEqual(AnalyticsEvent.objects.count(), 16)
 
     def test_props_are_capped_and_cleaned(self):
         props = {f"k{i}": "x" * 500 for i in range(40)}
@@ -1178,6 +1178,26 @@ class FunnelTests(FeatureBase):
         wide = self.client.get("/api/admin/analytics/funnel/?days=90").data
         self.assertEqual({e["name"]: e["count"] for e in wide["events"]}["view_book"], 7)
         self.assertEqual(self.client.get("/api/admin/analytics/funnel/?days=x").status_code, 400)
+
+    def test_preview_funnel_compares_peekers_with_the_rest(self):
+        for s in ("a", "b", "c", "d"):
+            self.ev("view_book", s, book_id=self.book.id)
+        for s in ("a", "b"):
+            self.ev("sample_open", s)
+        self.ev("sample_end", "a")
+        self.ev("sample_cta", "a")
+        self.ev("purchase", "a")
+        self.ev("purchase", "c")
+        self.auth(self.staff)
+        preview = self.client.get("/api/admin/analytics/funnel/").data["preview"]
+        self.assertEqual([s["visitors"] for s in preview["steps"]], [2, 1, 1, 1])
+        self.assertEqual(preview["buy_rate"]["peeked"], {"viewers": 2, "buyers": 1, "rate": 0.5})
+        self.assertEqual(preview["buy_rate"]["not_peeked"], {"viewers": 2, "buyers": 1, "rate": 0.5})
+
+    def test_preview_events_are_stored(self):
+        for name in ("sample_end", "sample_cta"):
+            self.client.post("/api/events/", {"name": name, "session": "s1"}, format="json")
+        self.assertEqual(AnalyticsEvent.objects.filter(session="s1").count(), 2)
 
     def test_query_count_does_not_grow_with_events(self):
         self.auth(self.staff)

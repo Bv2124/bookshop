@@ -12,6 +12,10 @@ and round trip counts):
   signed-in as ``private, no-cache`` so it is revalidated with an ETag (the 304
   has no body) and never shared between users.
 """
+import logging
+
+from django.conf import settings
+from django.core.exceptions import MiddlewareNotUsed
 from django.middleware.gzip import GZipMiddleware
 from django.utils.cache import patch_vary_headers
 
@@ -44,6 +48,30 @@ _PRIVATE_ONLY_SUFFIXES = ("/quiz/", "/progress/", "/certificate/")
 _MEDIA_PARTS = ("/file/", "/audio/", "/video/", "/media-ticket/")
 
 PUBLIC_CACHE = "public, max-age=30, stale-while-revalidate=120"
+
+
+class ForwardedForDiagnosticMiddleware:
+    """Temporary aid for tuning DJANGO_NUM_PROXIES: logs the proxy address chain
+    of the first few API requests. Off unless DJANGO_LOG_FORWARDED_FOR is set.
+    These are visitors' IP addresses, so switch it off again once read."""
+
+    SAMPLES = 20
+
+    def __init__(self, get_response):
+        if not settings.LOG_FORWARDED_FOR:
+            raise MiddlewareNotUsed
+        self.get_response = get_response
+        self.left = self.SAMPLES
+
+    def __call__(self, request):
+        if self.left > 0 and request.path.startswith("/api/"):
+            self.left -= 1
+            logging.getLogger("store.config").warning(
+                "Forwarded-for chain: %r, remote address: %s",
+                request.META.get("HTTP_X_FORWARDED_FOR", "")[:300],
+                request.META.get("REMOTE_ADDR"),
+            )
+        return self.get_response(request)
 
 
 class ApiCacheControlMiddleware:

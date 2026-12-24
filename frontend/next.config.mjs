@@ -18,6 +18,9 @@ const BACKEND_ORIGINS = [
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  // Images are plain <img> tags (components/BookCover.tsx), so the optimiser
+  // endpoint is unused attack surface.
+  images: { unoptimized: true },
   // Django's DRF router serves URLs WITH a trailing slash (e.g. /api/books/).
   // Don't let Next 308-redirect the slash away before the rewrite runs.
   skipTrailingSlashRedirect: true,

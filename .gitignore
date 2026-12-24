@@ -26,3 +26,7 @@ sample_bbb.mp4
 Thumbs.db
 .idea/
 .vscode/
+
+# Demo seeder downloads and database backups
+showcase_downloads/
+db.backup-*.sqlite3

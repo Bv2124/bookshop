@@ -23,7 +23,11 @@ export default function InlineVideo({
   // Uploaded files stream through the ticketed endpoint; an external URL needs
   // no credential. Called unconditionally (hook rules) but only enabled when we
   // actually need a ticket.
-  const { src: ticketedSrc, local, fallbackToNetwork } = useMediaSrc(bookId, "video", !externalUrl);
+  const { src: ticketedSrc, local, fallbackToNetwork, renew } = useMediaSrc(
+    bookId,
+    "video",
+    !externalUrl
+  );
   const src = externalUrl || ticketedSrc;
 
   if (ytEmbed) {
@@ -54,10 +58,15 @@ export default function InlineVideo({
           preload="metadata"
           poster={poster ?? undefined}
           className="aspect-video w-full bg-black"
-          onError={() => {
+          onError={(e) => {
             // A broken offline copy: stream instead.
-            if (local) fallbackToNetwork();
-            else setError(true);
+            if (local) {
+              fallbackToNetwork();
+              return;
+            }
+            void renew(e.currentTarget).then((retried) => {
+              if (!retried) setError(true);
+            });
           }}
           onCanPlay={() => setError(false)}
         >

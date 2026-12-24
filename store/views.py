@@ -231,7 +231,7 @@ def resolve_media_user(request):
 
 
 RANGE_RE = re.compile(r"bytes=(\d*)-(\d*)")
-CHUNK = 8192
+CHUNK = 64 * 1024
 
 
 def _harden_media_headers(resp):
@@ -636,9 +636,10 @@ def confirm_password_reset(request):
     user = User.objects.filter(email__iexact=data["email"], is_active=True).first()
     if user is None:
         return invalid
-    ok, reason = emails.verify(user, EmailOTP.Purpose.RESET, data["code"])
+    ok, _reason = emails.verify(user, EmailOTP.Purpose.RESET, data["code"])
     if not ok:
-        return Response({"detail": reason}, status=status.HTTP_400_BAD_REQUEST)
+        # Same answer as for an unknown address (see request_password_reset).
+        return invalid
 
     _apply_new_password(user, data["new_password"])
     # Completing a reset proves control of the address, so record it as verified.
@@ -740,6 +741,13 @@ class AuthorViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
         return ctx
 
     def list(self, request, *args, **kwargs):
+        # ?fields=name: just the authors, for pickers that don't show their books.
+        if request.query_params.get("fields") == "name":
+            authors = self.filter_queryset(Author.objects.order_by("name"))
+            page = self.paginate_queryset(authors)
+            return self.get_paginated_response([
+                {"id": a.id, "name": a.name, "bio": a.bio} for a in page
+            ])
         queryset = self.filter_queryset(self.get_queryset())
         page = self.paginate_queryset(queryset)
         authors = list(page) if page is not None else list(queryset)
@@ -1703,6 +1711,11 @@ class VerifyPaymentView(APIView):
         if payment.is_paid:  # idempotent
             return Response({"detail": "Payment already confirmed.",
                              "payment": PaymentSerializer(payment).data})
+        if payment.status == Payment.Status.REFUNDED:
+            return Response(
+                {"detail": "This payment was refunded."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         if payment.gateway == Payment.Gateway.RAZORPAY:
             payment_id = data.get("razorpay_payment_id", "")
@@ -1872,7 +1885,7 @@ class PaymentHistoryView(APIView):
             status=Payment.Status.CREATED,
             created_at__lt=timezone.now() - self.STALE_AFTER,
         ).update(status=Payment.Status.FAILED, error_message="Expired before payment.")
-        qs = Payment.objects.filter(user=request.user).select_related("collection")
+        qs = Payment.objects.filter(user=request.user).select_related("book", "collection")
         paginator = StandardPagination()
         page = paginator.paginate_queryset(qs, request, view=self)
         return paginator.get_paginated_response(PaymentSerializer(page, many=True).data)

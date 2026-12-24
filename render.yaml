@@ -22,7 +22,7 @@ services:
       # books, covers and collections on EVERY deploy. Switch to "0" once real
       # content is live so a deploy never touches your catalogue/covers.
       - key: SEED_DEMO
-        value: "1"
+        value: "0"
       - key: DJANGO_SECRET_KEY
         generateValue: true          # Render generates a strong secret
       - key: DATABASE_URL

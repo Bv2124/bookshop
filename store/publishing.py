@@ -453,13 +453,27 @@ def platform_report() -> dict:
     rows = []
     totals = {k: ZERO for k in ("gross", "commission", "net", "paid_out", "balance")}
     totals["sales"] = 0
-    for p in annotate_publishers(Publisher.objects.all()).order_by("display_name"):
-        agg = EarningEntry.objects.filter(publisher=p).aggregate(
+    # One grouped query each, not two queries per publisher. order_by() drops the
+    # models' default ordering, which would otherwise split the groups.
+    earned = {
+        r["publisher_id"]: r
+        for r in EarningEntry.objects.values("publisher_id")
+        .annotate(
             sales=Count("id", filter=Q(kind=EarningEntry.Kind.SALE)),
             gross=Sum("gross"),
             commission=Sum("commission"),
         )
-        paid = paid_out(p)
+        .order_by()
+    }
+    paid_by = dict(
+        Payout.objects.values("publisher_id")
+        .annotate(s=Sum("amount"))
+        .order_by()
+        .values_list("publisher_id", "s")
+    )
+    for p in annotate_publishers(Publisher.objects.all()).order_by("display_name"):
+        agg = earned.get(p.id, {"sales": 0, "gross": None, "commission": None})
+        paid = money(paid_by.get(p.id) or ZERO)
         row = {
             "publisher_id": p.id,
             "display_name": p.display_name,

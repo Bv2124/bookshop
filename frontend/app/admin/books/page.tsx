@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useRef } from "react";
 import Link from "next/link";
 import { deleteBook, listBooks, updateBook } from "@/lib/api";
 import { friendlyError } from "@/lib/errors";
@@ -33,16 +33,24 @@ export default function AdminBooksPage() {
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
 
+  const latestRequest = useRef(0);
+
   const load = useCallback(() => {
+    const request = ++latestRequest.current;
     setLoading(true);
     listBooks({ page, search, ordering: "title" })
       .then((res) => {
+        if (request !== latestRequest.current) return; // a newer search is in flight
         setBooks(res.results);
         setCount(res.count);
         setError(null);
       })
-      .catch(() => setError("Couldn't load books."))
-      .finally(() => setLoading(false));
+      .catch(() => {
+        if (request === latestRequest.current) setError("Couldn't load books.");
+      })
+      .finally(() => {
+        if (request === latestRequest.current) setLoading(false);
+      });
   }, [page, search]);
 
   useEffect(() => {

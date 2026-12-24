@@ -36,7 +36,8 @@ export default function AudioPlayer({ bookId }: { bookId: number }) {
 
   // Short-lived signed ticket rather than the account token (see useMediaSrc).
   // A copy saved for offline use is played from the device when there is one.
-  const { src, error: srcError, local, fallbackToNetwork } = useMediaSrc(bookId, "audio");
+  const { src, error: srcError, local, fallbackToNetwork, renew } =
+    useMediaSrc(bookId, "audio");
 
   const started = useRef(false);
 
@@ -180,11 +181,17 @@ export default function AudioPlayer({ bookId }: { bookId: number }) {
             setPlaying(false);
             mediaProps.onPause();
           }}
-          onError={() => {
+          onError={(e) => {
             // A broken offline copy (evicted, corrupt): stream it instead.
-            if (local) fallbackToNetwork();
-            else setError("Could not load audio. Make sure you own this book and an audiobook was uploaded.");
+            if (local) {
+              fallbackToNetwork();
+              return;
+            }
+            void renew(e.currentTarget).then((retried) => {
+              if (!retried) setError("Could not load audio. Make sure you own this book and an audiobook was uploaded.");
+            });
           }}
+          onCanPlay={() => setError(null)}
         />
       </div>
     </div>

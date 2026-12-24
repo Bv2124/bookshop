@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isOffline, mediaUrlWithTicket } from "./api";
 import type { MediaKind } from "./api";
+import { swapSource } from "./mediaRenew";
 import { getTicketCached } from "./mediaTicket";
 import { localMediaUrl, reportLocalFailure } from "./offline";
 
@@ -18,11 +19,9 @@ import { localMediaUrl, reportLocalFailure } from "./offline";
  * expiry and hand back a new URL. A ticket the user's hover already prefetched
  * (lib/mediaTicket.ts) is reused, so the stream starts without that round trip.
  *
- * Returned URL changes on refresh. Media elements handle that badly — resetting
- * `src` restarts playback — so callers pass it to the element ONCE (as the
- * initial src) and rely on `latest()` when they need a currently-valid URL, e.g.
- * for a manual retry. `PdfReader` is the exception: PDF.js reads the URL once at
- * load time and buffers, so it only ever needs the first value.
+ * The element keeps the first URL, because resetting `src` restarts playback.
+ * When a stream fails (typically its ticket expired), call `renew(element)`: it
+ * moves the element to a current URL and resumes where it was.
  *
  * `local` says the URL is an offline copy. If it fails to play, call
  * `fallbackToNetwork()` to drop the copy and fall back to streaming.
@@ -122,12 +121,25 @@ export function useMediaSrc(bookId: number, kind: MediaKind, enabled = true) {
     setResult(null);
   }, [bookId, kind, key]);
 
+  /** Retry a failed stream with a current ticket. False = nothing to retry. */
+  const renew = useCallback(
+    async (el: HTMLMediaElement) => {
+      if (!enabled) return false;
+      try {
+        const { ticket } = await getTicketCached(bookId, kind);
+        return swapSource(el, mediaUrlWithTicket(bookId, kind, ticket));
+      } catch {
+        return false;
+      }
+    },
+    [bookId, kind, enabled]
+  );
+
   return {
     src: current?.src ?? null,
     error: current?.error ?? null,
     local: current?.local ?? false,
     fallbackToNetwork,
-    /** The most recently issued (valid) URL — use for retries. */
-    latest: () => latestRef.current,
+    renew,
   };
 }

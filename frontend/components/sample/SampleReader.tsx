@@ -23,7 +23,7 @@ const MIN_W = 260;
 const MAX_W = 620;
 
 /**
- * "Peek inside": the first few pages of a book, readable by anyone with no account.
+ * "Peek inside": a few pages of a book, readable by anyone with no account.
  * It opens as a modal dialog (native <dialog>: focus trap, Escape and an inert
  * background come for free) so the visitor never leaves the page they are on.
  * On the last free page it turns into the invitation to keep reading.
@@ -90,7 +90,9 @@ export default function SampleReader({ book, onClose }: { book: SampleBook; onCl
 
   const free = Number(book.price) === 0;
   const here = `/books/${book.id}`;
-  const next = encodeURIComponent(here);
+  // After signing up or in, land on checkout rather than hunting for Buy again.
+  // (Checkout itself sends people who already own the book to the book page.)
+  const next = encodeURIComponent(`/checkout?type=book&id=${book.id}`);
 
   return (
     <dialog
@@ -177,7 +179,7 @@ export default function SampleReader({ book, onClose }: { book: SampleBook; onCl
 
           {atEnd && !failed && (
             <div ref={ctaRef} className="anim-pop mx-auto mt-5 max-w-md rounded-2xl bg-gradient-to-br from-violet-600 via-indigo-600 to-sky-600 p-5 text-center text-white shadow-xl">
-              <p className="text-lg font-extrabold">Enjoyed the first {numPages} pages?</p>
+              <p className="text-lg font-extrabold">Enjoyed these {numPages} pages?</p>
               {user ? (
                 book.is_owned ? (
                   <>

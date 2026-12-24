@@ -37,6 +37,8 @@ export interface Book {
   has_sample?: boolean;
   /** How many opening pages the free sample contains (0 = no sample). */
   sample_pages?: number;
+  /** The page the free sample starts on (1 = the beginning). */
+  sample_start_page?: number;
   /** Store category (null = uncategorised). */
   category?: BookCategory | null;
   /** Number of reviews behind `average_rating`. */
@@ -159,6 +161,10 @@ export interface FunnelReport {
     rate_from_previous: number | null;
     rate_from_first: number | null;
   }[];
+  preview?: {
+    steps: { name: string; visitors: number; rate_from_first: number | null }[];
+    buy_rate: Record<"peeked" | "not_peeked", { viewers: number; buyers: number; rate: number | null }>;
+  };
   top_viewed_books: { book_id: number; title: string; views: number }[];
   client_errors: number;
 }
@@ -517,6 +523,8 @@ export interface PublisherProfile {
 /** A book as the publisher who owns it sees it. */
 export interface PublisherBook {
   id: number;
+  sample_pages?: number;
+  sample_start_page?: number;
   title: string;
   author: number;
   author_name: string;

@@ -21,6 +21,7 @@ from django.contrib import admin
 from django.urls import include, path, re_path
 from django.views.static import serve
 
+from store.admin_login import LockoutAdminAuthenticationForm
 from store.health import healthz
 
 
@@ -31,6 +32,7 @@ def _env_bool(name, default=False):
 admin.site.site_header = "Vaasi administration"
 admin.site.site_title = "Vaasi admin"
 admin.site.index_title = "Dashboard"
+admin.site.login_form = LockoutAdminAuthenticationForm
 
 urlpatterns = [
     # Liveness probe for the platform health check (see store/health.py).

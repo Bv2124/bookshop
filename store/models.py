@@ -301,6 +301,11 @@ class Book(models.Model):
     # How many opening pages anyone may read for free before buying (0 = no
     # sample). Never more than total-1 pages, whatever this says (see samples.py).
     sample_pages = models.PositiveSmallIntegerField(default=5)
+    # The page the sample starts on, so it can open on a strong chapter instead of
+    # the title and contents pages.
+    sample_start_page = models.PositiveIntegerField(
+        default=1, validators=[MinValueValidator(1)]
+    )
     # When False the book is hidden from the public catalogue (draft).
     is_published = models.BooleanField(default=True)
     # "Keep learning": other catalogue books worth reading next. One-directional

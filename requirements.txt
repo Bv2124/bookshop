@@ -1,6 +1,6 @@
-Django==6.0.7
-djangorestframework==3.17.1
-Pillow==12.3.0
+Django==6.0.11
+djangorestframework==3.18.3
+Pillow==13.0.0
 pypdf==7.4.2              # free PDF samples: slices the first pages of a book's PDF
 
 # --- Production / deployment ---

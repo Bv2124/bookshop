@@ -103,6 +103,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [adopt]);
 
+  // Signing in or out in another tab: start this one afresh.
+  useEffect(() => api.watchForSessionChange(() => window.location.reload()), []);
+
   // Any request that comes back 401 (token deleted or expired server-side)
   // already cleared the token in api.ts; drop the user so the UI follows.
   useEffect(() => {

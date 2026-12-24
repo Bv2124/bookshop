@@ -164,11 +164,17 @@ LOGIN_LOCKOUT_SECONDS = int(os.environ.get("DJANGO_LOGIN_LOCKOUT_SECONDS", "900"
 # --- One-time codes for email verification / password reset ---------------
 OTP_TTL_SECONDS = int(os.environ.get("DJANGO_OTP_TTL_SECONDS", "600"))
 OTP_MAX_ATTEMPTS = int(os.environ.get("DJANGO_OTP_MAX_ATTEMPTS", "5"))
+# Wrong guesses allowed per account across all codes in 24 hours (0 = no cap).
+OTP_DAILY_MAX_FAILURES = int(os.environ.get("DJANGO_OTP_DAILY_MAX_FAILURES", "20"))
 # Minimum gap between OTP requests for the same user+purpose (anti-email-bomb).
 OTP_RESEND_SECONDS = int(os.environ.get("DJANGO_OTP_RESEND_SECONDS", "60"))
 
+# Temporary diagnostic (see store/middleware.py); leave off normally.
+LOG_FORWARDED_FOR = _env_bool("DJANGO_LOG_FORWARDED_FOR", False)
+
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'store.middleware.ForwardedForDiagnosticMiddleware',
     # Compress JSON/CSV API bodies (never the streamed media - see the module doc).
     'store.middleware.JSONGZipMiddleware',
     # WhiteNoise serves the collected static files (Django admin CSS/JS, etc.)

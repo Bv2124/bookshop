@@ -4,7 +4,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.validators import UnicodeUsernameValidator
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import transaction
+from django.db import models, transaction
 from django.db.models import Avg
 from django.utils.text import slugify
 from rest_framework import serializers
@@ -97,6 +97,33 @@ def _read_head(value) -> bytes | None:
         return head
     except (OSError, ValueError):
         return None
+
+
+def _looks_like_web_image(head: bytes) -> bool:
+    return (
+        head.startswith((b"\xff\xd8\xff", b"\x89PNG\r\n\x1a\n", b"GIF87a", b"GIF89a"))
+        or (head.startswith(b"RIFF") and head[8:12] == b"WEBP")
+    )
+
+
+class SafeImageField(serializers.ImageField):
+    """ImageField that checks the file's first bytes BEFORE Pillow opens it.
+
+    Pillow picks a decoder from the content, not the extension, so a file called
+    ``logo.jpg`` could otherwise reach any of its dozens of rarely used parsers.
+    """
+
+    def to_internal_value(self, data):
+        head = _read_head(data)
+        if head is not None and not _looks_like_web_image(head):
+            self.fail("invalid_image")
+        return super().to_internal_value(data)
+
+
+_IMAGE_FIELD_MAPPING = {
+    **serializers.ModelSerializer.serializer_field_mapping,
+    models.ImageField: SafeImageField,
+}
 
 
 def _validate_upload(value, kind):
@@ -431,6 +458,7 @@ class BookListSerializer(serializers.ModelSerializer):
             "in_wishlist",
             "has_sample",
             "sample_pages",
+            "sample_start_page",
         ]
 
     # -- bulk numbers ---------------------------------------------------------
@@ -547,6 +575,9 @@ class BookWriteSerializer(serializers.ModelSerializer):
         queryset=Category.objects.all(), required=False, allow_null=True
     )
     sample_pages = serializers.IntegerField(required=False, min_value=0, max_value=50)
+    sample_start_page = serializers.IntegerField(required=False, min_value=1, max_value=100000)
+
+    serializer_field_mapping = _IMAGE_FIELD_MAPPING
 
     pdf_file =serializers.FileField(write_only=True, required=False, allow_null=True)
     audio_file = serializers.FileField(write_only=True, required=False, allow_null=True)
@@ -574,6 +605,7 @@ class BookWriteSerializer(serializers.ModelSerializer):
             "is_published",
             "category",
             "sample_pages",
+            "sample_start_page",
         ]
 
     def validate(self, attrs):
@@ -848,10 +880,25 @@ class CollectionListSerializer(serializers.ModelSerializer):
             "created_at",
         ]
 
+    def _visible_items(self, obj) -> list:
+        """The collection's items this user may know about: draft books are
+        hidden unless the user is staff, bought the collection, or uploaded them.
+        Filters the prefetched items in Python, so it adds no query per book."""
+        items = list(obj.items.all())
+        user = getattr(self.context.get("request"), "user", None)
+        signed_in = bool(user and user.is_authenticated)
+        if signed_in and (user.is_staff or obj.id in self.context.get("owned_collection_ids", ())):
+            return items
+        return [
+            item for item in items
+            if item.book.is_published
+            or (signed_in and item.book.publisher_id and item.book.publisher.user_id == user.id)
+        ]
+
     def get_book_count(self, obj) -> int:
         # len() of the prefetched items avoids an extra COUNT query when the
         # queryset used prefetch_related("items"...).
-        return len(obj.items.all())
+        return len(self._visible_items(obj))
 
     def get_my_progress(self, obj):
         """{total, started, finished, percent} for the requesting user, or None
@@ -859,7 +906,7 @@ class CollectionListSerializer(serializers.ModelSerializer):
         if not self.context.get("include_progress"):
             return None
         progress = self.context.get("progress_by_book", {})
-        percents = [float(progress.get(item.book_id, 0)) for item in obj.items.all()]
+        percents = [float(progress.get(item.book_id, 0)) for item in self._visible_items(obj)]
         total = len(percents)
         if total == 0:
             return {"total": 0, "started": 0, "finished": 0, "percent": 0}
@@ -874,7 +921,7 @@ class CollectionListSerializer(serializers.ModelSerializer):
         request = self.context.get("request")
         covers = []
         # Iterate the prefetched items (no per-row query); stop after 5 covers.
-        for item in obj.items.all():
+        for item in self._visible_items(obj):
             # The ~400px thumbnail is plenty for a stacked-card preview.
             img = item.book.cover_thumb or item.book.cover_image
             if img:
@@ -911,7 +958,7 @@ class CollectionDetailSerializer(CollectionListSerializer):
     def get_books(self, obj):
         # Reuse the prefetched, ordered items (the retrieve queryset prefetches
         # items__book__author) instead of issuing a second query.
-        books = [item.book for item in obj.items.all()]
+        books = [item.book for item in self._visible_items(obj)]
         book_ids = [b.id for b in books]
 
         # Resolve ratings and ownership for all books in bulk (a few queries
@@ -947,6 +994,8 @@ class _BookIdListField(serializers.ListField):
 
 class CollectionWriteSerializer(serializers.ModelSerializer):
     """Admin create/update, including the ordered set of books via book_ids."""
+
+    serializer_field_mapping = _IMAGE_FIELD_MAPPING
 
     book_ids = _BookIdListField(
         child=serializers.IntegerField(), write_only=True, required=False

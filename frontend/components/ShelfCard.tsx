@@ -5,14 +5,13 @@ import type { Book } from "@/lib/types";
 import { priceLabel } from "@/lib/format";
 import BookCover, { thumbOf } from "./BookCover";
 import RatingStars from "./RatingStars";
+import CardPeek from "./sample/CardPeek";
 
 /** A single book card for the home-page shelves (Spotify-style tile). */
 export default function ShelfCard({ book, priority = false }: { book: Book; priority?: boolean }) {
   return (
-    <Link
-      href={`/books/${book.id}`}
-      className="group relative w-40 shrink-0 snap-start sm:w-44"
-    >
+    <div className="group relative w-40 shrink-0 snap-start sm:w-44">
+    <Link href={`/books/${book.id}`} className="block">
       <div className="relative overflow-hidden rounded-xl shadow-lg ring-1 ring-zinc-900/10 transition-transform duration-200 group-hover:-translate-y-1 group-hover:shadow-2xl dark:ring-white/10">
         <BookCover
           src={thumbOf(book)}
@@ -56,5 +55,7 @@ export default function ShelfCard({ book, priority = false }: { book: Book; prio
         </div>
       </div>
     </Link>
+    <CardPeek book={book} />
+    </div>
   );
 }

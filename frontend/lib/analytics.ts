@@ -1,6 +1,7 @@
 // Fire-and-forget product analytics. track() never throws, does nothing on the
 // server, drops silently while offline and sends no personal data: only the event
-// name, a few scalar props and the page path (no query string).
+// name, a few scalar props, the page path (no query string) and a random visitor id
+// kept in local storage, without which signed-out visitors can't be counted.
 //
 // Delivery: navigator.sendBeacon (survives page unloads), falling back to a
 // keepalive fetch. The backend endpoint is POST /api/events/ (204, anonymous OK,
@@ -13,8 +14,31 @@ const MAX_PROPS = 12;
 // Props whose NAME suggests personal data are dropped, whatever their value.
 const PII_KEY = /mail|pass(word)?|token|ticket|secret|phone|address|user(name)?|^name$|signature/i;
 
+const SESSION_KEY = "vaasi_sid";
+let memorySession: string | undefined;
+
+/** A random id for this browser, so the funnel can follow one visitor from the
+ *  first view to the purchase. Not derived from anything about the person. */
+function sessionId(): string | undefined {
+  const fresh = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+  try {
+    const store = window.localStorage;
+    if (!store) return undefined;
+    let id = store.getItem(SESSION_KEY);
+    if (!id) {
+      id = fresh();
+      store.setItem(SESSION_KEY, id);
+    }
+    return id;
+  } catch {
+    // Storage blocked: the id lasts as long as this tab.
+    return (memorySession ??= fresh());
+  }
+}
+
 export interface AnalyticsEvent {
   name: string;
+  session?: string;
   props?: Record<string, string | number | boolean>;
   path?: string;
 }
@@ -46,7 +70,9 @@ export function track(name: string, props?: Record<string, unknown>): void {
   try {
     if (typeof window === "undefined" || typeof navigator === "undefined") return;
     if (navigator.onLine === false) return;
-    const body = JSON.stringify(buildEvent(name, props, window.location.pathname));
+    const event = buildEvent(name, props, window.location.pathname);
+    event.session = sessionId();
+    const body = JSON.stringify(event);
     if (typeof navigator.sendBeacon === "function") {
       const queued = navigator.sendBeacon(ENDPOINT, new Blob([body], { type: "application/json" }));
       if (queued) return;

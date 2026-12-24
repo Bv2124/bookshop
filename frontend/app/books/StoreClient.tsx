@@ -23,6 +23,7 @@ import type { Book, Category, Paginated } from "@/lib/types";
 import SearchBar from "@/components/SearchBar";
 import ChipGroup from "@/components/ChipGroup";
 import Pagination from "@/components/Pagination";
+import CardPeek from "@/components/sample/CardPeek";
 import BookCover, { thumbOf } from "@/components/BookCover";
 import { BookGridSkeleton } from "@/components/Skeletons";
 import RatingStars from "@/components/RatingStars";
@@ -237,10 +238,10 @@ function StoreInner({ initial }: { initial?: InitialStore }) {
           aria-busy={stale}
         >
           {books.map((book, i) => (
+            <div key={book.id} className="relative flex">
             <Link
-              key={book.id}
               href={`/books/${book.id}`}
-              className={`${card} group flex flex-col overflow-hidden transition-shadow hover:shadow-md`}
+              className={`${card} group flex flex-1 flex-col overflow-hidden transition-shadow hover:shadow-md`}
             >
               <BookCover
                 src={thumbOf(book)}
@@ -274,6 +275,8 @@ function StoreInner({ initial }: { initial?: InitialStore }) {
                 </div>
               </div>
             </Link>
+            <CardPeek book={book} />
+            </div>
           ))}
         </div>
       )}

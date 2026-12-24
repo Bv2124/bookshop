@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useRef } from "react";
 import { deleteAdminUser, listAdminUsers, updateAdminUser } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import type { AdminUser } from "@/lib/types";
@@ -31,16 +31,24 @@ export default function AdminUsersPage() {
   // avoids showing buttons that would 403.
   const canManage = Boolean(me?.is_superuser);
 
+  const latestRequest = useRef(0);
+
   const load = useCallback(() => {
+    const request = ++latestRequest.current;
     setLoading(true);
     listAdminUsers({ page, search })
       .then((res) => {
+        if (request !== latestRequest.current) return; // a newer search is in flight
         setUsers(res.results);
         setCount(res.count);
         setError(null);
       })
-      .catch(() => setError("Couldn't load users."))
-      .finally(() => setLoading(false));
+      .catch(() => {
+        if (request === latestRequest.current) setError("Couldn't load users.");
+      })
+      .finally(() => {
+        if (request === latestRequest.current) setLoading(false);
+      });
   }, [page, search]);
 
   useEffect(() => {

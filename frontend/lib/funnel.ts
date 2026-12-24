@@ -11,6 +11,9 @@ export const FUNNEL_LABELS: Record<string, string> = {
   view_book: "Viewed a book",
   begin_checkout: "Started checkout",
   purchase: "Purchased",
+  sample_open: "Opened a free sample",
+  sample_end: "Read to the end of it",
+  sample_cta: "Clicked the button at the end",
 };
 
 export function funnelLabel(name: string): string {

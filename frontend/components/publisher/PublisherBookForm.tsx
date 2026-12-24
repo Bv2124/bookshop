@@ -32,6 +32,8 @@ export default function PublisherBookForm({
   const [published, setPublished] = useState(book?.published ?? today());
   const [description, setDescription] = useState(book?.description ?? "");
   const [pageCount, setPageCount] = useState(book?.page_count?.toString() ?? "");
+  const [sampleStart, setSampleStart] = useState(book?.sample_start_page?.toString() ?? "1");
+  const [samplePages, setSamplePages] = useState(book?.sample_pages?.toString() ?? "5");
   const [videoUrl, setVideoUrl] = useState(book?.video_url ?? "");
   const [audioDuration, setAudioDuration] = useState(book?.audio_duration?.toString() ?? "");
   const [videoDuration, setVideoDuration] = useState(book?.video_duration?.toString() ?? "");
@@ -64,6 +66,8 @@ export default function PublisherBookForm({
     form.append("published", published);
     form.append("description", description);
     if (pageCount) form.append("page_count", pageCount);
+    if (sampleStart) form.append("sample_start_page", sampleStart);
+    if (samplePages) form.append("sample_pages", samplePages);
     if (audioDuration) form.append("audio_duration", audioDuration);
     if (videoDuration) form.append("video_duration", videoDuration);
     form.append("video_url", videoUrl.trim());
@@ -173,6 +177,24 @@ export default function PublisherBookForm({
           <input id="pb-pages" className={input} value={pageCount} inputMode="numeric" placeholder="e.g. 320"
             onChange={(e) => setPageCount(e.target.value)} />
           {err("page_count")}
+        </div>
+
+        <div>
+          <label className={label} htmlFor="pb-sample-start">Free sample starts on page</label>
+          <input id="pb-sample-start" type="number" min={1} className={input} value={sampleStart}
+            onChange={(e) => setSampleStart(e.target.value)} />
+          <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+            Pick a strong opening, not the title or contents pages. Count pages as the PDF file does.
+          </p>
+          {err("sample_start_page")}
+        </div>
+
+        <div>
+          <label className={label} htmlFor="pb-sample-pages">Free sample length (pages)</label>
+          <input id="pb-sample-pages" type="number" min={0} max={50} className={input} value={samplePages}
+            onChange={(e) => setSamplePages(e.target.value)} />
+          <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">0 turns the sample off. It is never the whole book.</p>
+          {err("sample_pages")}
         </div>
         <div className="sm:col-span-2">
           <label className={label} htmlFor="pb-desc">Description</label>

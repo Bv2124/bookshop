@@ -31,9 +31,12 @@ ALLOWED_EVENTS = (
     "wishlist_add",
     "search",
     "sample_open",
+    "sample_end",
+    "sample_cta",
     "promo_applied",
 )
 FUNNEL = ("view_book", "begin_checkout", "purchase")
+PREVIEW_FUNNEL = ("sample_open", "sample_end", "sample_cta", "purchase")
 
 MAX_PROPS_BYTES = 2048
 MAX_PROP_KEYS = 20
@@ -113,6 +116,37 @@ def _rate(part, whole):
     return round(part / whole, 4) if whole else None
 
 
+def _preview_report(events) -> dict:
+    """What happens after a free sample is opened, and whether book-page viewers
+    who opened one buy more often than those who didn't. ``events`` must carry the
+    ``visitor`` annotation. A correlation, not proof: keen buyers peek more."""
+
+    def visitors_of(name, qs=events):
+        return qs.filter(name=name, visitor__isnull=False).values("visitor")
+
+    def count(qs):
+        return qs.aggregate(n=Count("visitor", distinct=True))["n"]
+
+    openers = visitors_of("sample_open")
+    steps = [
+        {"name": name, "visitors": count(events.filter(name=name, visitor__in=openers))}
+        for name in PREVIEW_FUNNEL
+    ]
+    for step in steps:
+        step["rate_from_first"] = _rate(step["visitors"], steps[0]["visitors"])
+
+    viewed = events.filter(name="view_book", visitor__isnull=False)
+    bought = events.filter(name="purchase", visitor__in=visitors_of("view_book"))
+    buy_rate = {}
+    for key, narrow in (
+        ("peeked", lambda qs: qs.filter(visitor__in=openers)),
+        ("not_peeked", lambda qs: qs.exclude(visitor__in=openers)),
+    ):
+        viewers, buyers = count(narrow(viewed)), count(narrow(bought))
+        buy_rate[key] = {"viewers": viewers, "buyers": buyers, "rate": _rate(buyers, viewers)}
+    return {"steps": steps, "buy_rate": buy_rate}
+
+
 def funnel_report(days: int = 30) -> dict:
     """Counts per event, unique users, the view -> checkout -> purchase funnel
     (distinct visitors per step: a signed-in user, else the session id), the ten
@@ -133,10 +167,10 @@ def funnel_report(days: int = 30) -> dict:
         default=None,
         output_field=CharField(),
     )
+    with_visitor = events.annotate(visitor=visitor)
     per_event = {
         row["name"]: row
-        for row in events.annotate(visitor=visitor)
-        .values("name")
+        for row in with_visitor.values("name")
         .annotate(
             count=Count("id"),
             unique_users=Count("user", distinct=True),
@@ -194,6 +228,7 @@ def funnel_report(days: int = 30) -> dict:
         "since": since.isoformat(),
         "events": event_rows,
         "funnel": steps,
+        "preview": _preview_report(with_visitor),
         "top_viewed_books": top_books,
         "client_errors": per_event["client_error"]["count"] if "client_error" in per_event else 0,
     }

@@ -39,6 +39,7 @@ from pathlib import Path
 from django.conf import settings
 from django.contrib.auth.hashers import check_password, make_password
 from django.core.mail import EmailMultiAlternatives
+from django.db.models import Sum
 from django.utils import timezone
 
 from . import email_layout
@@ -59,6 +60,18 @@ def _max_attempts() -> int:
 
 def _resend_gap() -> int:
     return int(getattr(settings, "OTP_RESEND_SECONDS", 60))
+
+
+def _daily_max_failures() -> int:
+    return int(getattr(settings, "OTP_DAILY_MAX_FAILURES", 20))
+
+
+def _failures_last_day(user, purpose: str) -> int:
+    since = timezone.now() - timezone.timedelta(days=1)
+    total = EmailOTP.objects.filter(
+        user=user, purpose=purpose, created_at__gte=since
+    ).aggregate(total=Sum("attempts"))["total"]
+    return total or 0
 
 
 def _new_code() -> str:
@@ -141,6 +154,12 @@ def verify(user, purpose: str, code: str) -> tuple[bool, str]:
     correct code is consumed (single use). A wrong code increments ``attempts``
     and burns the OTP once the cap is hit.
     """
+    # The per-code cap alone resets with every new code, so also cap wrong
+    # guesses per account over a day.
+    cap = _daily_max_failures()
+    if cap > 0 and _failures_last_day(user, purpose) >= cap:
+        return False, "Too many incorrect attempts. Please try again tomorrow."
+
     otp = active_otp(user, purpose)
     if otp is None:
         return False, "That code has expired or was already used. Request a new one."

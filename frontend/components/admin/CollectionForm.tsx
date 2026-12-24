@@ -69,6 +69,7 @@ export default function CollectionForm({
   // selected books must not refire the network call. Already-selected books are
   // filtered out at render time (see `visibleResults`) instead.
   useEffect(() => {
+    let current = true;
     const q = query.trim();
     const t = setTimeout(() => {
       if (!q) {
@@ -77,11 +78,20 @@ export default function CollectionForm({
       }
       setSearching(true);
       listBooks({ search: q, page: 1 })
-        .then((res) => setResults(res.results))
-        .catch(() => setResults([]))
-        .finally(() => setSearching(false));
+        .then((res) => {
+          if (current) setResults(res.results);
+        })
+        .catch(() => {
+          if (current) setResults([]);
+        })
+        .finally(() => {
+          if (current) setSearching(false);
+        });
     }, 300);
-    return () => clearTimeout(t);
+    return () => {
+      current = false; // the query changed: this answer is out of date
+      clearTimeout(t);
+    };
   }, [query]);
 
   function add(book: Book) {

@@ -60,6 +60,33 @@ export default function FunnelPanel() {
                 );
               })}
             </ol>
+            {data.preview && (
+              <div className="mt-4 text-sm text-zinc-600 dark:text-zinc-400">
+                <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+                  Free samples
+                </h3>
+                <ol className="space-y-1">
+                  {data.preview.steps.map((step) => (
+                    <li key={step.name} className="flex justify-between gap-3">
+                      <span>{funnelLabel(step.name)}</span>
+                      <span>
+                        <span className="font-medium text-zinc-900 dark:text-zinc-100">
+                          {step.visitors.toLocaleString("en-IN")}
+                        </span>{" "}
+                        · {formatRate(step.rate_from_first)}
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+                <p className="mt-2">
+                  Book-page viewers who bought: {formatRate(data.preview.buy_rate.peeked.rate)} of{" "}
+                  {data.preview.buy_rate.peeked.viewers.toLocaleString("en-IN")} who opened a sample,{" "}
+                  {formatRate(data.preview.buy_rate.not_peeked.rate)} of{" "}
+                  {data.preview.buy_rate.not_peeked.viewers.toLocaleString("en-IN")} who didn&apos;t.
+                </p>
+              </div>
+            )}
+
             <p className="mt-4 text-sm text-zinc-600 dark:text-zinc-400">
               Client errors:{" "}
               <span

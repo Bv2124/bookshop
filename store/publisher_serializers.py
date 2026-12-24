@@ -18,7 +18,7 @@ from .models import (
     Payout,
     Publisher,
 )
-from .serializers import _validate_upload
+from .serializers import SafeImageField, _validate_upload
 
 User = get_user_model()
 
@@ -60,7 +60,7 @@ class PublisherProfileSerializer(serializers.ModelSerializer):
     commission_percent = serializers.DecimalField(
         max_digits=5, decimal_places=2, read_only=True
     )
-    logo = serializers.ImageField(required=False, allow_null=True)
+    logo = SafeImageField(required=False, allow_null=True)
 
     class Meta:
         model = Publisher
@@ -150,7 +150,7 @@ class PublisherBookSerializer(serializers.ModelSerializer):
         max_digits=MONEY_MAX_DIGITS, decimal_places=MONEY_DECIMAL_PLACES, min_value=0
     )
     published = serializers.DateField(required=False)
-    cover_image = serializers.ImageField(required=False, allow_null=True)
+    cover_image = SafeImageField(required=False, allow_null=True)
     pdf_file = serializers.FileField(write_only=True, required=False, allow_null=True)
     audio_file = serializers.FileField(write_only=True, required=False, allow_null=True)
     video_file = serializers.FileField(write_only=True, required=False, allow_null=True)
@@ -164,11 +164,13 @@ class PublisherBookSerializer(serializers.ModelSerializer):
     )
     # Opening pages anyone may read free (0 = off; never the whole book).
     sample_pages = serializers.IntegerField(required=False, min_value=0, max_value=50)
+    sample_start_page = serializers.IntegerField(required=False, min_value=1, max_value=100000)
 
     class Meta:
         model = Book
         fields = [
-            "id", "title", "author", "author_name", "category", "sample_pages", "price", "published",
+            "id", "title", "author", "author_name", "category", "sample_pages",
+            "sample_start_page", "price", "published",
             "description", "cover_image", "pdf_file", "audio_file", "video_file",
             "video_url", "has_pdf", "has_audio", "has_video", "page_count",
             "audio_duration", "video_duration", "in_stock", "is_published",

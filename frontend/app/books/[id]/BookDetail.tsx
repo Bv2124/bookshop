@@ -94,7 +94,7 @@ export default function BookDetail({
 
   const viewedId = book?.id;
   useEffect(() => {
-    if (viewedId !== undefined) track("view_book", { book: viewedId });
+    if (viewedId !== undefined) track("view_book", { book_id: viewedId });
   }, [viewedId]);
 
   // DRF's "No Book matches the given query." isn't for customers: an

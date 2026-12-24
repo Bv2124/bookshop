@@ -151,7 +151,7 @@ class BookAdmin(admin.ModelAdmin):
         ("Catalogue", {
             "fields": (
                 "title", "author", "category", "description", "price", "in_stock",
-                "published", "is_published", "sample_pages",
+                "published", "is_published", "sample_pages", "sample_start_page",
             )
         }),
         ("Keep learning", {

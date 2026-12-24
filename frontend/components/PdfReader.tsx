@@ -87,7 +87,9 @@ export default function PdfReader({ bookId }: { bookId: number }) {
   const [viewMode, setViewMode] = useState<ViewMode>("single");
   const [panel, setPanel] = useState<Panel>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [ready, setReady] = useState(false); // progress loaded
+  // Autosave stays off until the saved position has loaded or the reader turns a
+  // page: a failed load must not overwrite the real position with page 1.
+  const [canSave, setCanSave] = useState(false);
   // Uncommitted text in the page box; null shows the current page.
   const [pageDraft, setPageDraft] = useState<string | null>(null);
   // Natural page size (scale 1), measured from the first rendered page.
@@ -126,16 +128,16 @@ export default function PdfReader({ bookId }: { bookId: number }) {
     getProgress(bookId)
       .then((p) => {
         if (p.last_page > 0) setPageNumber(p.last_page);
+        setCanSave(true);
       })
-      .catch(() => {})
-      .finally(() => setReady(true));
+      .catch(() => {});
     listBookmarks(bookId).then(setBookmarks).catch(() => {});
     listAnnotations(bookId).then(setAnnotations).catch(() => {});
   }, [bookId]);
 
   // Debounced progress autosave whenever the current page changes.
   useEffect(() => {
-    if (!ready || numPages === 0) return;
+    if (!canSave || numPages === 0) return;
     const percent = Math.round((pageNumber / numPages) * 100);
     // Fire-and-forget, debounced so only the page the reader settles on is sent
     // (latest wins); it never blocks the UI and a failure is silent.
@@ -145,7 +147,7 @@ export default function PdfReader({ bookId }: { bookId: number }) {
       saveProgress(bookId, { last_page: pageNumber, percent }).catch(() => {});
     }, 800);
     return () => clearTimeout(t);
-  }, [pageNumber, numPages, ready, bookId]);
+  }, [pageNumber, numPages, canSave, bookId]);
 
   // Closing or hiding the tab inside the debounce window: send it with keepalive.
   useEffect(() => {
@@ -170,6 +172,7 @@ export default function PdfReader({ bookId }: { bookId: number }) {
   const goTo = useCallback(
     (p: number) => {
       const clamped = Math.max(1, Math.min(p, numPages || 1));
+      if (clamped !== pageRef.current) setCanSave(true);
       setPageNumber(clamped);
       if (viewMode === "scroll") {
         document
@@ -200,15 +203,19 @@ export default function PdfReader({ bookId }: { bookId: number }) {
     if (viewMode !== "scroll" || numPages === 0) return;
     // Start at the page the reader was on, not at page 1.
     document.getElementById(`pdf-page-${pageRef.current}`)?.scrollIntoView({ block: "start" });
+    // The callback only reports pages whose visibility changed, so remember all.
+    const ratios = new Map<number, number>();
     const observer = new IntersectionObserver(
       (entries) => {
-        const visible = entries
-          .filter((e) => e.isIntersecting)
-          .sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0];
-        if (visible) {
-          const p = Number((visible.target as HTMLElement).dataset.page);
-          if (p) setPageNumber(p);
+        for (const e of entries) {
+          const n = Number((e.target as HTMLElement).dataset.page);
+          if (e.isIntersecting) ratios.set(n, e.intersectionRatio);
+          else ratios.delete(n);
         }
+        const [p] = [...ratios].sort((a, b) => b[1] - a[1])[0] ?? [0];
+        if (!p) return;
+        if (p !== pageRef.current) setCanSave(true);
+        setPageNumber(p);
       },
       { root: scrollRef.current, threshold: [0.25, 0.5, 0.75] }
     );
@@ -334,6 +341,8 @@ export default function PdfReader({ bookId }: { bookId: number }) {
     scale,
     renderTextLayer: true,
     renderAnnotationLayer: false,
+    // 3x phone screens at high zoom would otherwise render enormous canvases.
+    devicePixelRatio: typeof window === "undefined" ? 1 : Math.min(window.devicePixelRatio || 1, 2),
   };
   const base = pageSize ?? FALLBACK_PAGE_SIZE;
   const placeholderStyle = { width: base.width * scale, height: base.height * scale };

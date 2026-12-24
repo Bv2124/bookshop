@@ -38,6 +38,7 @@ export default function VideoPlayer({ bookId }: { bookId: number }) {
     error: ticketError,
     local,
     fallbackToNetwork,
+    renew,
   } = useMediaSrc(bookId, "video", !isExternal);
   const src = isExternal ? book?.video_url : ticketedSrc;
   const srcError = isExternal ? null : ticketError;
@@ -93,9 +94,12 @@ export default function VideoPlayer({ bookId }: { bookId: number }) {
               // MediaError.code: 1 aborted, 2 network, 3 decode, 4 source not supported.
               const code = e.currentTarget.error?.code;
               console.error("Video failed to load", e.currentTarget.currentSrc, e.currentTarget.error);
-              setError(
-                `Could not load video${code ? ` (media error ${code})` : ""}. Make sure you own this book and a video was uploaded in a web-friendly format (MP4/H.264).`
-              );
+              void renew(e.currentTarget).then((retried) => {
+                if (retried) return;
+                setError(
+                  `Could not load video${code ? ` (media error ${code})` : ""}. Make sure you own this book and a video was uploaded in a web-friendly format (MP4/H.264).`
+                );
+              });
             }}
           >
             <track kind="captions" />
