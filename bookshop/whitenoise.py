@@ -20,6 +20,8 @@ Two production details matter here (both broke every cover on Render):
   thumbnails written later (an admin upload, a thumbnail built on save) would 404
   until the next restart, so a miss under the media prefix falls back to a
   one-off disk lookup and the file is added to the index.
+* With the database-backed storage (store/db_storage.py) that lookup also writes
+  a file missing from a freshly wiped disk back from the database first.
 
 Only PUBLIC media lives here. Paid PDFs/audio/video are under
 ``PROTECTED_MEDIA_ROOT``, outside ``MEDIA_ROOT`` entirely, and are only reachable
@@ -65,8 +67,7 @@ class MediaWhiteNoiseMiddleware(WhiteNoiseMiddleware):
 
     def __call__(self, request):
         if (
-            not self.autorefresh
-            and self.media_prefix
+            self.media_prefix
             and request.path_info.startswith(self.media_prefix)
             and request.path_info not in self.files
         ):
@@ -74,12 +75,22 @@ class MediaWhiteNoiseMiddleware(WhiteNoiseMiddleware):
         return super().__call__(request)
 
     def _index_late_media_file(self, url: str) -> None:
-        """Add a media file created after start-up to the index, if it exists."""
+        """Make a media file that is not in the index servable, if it exists.
+
+        The file may have been written after start-up, or (with the database-backed
+        storage) be missing from a freshly wiped disk but kept in the database, in
+        which case it is written back to disk first.
+        """
         relative = url[len(self.media_prefix):]
         if not relative or not self.url_is_canonical(url):
             return
         path = os.path.join(self.media_root, *relative.split("/"))
         root = self.media_root.rstrip(os.sep) + os.sep
-        if not self.path_is_child_of(path, root) or not os.path.isfile(path):
+        if not self.path_is_child_of(path, root):
             return
-        self.add_file_to_dictionary(url, path)
+        if not os.path.isfile(path):
+            restore = getattr(storages["default"], "restore_to_disk", None)
+            if restore is None or not restore(relative) or not os.path.isfile(path):
+                return
+        if not self.autorefresh:  # autorefresh finds files on disk by itself
+            self.add_file_to_dictionary(url, path)

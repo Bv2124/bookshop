@@ -223,6 +223,8 @@ class ObjectStorageSettingsTests(SimpleTestCase):
         "AWS_S3_CUSTOM_DOMAIN": "cdn.example.com", "AWS_ACCESS_KEY_ID": "k",
         "AWS_SECRET_ACCESS_KEY": "s", "AWS_S3_REGION_NAME": "auto",
     }
+    # Production mode refuses to load without a real secret key.
+    PROD = {"DJANGO_DEBUG": "False", "DJANGO_SECRET_KEY": "test-only-" + "x" * 50}
 
     def load(self, **env):
         import bookshop.settings as conf
@@ -237,10 +239,25 @@ class ObjectStorageSettingsTests(SimpleTestCase):
         return snapshot
 
     def test_off_by_default(self):
-        snap = self.load(AWS_STORAGE_BUCKET_NAME="")
+        snap = self.load(AWS_STORAGE_BUCKET_NAME="", DJANGO_DEBUG="True", DJANGO_MEDIA_IN_DB="")
         self.assertFalse(snap.ON)
         self.assertIsNone(snap.PROTECTED)
         self.assertIn("FileSystemStorage", snap.STORAGES["default"]["BACKEND"])
+
+    def test_production_without_bucket_keeps_public_media_in_database(self):
+        env = dict(AWS_STORAGE_BUCKET_NAME="", **self.PROD)
+        with mock.patch.dict(os.environ):
+            os.environ.pop("DJANGO_MEDIA_IN_DB", None)
+            snap = self.load(**env)
+        self.assertEqual(
+            snap.STORAGES["default"]["BACKEND"], "store.db_storage.DatabaseBackedStorage"
+        )
+        snap = self.load(**env, DJANGO_MEDIA_IN_DB="False")
+        self.assertIn("FileSystemStorage", snap.STORAGES["default"]["BACKEND"])
+
+    def test_bucket_wins_over_database_media(self):
+        snap = self.load(**self.ENV, **self.PROD, DJANGO_MEDIA_IN_DB="True")
+        self.assertEqual(snap.STORAGES["default"]["BACKEND"], "storages.backends.s3.S3Storage")
 
     def test_bucket_switches_public_and_protected_storage(self):
         snap = self.load(**self.ENV)
@@ -312,6 +329,15 @@ class ConfigAuditTests(SimpleTestCase):
         )
         for needle in ("DJANGO_EMAIL_HOST_USER", "Razorpay", "DJANGO_REDIS_URL", "AWS_STORAGE_BUCKET_NAME"):
             self.assertIn(needle, text)
+
+    def test_database_media_warns_only_about_book_files(self):
+        text = "\n".join(
+            config_checks.production_warnings(
+                fake_conf(USE_OBJECT_STORAGE=False, MEDIA_IN_DATABASE=True)
+            )
+        )
+        self.assertIn("PDFs, audio and video", text)
+        self.assertIn("kept in the database", text)
 
     def test_console_mail_backend_is_reported(self):
         out = config_checks.production_warnings(

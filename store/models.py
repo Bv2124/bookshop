@@ -1227,3 +1227,22 @@ def profile_for(user) -> "UserProfile":
     """The user's profile, created on first use."""
     profile, _ = UserProfile.objects.get_or_create(user=user)
     return profile
+
+
+class StoredMediaFile(models.Model):
+    """A durable copy of one PUBLIC media file (cover, thumbnail, collection image,
+    publisher logo), keyed by its storage name, e.g. "covers/dune.jpg".
+
+    Written by ``store.db_storage.DatabaseBackedStorage``. Render's free disk is
+    wiped on every deploy and when the instance sleeps, but Postgres is not, so the
+    disk becomes a cache that refills itself from these rows. Paid PDFs, audio and
+    video never come here (they use the protected storage).
+    """
+
+    name = models.CharField(max_length=255, unique=True)
+    data = models.BinaryField()
+    size = models.PositiveIntegerField()
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"{self.name} ({self.size} bytes)"

@@ -401,6 +401,19 @@ if USE_OBJECT_STORAGE:
         else:
             MEDIA_URL = f"https://{AWS_STORAGE_BUCKET_NAME}.s3.amazonaws.com/"
 
+# --- Public media kept in the database (no bucket needed) -------------------
+# Without object storage, covers live on local disk, which Render's free tier
+# wipes on every deploy and whenever the instance sleeps. With this on, every
+# public media file is ALSO saved in the database (store.StoredMediaFile) and
+# written back to disk whenever it is missing (store/db_storage.py). Defaults to
+# on in production when no bucket is configured; set DJANGO_MEDIA_IN_DB=False to
+# opt out, or True to try it locally. Protected PDFs/audio/video are unaffected.
+MEDIA_IN_DATABASE = (
+    _env_bool("DJANGO_MEDIA_IN_DB", not DEBUG) and not USE_OBJECT_STORAGE
+)
+if MEDIA_IN_DATABASE:
+    STORAGES["default"] = {"BACKEND": "store.db_storage.DatabaseBackedStorage"}
+
 # Public covers are served by WhiteNoise in production (see
 # bookshop/whitenoise.py) rather than Django's static.serve view, which the docs
 # describe as unsuitable for production — audit L1. Covers keep their filenames

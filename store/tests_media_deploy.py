@@ -15,6 +15,13 @@ from bookshop.whitenoise import MediaWhiteNoiseMiddleware, media_mount_prefix
 from store.management.commands.seed_covers import file_missing
 from store.models import Author, Book
 
+# These tests describe plain local-disk storage (a wipe loses the files). The
+# database-backed storage, which survives a wipe, is covered in tests_db_media.py.
+DISK_ONLY_STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedStaticFilesStorage"},
+}
+
 
 def _png_bytes():
     buf = io.BytesIO()
@@ -40,6 +47,7 @@ class _TempMedia:
         os.makedirs(self.media)
 
 
+@override_settings(STORAGES=DISK_ONLY_STORAGES)
 class DeployWipesDiskTests(_TempMedia, TestCase):
     def setUp(self):
         super().setUp()
@@ -112,6 +120,7 @@ class MediaMountPrefixTests(TestCase):
         self.assertIsNone(media_mount_prefix("", FileSystemStorage(location=tempfile.gettempdir())))
 
 
+@override_settings(STORAGES=DISK_ONLY_STORAGES)
 class ProductionMediaServingTests(_TempMedia, TestCase):
     def _middleware(self):
         return MediaWhiteNoiseMiddleware(lambda request: HttpResponse("fell through", status=404))

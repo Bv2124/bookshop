@@ -5,13 +5,10 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth";
 import { useTheme, type ThemePref } from "@/lib/theme";
-import dynamic from "next/dynamic";
-
-// The news crawl sits under the bar and isn't needed for first paint: its own chunk,
-// with a placeholder of the same height so nothing jumps when it arrives.
-const NewsTicker = dynamic(() => import("./NewsTicker"), {
-  loading: () => <div aria-hidden className="h-7 border-t border-red-700 bg-zinc-950" />,
-});
+// The news crawl is a few lines of static markup, so it is imported directly. It used
+// to be a next/dynamic chunk, but on the prerendered home page that lazy boundary
+// resolved differently on the server and in the browser (React hydration error #418).
+import NewsTicker from "./NewsTicker";
 import SideDrawer, { type DrawerSection } from "./SideDrawer";
 
 /**

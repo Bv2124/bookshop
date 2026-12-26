@@ -51,7 +51,14 @@ def production_warnings(conf=settings) -> list[str]:
             "memory, so with several workers they are weaker than configured."
         )
 
-    if not getattr(conf, "USE_OBJECT_STORAGE", False):
+    if getattr(conf, "MEDIA_IN_DATABASE", False):
+        out.append(
+            "PDFs, audio and video are stored on the local disk (no "
+            "AWS_STORAGE_BUCKET_NAME). Covers and other public images are kept in the "
+            "database, but on an ephemeral host (e.g. Render free) uploaded book files "
+            "are lost on every deploy."
+        )
+    elif not getattr(conf, "USE_OBJECT_STORAGE", False):
         out.append(
             "Media is stored on the local disk (no AWS_STORAGE_BUCKET_NAME). On an "
             "ephemeral host (e.g. Render free) uploaded covers, PDFs, audio and video "
