@@ -158,9 +158,17 @@ public site.) To take **real** payments:
 
 ## 7. Object storage (durable uploads) — optional
 
-Render's free disk is wiped on every deploy. To keep covers, PDFs, audio and video, point the app
-at any S3-compatible bucket (AWS S3, Cloudflare R2, …). With `AWS_STORAGE_BUCKET_NAME` unset,
-everything stays on local disk exactly as before.
+Render's free disk is wiped on every deploy and whenever the free instance sleeps. To keep
+covers, PDFs, audio and video, point the app at any S3-compatible bucket (AWS S3, Cloudflare R2,
+…). With `AWS_STORAGE_BUCKET_NAME` unset, files stay on local disk, with one exception below.
+
+**Covers without a bucket.** When `DEBUG` is off and no bucket is set, public images (covers,
+thumbnails, collection images, publisher logos) are also saved in the database
+(`store.StoredMediaFile`) and written back to disk whenever the disk copy is missing, so they
+survive deploys and restarts with no extra service. Set `DJANGO_MEDIA_IN_DB=False` to turn this
+off. To copy files that are already on disk into the database, run
+`python manage.py media_to_db` once. Images take database space (Neon's free tier is 0.5 GB), and
+PDFs, audio and video still need a bucket to be durable.
 
 | Key | Meaning |
 | --- | --- |
@@ -212,10 +220,10 @@ logger — the countable record of opens/downloads.
 
 - **Cold starts:** the Render free service sleeps after ~15 min idle; the first request then
   takes ~30–60s to wake. (Fine for a demo; a paid instance or a keep-alive ping avoids it.)
-- **Ephemeral media:** files uploaded through the admin **after** deploy live on a disk that
-  resets on the next deploy. The demo catalogue is safe because `build.sh` regenerates it every
-  deploy; the **database** (users, purchases, payments) is persistent on Neon. For durable
-  uploads, turn on object storage (S3 / Cloudflare R2) — see section 7.
+- **Ephemeral media:** PDFs, audio and video uploaded through the admin live on a disk that
+  resets on every deploy and restart. Covers and other public images are kept in the database
+  and survive (section 7); the **database** (users, purchases, payments) is persistent on Neon.
+  For durable book files, turn on object storage (S3 / Cloudflare R2) — see section 7.
 - **Streaming through the proxy:** small demo PDFs/audio are fine; heavy audio/video is better
   served directly from the backend or a CDN.
 - This is a **demo-grade** deployment. The audit's Report 03 has the production-scale path
@@ -232,3 +240,13 @@ logger — the countable record of opens/downloads.
 ## Redeploying
 
 Push to GitHub → **Render and Vercel auto-deploy** the affected side.
+
+## Keeping the free backend awake (optional)
+
+Render's free web service sleeps after ~15 minutes without traffic and takes 30-60 s
+to start again. The site copes (reads keep retrying for up to 90 s and a "Waking up
+the server" notice is shown), but visitors still wait. To avoid the wait, the
+`keep-warm` GitHub Action (`.github/workflows/keep-warm.yml`) pings `/healthz/` every
+10 minutes. Turn it on by adding a repository **variable** (Settings -> Secrets and
+variables -> Actions -> Variables): `KEEP_WARM_URL = https://<your-api>.onrender.com/healthz/`.
+One always-on free service uses ~744 of Render's 750 free instance hours a month.

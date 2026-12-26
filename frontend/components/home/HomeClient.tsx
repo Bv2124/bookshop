@@ -41,7 +41,13 @@ function useShelf(name: ShelfName, initial: HomeShelves) {
   const opts = SHELF_QUERIES[name];
   const live = useApiData(paths.books(opts), () => listBooks(opts));
   const data = live.data ?? initial[name];
-  return { data, loading: live.loading && !data };
+  return {
+    data,
+    loading: live.loading && !data,
+    // Only when nothing at all could be loaded (no server copy, no cache).
+    error: data ? null : live.error,
+    reload: live.reload,
+  };
 }
 
 export default function HomeClient({ initial }: { initial: HomeShelves }) {
@@ -221,6 +227,27 @@ export default function HomeClient({ initial }: { initial: HomeShelves }) {
             <ShelfSkeleton />
             <ShelfSkeleton />
           </>
+        ) : newArrivals.error ? (
+          // The server never answered (still asleep, or down). That is not "empty".
+          <div className="rounded-2xl border border-zinc-200 bg-white p-12 text-center shadow-sm dark:border-white/10 dark:bg-white/5">
+            <p className="text-lg text-zinc-700 dark:text-zinc-300">We couldn&apos;t load the books just now.</p>
+            <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
+              The server may still be starting up. Give it a moment and try again.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                newArrivals.reload();
+                topRatedQ.reload();
+                audio.reload();
+                video.reload();
+                pdf.reload();
+              }}
+              className="mt-5 inline-block rounded-full bg-zinc-900 px-5 py-2.5 font-semibold text-white dark:bg-white dark:text-zinc-900"
+            >
+              Try again
+            </button>
+          </div>
         ) : newBooks.length === 0 ? (
           <div className="rounded-2xl border border-zinc-200 bg-white p-12 text-center shadow-sm dark:border-white/10 dark:bg-white/5">
             <p className="text-lg text-zinc-700 dark:text-zinc-300">The store is empty right now.</p>

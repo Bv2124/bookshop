@@ -1,0 +1,32 @@
+# Keeps the free Render backend awake so visitors never wait for a cold start.
+#
+# Render's free web services sleep after ~15 minutes without traffic and take
+# 30-60 s to start again; the home page shelves wait for that. Pinging the cheap
+# /healthz/ endpoint every 10 minutes keeps it running. One always-on free service
+# uses ~744 of the 750 free instance hours a month, so keep it to ONE service.
+#
+# Off until you set a repository variable (Settings -> Secrets and variables ->
+# Actions -> Variables): KEEP_WARM_URL = https://<your-api>.onrender.com/healthz/
+# GitHub may delay scheduled runs by a few minutes and pauses them in repositories
+# with no activity for 60 days.
+name: keep-warm
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    if: ${{ vars.KEEP_WARM_URL != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ping the backend health check
+        env:
+          URL: ${{ vars.KEEP_WARM_URL }}
+        run: |
+          # Up to 90 s: a sleeping instance answers once it has started.
+          curl --fail --silent --show-error --max-time 90 --retry 2 --retry-delay 5 "$URL"

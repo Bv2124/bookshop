@@ -7,6 +7,7 @@ import { AuthProvider } from "@/lib/auth";
 import { ThemeProvider } from "@/lib/theme";
 import SplashScreen from "@/components/SplashScreen";
 import OfflineBanner from "@/components/OfflineBanner";
+import ServerWakeNotice from "@/components/ServerWakeNotice";
 import ClientBoot from "@/components/ClientBoot";
 
 import { SITE_URL as SITE } from "@/lib/site";
@@ -71,6 +72,7 @@ export default function RootLayout({
             </a>
             <SplashScreen />
             <Navbar />
+            <ServerWakeNotice />
             <OfflineBanner />
             <ClientBoot />
             {/* Full-bleed by default; content pages wrap themselves in <Container>. */}

@@ -45,6 +45,7 @@ import type {
 import { safeStorage } from "./storage";
 import { bypassHttpCache, cacheKey, clearAll, invalidate, shouldBypassHttpCache } from "./cache";
 import { enqueueWrite } from "./outbox";
+import { markServerAnswered, markServerSlow } from "./serverWake";
 import type { SendResult } from "./outbox";
 import type { OfflineManifest, OutboxItem, OutboxKind } from "./offlineLogic";
 
@@ -129,8 +130,16 @@ const NETWORK_ERROR =
 
 // Render's free tier answers 502/503/504 while a sleeping service cold-starts.
 const RETRY_STATUSES = new Set([502, 503, 504]);
+// A plain network error (no route, connection refused) gets two quick retries.
 const RETRY_DELAYS_MS = [400, 1200];
 const GET_TIMEOUT_MS = 15_000;
+// A timeout or a 502/503/504 from the proxy is what a SLEEPING backend looks like:
+// Render's free tier takes 30-60 s to start. Reads keep retrying with backoff for up
+// to this long, so a cold start shows a "waking up" notice, not an error.
+const WAKE_BUDGET_MS = 90_000;
+const WAKE_DELAYS_MS = [1_000, 2_000, 4_000, 6_000];
+// A read still unanswered after this long is reported as "server waking".
+const SLOW_AFTER_MS = 5_000;
 // Mutations get longer (a payment verify may hit a cold server) and are never
 // retried. File uploads (FormData) have no timeout: their duration is the file's.
 const MUTATION_TIMEOUT_MS = 30_000;
@@ -188,21 +197,45 @@ async function transport<T>(path: string, init: RequestInit | undefined, method:
   if (sessionReplaced) return new Promise<T>(() => {}); // the page is reloading
   const token = getToken();
   // Only idempotent reads are retried; a repeated POST could double-charge.
-  const attempts = method === "GET" ? RETRY_DELAYS_MS.length + 1 : 1;
+  const isGet = method === "GET";
+  const started = Date.now();
+  const slowTimer = isGet ? setTimeout(markServerSlow, SLOW_AFTER_MS) : undefined;
   let result: { res: Response; text: string } | undefined;
-  for (let attempt = 0; attempt < attempts; attempt++) {
-    if (attempt > 0) await sleep(RETRY_DELAYS_MS[attempt - 1]);
-    const last = attempt === attempts - 1;
-    try {
-      result = await roundTrip(path, init, method, token);
-    } catch (err) {
+  let quickRetries = 0;
+  let wakeRetries = 0;
+  try {
+    for (;;) {
+      let failure: ApiError | null = null;
+      try {
+        result = await roundTrip(path, init, method, token);
+      } catch (err) {
+        failure = err as ApiError;
+      }
+      const asleep =
+        (failure !== null && failure.message === TIMEOUT_ERROR) ||
+        (result !== undefined && failure === null && RETRY_STATUSES.has(result.res.status));
+      if (failure === null && !asleep) break; // a real answer
       // Retrying cannot help while the browser reports no connection at all.
-      if (last || isOffline()) throw err;
-      continue;
+      if (!isGet || isOffline()) {
+        if (failure) throw failure;
+        break;
+      }
+      if (asleep && Date.now() - started < WAKE_BUDGET_MS) {
+        markServerSlow();
+        await sleep(WAKE_DELAYS_MS[Math.min(wakeRetries++, WAKE_DELAYS_MS.length - 1)]);
+        continue;
+      }
+      if (!asleep && quickRetries < RETRY_DELAYS_MS.length) {
+        await sleep(RETRY_DELAYS_MS[quickRetries++]);
+        continue;
+      }
+      if (failure) throw failure;
+      break; // out of budget: surface the 5xx below
     }
-    if (RETRY_STATUSES.has(result.res.status) && !last) continue;
-    break;
+  } finally {
+    if (slowTimer) clearTimeout(slowTimer);
   }
+  if (result && !RETRY_STATUSES.has(result.res.status)) markServerAnswered();
   const { res, text } = result!;
 
   if (res.status === 401) {
