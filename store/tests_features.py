@@ -361,6 +361,13 @@ class WishlistTests(FeatureBase):
 # ===========================================================================
 
 class SampleTests(FeatureBase):
+    def test_sample_range_starts_where_asked_and_stays_full_length(self):
+        self.assertEqual(list(samples.sample_range(1, 3, 10)), [0, 1, 2])
+        self.assertEqual(list(samples.sample_range(4, 3, 10)), [3, 4, 5])
+        self.assertEqual(list(samples.sample_range(99, 3, 10)), [7, 8, 9])
+        self.assertEqual(list(samples.sample_range(5, 50, 4)), [1, 2, 3])
+        self.assertEqual(list(samples.sample_range(2, 0, 10)), [])
+
     def sample_book(self, pages=8, sample_pages=3, **kw):
         book = self.make_book(f"Sampled {pages}/{sample_pages}", sample_pages=sample_pages, **kw)
         book.pdf_file.save("s.pdf", ContentFile(pdf_bytes(pages)), save=True)
@@ -1099,7 +1106,7 @@ class EventTests(FeatureBase):
     def test_every_allowlisted_name_is_accepted(self):
         for name in analytics.ALLOWED_EVENTS:
             self.post({"name": name})
-        self.assertEqual(AnalyticsEvent.objects.count(), 16)
+        self.assertEqual(AnalyticsEvent.objects.count(), len(analytics.ALLOWED_EVENTS))
 
     def test_props_are_capped_and_cleaned(self):
         props = {f"k{i}": "x" * 500 for i in range(40)}
