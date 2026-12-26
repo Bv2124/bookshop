@@ -43,4 +43,20 @@ describe("swapSource", () => {
     const el = fakeMedia("/a?ticket=same", false);
     expect(swapSource(el as unknown as HTMLMediaElement, "/a?ticket=same")).toBe(false);
   });
+
+  it("reloads the same URL once when the stream broke off, then gives up", () => {
+    const el = Object.assign(fakeMedia("/a?ticket=same", false), { error: { code: 3 } });
+    const media = el as unknown as HTMLMediaElement;
+    expect(swapSource(media, "/a?ticket=same")).toBe(true);
+    load(el);
+    expect(el.currentTime).toBe(421);
+    expect(swapSource(media, "/a?ticket=same")).toBe(false);
+    el.currentTime = 500; // played on, then the stream broke off again
+    expect(swapSource(media, "/a?ticket=same")).toBe(true);
+  });
+
+  it("does not reload the same URL for an unsupported file", () => {
+    const el = Object.assign(fakeMedia("/a?ticket=same", false), { error: { code: 4 } });
+    expect(swapSource(el as unknown as HTMLMediaElement, "/a?ticket=same")).toBe(false);
+  });
 });

@@ -97,7 +97,9 @@ export default function VideoPlayer({ bookId }: { bookId: number }) {
               void renew(e.currentTarget).then((retried) => {
                 if (retried) return;
                 setError(
-                  `Could not load video${code ? ` (media error ${code})` : ""}. Make sure you own this book and a video was uploaded in a web-friendly format (MP4/H.264).`
+                  code === 2 || code === 3
+                    ? `Playback was interrupted (media error ${code}). Reload the page to continue.`
+                    : `Could not load video${code ? ` (media error ${code})` : ""}. Make sure you own this book and a video was uploaded in a web-friendly format (MP4/H.264).`
                 );
               });
             }}

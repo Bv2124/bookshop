@@ -21,6 +21,10 @@ const nextConfig = {
   // Images are plain <img> tags (components/BookCover.tsx), so the optimiser
   // endpoint is unused attack surface.
   images: { unoptimized: true },
+  // The /api rewrite below also carries audio and video. Next drops a proxied
+  // request after 30s by default, and a paused or well-buffered player stops
+  // reading for longer than that, which surfaces as "media error 3".
+  experimental: { proxyTimeout: 60 * 60 * 1000 },
   // Django's DRF router serves URLs WITH a trailing slash (e.g. /api/books/).
   // Don't let Next 308-redirect the slash away before the rewrite runs.
   skipTrailingSlashRedirect: true,
