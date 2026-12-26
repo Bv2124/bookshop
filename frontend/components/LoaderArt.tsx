@@ -3,9 +3,9 @@
 import { useConstrainedNetwork } from "@/lib/network";
 
 /**
- * The artwork inside <PageLoader>: the 200 KB looping Vaasi GIF on a normal
+ * The artwork inside <PageLoader>: the looping transparent Vaasi WebP (~130 KB) on a normal
  * connection, or the still logo + a CSS spinner when data-saver is on or the
- * connection is 2G or slower (the GIF would compete with the page's own data).
+ * connection is 2G or slower (the animation would compete with the page's own data).
  */
 export default function LoaderArt({ label }: { label: string }) {
   const constrained = useConstrainedNetwork();
@@ -33,7 +33,7 @@ export default function LoaderArt({ label }: { label: string }) {
     <>
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
-        src="/vaasi-loading-loop.gif"
+        src="/vaasi-loading-loop.webp"
         alt=""
         width={640}
         height={360}

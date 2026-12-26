@@ -35,10 +35,10 @@ export function Spinner() {
 
 /** Whole-block loading state for BLOCKING work (session check, checkout, submits).
  *  Content that can show cached data or a skeleton should use <Skeleton /> instead.
- *  The animated Vaasi mark (public/vaasi-loading-loop.gif).
- *  The GIF has an opaque white background, so it is blended away: `multiply` drops
- *  the white onto the page colour in light mode; in dark mode it is inverted
- *  (white -> black, logo -> light) and `screen`-blended so black vanishes. It plays
+ *  The animated Vaasi mark (public/vaasi-loading-loop.webp), a transparent WebP.
+ *  In dark mode it is inverted and hue-rotated so the logo turns light. (The
+ *  multiply/screen blend classes date from the old opaque GIF; on transparent
+ *  pixels they have no effect.) It plays
  *  even when the OS asks for reduced motion: that flag is often set by Windows
  *  "Animation effects: off" (power saver, remote desktop) rather than by a person who
  *  needs it, and this is a small, brief loader rather than page-scale movement. Keep

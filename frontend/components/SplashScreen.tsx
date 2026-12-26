@@ -6,7 +6,7 @@ import { useConstrainedNetwork } from "@/lib/network";
 import { safeStorage } from "@/lib/storage";
 
 /**
- * Intro splash: plays public/vaasi-initial-load.gif (a ~3s logo draw-on) ONCE per
+ * Intro splash: plays public/vaasi-initial-load.webp (a ~3s logo draw-on) ONCE per
  * device — the first ever visit. Every later visit skips it entirely, so public
  * pages are never held back by branding.
  *
@@ -19,21 +19,21 @@ import { safeStorage } from "@/lib/storage";
  * straight away, and auth resolves in the background (ProtectedRoute and the
  * navbar handle the "still checking" state themselves).
  *
- * On data-saver or a 2G-class connection the GIF (200 KB+) would compete with the
+ * On data-saver or a 2G-class connection the animation (150 KB) would compete with the
  * app's own data: the intro is skipped, a still logo + spinner show for a moment,
  * and the device is NOT marked as having seen the intro, so it plays later on a
  * good connection.
  */
 
 export const INTRO_SEEN_KEY = "vaasi_intro_seen_v1";
-// The intro GIF is 3.04s long; hold until it has finished drawing.
+// The intro animation is 3.04s long; hold until it has finished drawing.
 export const INTRO_MS = 3100;
 const FADE_MS = 350;
 
 const subscribe = () => () => {};
 
 export default function SplashScreen() {
-  // false on the server and during hydration, true afterwards. The GIF only
+  // false on the server and during hydration, true afterwards. The image only
   // mounts then, so it starts from frame 0 in step with our timer.
   const mounted = useSyncExternalStore(subscribe, () => true, () => false);
   const constrained = useConstrainedNetwork();
@@ -89,7 +89,7 @@ export default function SplashScreen() {
       {mounted && !constrained && (
         // eslint-disable-next-line @next/next/no-img-element
         <img
-          src="/vaasi-initial-load.gif"
+          src="/vaasi-initial-load.webp"
           alt=""
           width={640}
           height={360}

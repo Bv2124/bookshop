@@ -43,9 +43,9 @@ export const viewport: Viewport = {
 
 // Runs before first paint so a dark-theme visitor never sees a light flash, and so
 // a returning visitor skips the intro splash entirely (see SplashScreen: the intro
-// plays once per device, key vaasi_intro_seen_v1). The intro GIF is only preloaded
+// plays once per device, key vaasi_intro_seen_v1). The intro animation is only preloaded
 // on that first visit, and not on data-saver / 2G connections.
-const NO_FLASH = `(function(){try{var t=localStorage.getItem('vaasi_theme')||'system';var d=t==='dark'||(t==='system'&&window.matchMedia('(prefers-color-scheme:dark)').matches);if(d)document.documentElement.classList.add('dark');}catch(e){}try{if(localStorage.getItem('vaasi_intro_seen_v1')){document.documentElement.classList.add('splash-seen');}else{var cn=navigator.connection;if(!(cn&&(cn.saveData||cn.effectiveType==='2g'||cn.effectiveType==='slow-2g'))){var l=document.createElement('link');l.rel='preload';l.as='image';l.href='/vaasi-initial-load.gif';document.head.appendChild(l);}}}catch(e){}})();`;
+const NO_FLASH = `(function(){try{var t=localStorage.getItem('vaasi_theme')||'system';var d=t==='dark'||(t==='system'&&window.matchMedia('(prefers-color-scheme:dark)').matches);if(d)document.documentElement.classList.add('dark');}catch(e){}try{if(localStorage.getItem('vaasi_intro_seen_v1')){document.documentElement.classList.add('splash-seen');}else{var cn=navigator.connection;if(!(cn&&(cn.saveData||cn.effectiveType==='2g'||cn.effectiveType==='slow-2g'))){var l=document.createElement('link');l.rel='preload';l.as='image';l.href='/vaasi-initial-load.webp';document.head.appendChild(l);}}}catch(e){}})();`;
 
 // Optional dedicated origin for media streams (lib/api.ts mediaUrlWithTicket).
 const MEDIA_ORIGIN = process.env.NEXT_PUBLIC_MEDIA_ORIGIN;

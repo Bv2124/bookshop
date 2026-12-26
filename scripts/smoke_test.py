@@ -354,7 +354,7 @@ def run_web(web: str, book) -> None:
     R.check("sitemap.xml", s == 200 and b"<urlset" in body, str(s))
     s, _, body = http("GET", web + "/robots.txt")
     R.check("robots.txt", s == 200 and b"Sitemap" in body, str(s))
-    for asset in ["/icon_transparent.webp", "/vaasi-initial-load.gif", "/vaasi-loading-loop.gif"]:
+    for asset in ["/icon_transparent.webp", "/vaasi-initial-load.webp", "/vaasi-loading-loop.webp"]:
         s, hh, body = http("GET", web + asset)
         R.check(f"static asset {asset}", s == 200 and len(body) > 1000, str(s))
         R.check(f"asset is cacheable {asset}", "max-age" in (hh.get("Cache-Control") or ""), hh.get("Cache-Control") or "")
