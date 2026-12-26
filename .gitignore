@@ -30,3 +30,11 @@ Thumbs.db
 # Demo seeder downloads and database backups
 showcase_downloads/
 db.backup-*.sqlite3
+
+# Local showcase demo kit: not used by build.sh, render.yaml or CI. It holds demo
+# passwords and seeds non-commercial media, so it stays on this machine.
+/seed_showcase.py
+/SHOWCASE_SEED_PROMPT.md
+/SHOWCASE_WALKTHROUGH.md
+/showcase_sources.zip
+/e2e/
