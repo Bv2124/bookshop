@@ -8,7 +8,7 @@ Two complementary buckets guard login (SEC-4):
 * :class:`LoginUsernameThrottle` is keyed by the *target username*, so rotating
   IPs (real or spoofed) doesn't buy an attacker more guesses at one account.
 """
-from rest_framework.throttling import AnonRateThrottle, SimpleRateThrottle
+from rest_framework.throttling import AnonRateThrottle, SimpleRateThrottle, UserRateThrottle
 
 
 class AuthRateThrottle(AnonRateThrottle):
@@ -84,3 +84,25 @@ class MediaStreamThrottle(_PerUserMediaThrottle):
     many small Range requests. DEFAULT_THROTTLE_RATES['media_stream']."""
 
     scope = "media_stream"
+
+
+class SiteAnonRateThrottle(AnonRateThrottle):
+    """The project-wide visitor limit (DEFAULT_THROTTLE_RATES['anon']).
+
+    Server-side renders from the Next.js frontend carry the shared SSR secret and
+    are one machine fetching for many visitors: they are limited by the site-wide
+    middleware's own "ssr" bucket instead (store/ratelimit.py), not here."""
+
+    def allow_request(self, request, view):
+        from .ratelimit import is_trusted_ssr
+
+        return True if is_trusted_ssr(request) else super().allow_request(request, view)
+
+
+class SiteUserRateThrottle(UserRateThrottle):
+    """The project-wide signed-in limit (DEFAULT_THROTTLE_RATES['user'])."""
+
+    def allow_request(self, request, view):
+        from .ratelimit import is_trusted_ssr
+
+        return True if is_trusted_ssr(request) else super().allow_request(request, view)

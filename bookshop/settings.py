@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/6.0/ref/settings/
 """
 
 import os
+import sys
 from pathlib import Path
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -103,8 +104,8 @@ REST_FRAMEWORK = {
     # where a view opts in via ``throttle_scope`` (auth, payments). All rates are
     # env-overridable so ops can tune them without a code change.
     "DEFAULT_THROTTLE_CLASSES": [
-        "rest_framework.throttling.AnonRateThrottle",
-        "rest_framework.throttling.UserRateThrottle",
+        "store.throttles.SiteAnonRateThrottle",
+        "store.throttles.SiteUserRateThrottle",
     ],
     "DEFAULT_THROTTLE_RATES": {
         "anon": os.environ.get("DJANGO_THROTTLE_ANON", "60/min"),
@@ -142,6 +143,21 @@ REST_FRAMEWORK = {
     ),
 }
 
+# --- Site-wide rate limit (store/ratelimit.py) -------------------------------
+# A generous per-client flood guard on EVERY request, on top of the DRF limits
+# above. Per minute. Off while Django's own test suite runs (one shared in-memory
+# cache across hundreds of tests would trip it); the rate-limit tests turn it on.
+SITE_RATE_LIMIT = {
+    "ENABLED": _env_bool("DJANGO_RATE_LIMIT", True) and sys.argv[1:2] != ["test"],
+    "CLIENT": os.environ.get("DJANGO_RATE_LIMIT_CLIENT", "600/min"),
+    "SSR": os.environ.get("DJANGO_RATE_LIMIT_SSR", "6000/min"),
+    "WEBHOOK": os.environ.get("DJANGO_RATE_LIMIT_WEBHOOK", "600/min"),
+    "WEBHOOK_PREFIX": "/api/payments/webhook/",
+}
+# Shared secret the Next.js server sends as X-SSR-Key on its server-side API
+# calls (set the SAME value as API_SSR_SECRET on Vercel). Unset = no SSR bucket.
+SSR_SHARED_SECRET = os.environ.get("DJANGO_SSR_SECRET", "")
+
 # Auth-token lifetime. DRF tokens don't expire by default, so a leaked token is
 # a permanent credential; we reject (and delete) tokens older than this. Login
 # rotates an expired token. Set DJANGO_TOKEN_TTL_DAYS=0 to disable expiry.
@@ -175,6 +191,9 @@ LOG_FORWARDED_FOR = _env_bool("DJANGO_LOG_FORWARDED_FOR", False)
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
     'store.middleware.ForwardedForDiagnosticMiddleware',
+    # Per-client budget for EVERY request - API, cover images, admin, static,
+    # health checks - before anything else does work (store/ratelimit.py).
+    'store.ratelimit.RateLimitMiddleware',
     # Compress JSON/CSV API bodies (never the streamed media - see the module doc).
     'store.middleware.JSONGZipMiddleware',
     # WhiteNoise serves the collected static files (Django admin CSS/JS, etc.)

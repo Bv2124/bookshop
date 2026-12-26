@@ -74,6 +74,13 @@ services:
       - key: AWS_PROTECTED_BUCKET_NAME
         sync: false                  # optional private bucket; else a protected/ prefix
       # One reverse proxy (Render) sits in front, so IP throttles read the right hop.
+      # Server-side renders from the Next.js frontend send this as X-SSR-Key so they
+      # get their own rate-limit bucket. Set the SAME value as API_SSR_SECRET on Vercel.
+      - key: DJANGO_SSR_SECRET
+        generateValue: true
+      # Site-wide per-client limit on EVERY request (store/ratelimit.py). Per minute.
+      - key: DJANGO_RATE_LIMIT_CLIENT
+        value: "600/min"
       - key: DJANGO_NUM_PROXIES
         value: "1"
       # --- Payments ---------------------------------------------------------

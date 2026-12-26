@@ -26,6 +26,16 @@ export function publicMediaUrl(
   return url;
 }
 
+/** Headers for server-to-server calls. API_SSR_SECRET (server-only, never sent to
+ *  the browser) must equal DJANGO_SSR_SECRET on the backend: it tells Django this
+ *  is the frontend rendering a page for some visitor, so it is rate-limited as the
+ *  site renderer rather than as one very busy anonymous IP. */
+export function ssrHeaders(env: Record<string, string | undefined> = process.env): Record<string, string> {
+  const headers: Record<string, string> = { Accept: "application/json" };
+  if (env.API_SSR_SECRET) headers["X-SSR-Key"] = env.API_SSR_SECRET;
+  return headers;
+}
+
 export type ServerResult<T> =
   | { ok: true; data: T }
   | { ok: false; status: number }; // 0 = API unreachable / timed out
@@ -40,7 +50,7 @@ export async function serverGet<T>(path: string, revalidate = 60): Promise<Serve
   const url = `${apiOrigin()}/api${path.startsWith("/") ? path : `/${path}`}`;
   try {
     const res = await fetch(url, {
-      headers: { Accept: "application/json" },
+      headers: ssrHeaders(),
       next: { revalidate },
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
