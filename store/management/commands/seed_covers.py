@@ -5,7 +5,8 @@ upgrade every cover to the generated "Duskbind" look. Deterministic and
 idempotent — re-running produces identical output.
 
 Examples:
-    python manage.py seed_covers                 # only books with NO cover
+    python manage.py seed_covers                 # books with no cover OR whose cover
+                                                   # file is missing (wiped disk)
     python manage.py seed_covers --force         # regenerate ALL book covers
     python manage.py seed_covers --book 3         # just one book
     python manage.py seed_covers --force --collections   # + collection images
@@ -19,6 +20,20 @@ from django.core.management.base import BaseCommand
 
 from store import covers
 from store.models import Book, Collection
+
+
+def file_missing(field) -> bool:
+    """True when an image field is empty or its file is gone from storage.
+
+    On Render's free tier the disk is wiped on every deploy while Postgres keeps
+    the file names, so "has a cover" in the DB does not mean the file exists.
+    """
+    if not field:
+        return True
+    try:
+        return not field.storage.exists(field.name)
+    except Exception:  # noqa: BLE001 - an unreachable store counts as missing
+        return True
 
 
 class Command(BaseCommand):
@@ -46,9 +61,10 @@ class Command(BaseCommand):
         qs = Book.objects.select_related("author").all()
         if opts.get("book"):
             qs = qs.filter(pk=opts["book"])
-        # Default behaviour is safe: only fill missing unless --force is given.
+        # Default behaviour is safe: only fill missing covers (no row, or a row whose
+        # file is gone) unless --force is given. Real covers that exist are kept.
         if not force:
-            qs = qs.filter(cover_image="")
+            qs = [b for b in qs if file_missing(b.cover_image)]
 
         ext = "jpg" if fmt in ("jpeg", "jpg") else fmt
         made = fetched = 0
@@ -76,7 +92,7 @@ class Command(BaseCommand):
         if opts["collections"]:
             cmade = 0
             for col in Collection.objects.all():
-                if force or not col.cover_image:
+                if force or file_missing(col.cover_image):
                     if col.cover_image:
                         col.cover_image.delete(save=False)
                     col.cover_image.save(
@@ -85,7 +101,7 @@ class Command(BaseCommand):
                         save=True,
                     )
                     cmade += 1
-                if force or not col.promo_image:
+                if force or file_missing(col.promo_image):
                     if col.promo_image:
                         col.promo_image.delete(save=False)
                     col.promo_image.save(

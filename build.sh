@@ -3,8 +3,9 @@
 # cover thumbnails and - ONLY when SEED_DEMO=1 - seeds a demo catalogue so the
 # store isn't empty on first boot. Idempotent.
 #
-#   SEED_DEMO=1   (default in render.yaml) seed demo books/covers/collections.
-#   SEED_DEMO=0   (or unset) real content only: migrate + collectstatic + thumbs.
+#   SEED_DEMO=1   (default in render.yaml) seed demo books, PDFs/audio, collections.
+#   SEED_DEMO=0   (or unset) real content only.
+# Either way, cover images and thumbnails whose files are missing are rebuilt.
 #                 Flip it to 0 once your real catalogue is live.
 #
 # With the default free-tier setup media lives on the EPHEMERAL disk, so demo
@@ -26,16 +27,17 @@ if [ "${SEED_DEMO:-0}" = "1" ]; then
   python manage.py shell -c "exec(open('seed_extras.py').read())"
   python manage.py shell -c "exec(open('make_demo_media.py').read())"   # valid PDF/audio
   python manage.py shell -c "exec(open('seed_collections.py').read())"
-  python manage.py seed_covers --force --collections                    # covers + banners
-  # --force is REQUIRED on the free tier: the DB (Postgres) is persistent and
-  # remembers each cover's filename, but the media disk is EPHEMERAL and wiped on
-  # every deploy. Without --force, seed_covers skips books that already have a
-  # cover row and the fresh disk stays empty -> broken images.
 else
-  echo "SEED_DEMO is not 1: skipping demo seed scripts and cover regeneration"
+  echo "SEED_DEMO is not 1: skipping demo seed scripts"
 fi
 
-# Always: build any missing cover thumbnails (cheap no-op when none are missing).
+# Always: restore cover images whose FILES are missing. Render's free disk is wiped
+# on every deploy while Postgres keeps each cover's file name, so without this every
+# cover (and thumbnail) 404s after a deploy. Covers that still exist are untouched;
+# with object storage (AWS_STORAGE_BUCKET_NAME) nothing is missing and this is a no-op.
+python manage.py seed_covers --collections
+
+# Always: rebuild thumbnails whose files are missing (after the covers above).
 python manage.py backfill_cover_thumbs
 
 # Create/refresh the admin user (only if DJANGO_SUPERUSER_PASSWORD is set).

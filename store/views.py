@@ -770,6 +770,8 @@ _TRUTHY = {"1", "true"}
 
 class BookViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
     permission_classes = [IsAdminOrReadOnly]
+    # Honour ?page_size= (home shelves ask for 10 covers, not the default 20).
+    pagination_class = StandardPagination
     filter_backends = [filters.SearchFilter, filters.OrderingFilter]
     search_fields = ["title", "author__name"]
     ordering_fields = ["title", "price", "published", "created_at", "id", "avg_rating"]
