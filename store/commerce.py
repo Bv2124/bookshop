@@ -25,7 +25,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
-from . import emails, payments, promos, publishing
+from . import emails, payments, pricing, promos, publishing
 from .access import user_can_read
 from .models import (
     CollectionPurchase,
@@ -250,9 +250,17 @@ def start_collection_checkout(user, collection, promo_code=None) -> Payment:
         user=user, collection=collection
     ).exists():
         raise CheckoutError("You already own this collection.", "owned")
-    price = Decimal(collection.price)
-    if price <= 0:
+    if Decimal(collection.price) <= 0:
         raise CheckoutError("This collection isn't sold as a bundle.", "not_for_sale")
+    # "Complete the collection": books the user already owns come off the bundle
+    # price (store/pricing.py). This server-side quote is the amount charged and
+    # stored on the Payment, which verify/webhook then grant from as-is.
+    quote = pricing.collection_quote(user, collection)
+    if quote.owns_all:
+        raise CheckoutError(
+            "You already own every book in this collection.", "owned_all_books"
+        )
+    price = quote.price
     return _start_paid(
         user,
         kind=Payment.Kind.COLLECTION,

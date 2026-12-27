@@ -12,11 +12,13 @@ import { useMediaSrc } from "@/lib/useMediaSrc";
 import { useMediaProgress } from "@/lib/useMediaProgress";
 import { useMediaSession } from "@/lib/useMediaSession";
 import { addActiveSeconds } from "@/lib/activeTime";
+import { quickChecksEnabled } from "@/lib/quickChecks";
 import { chapterEnd, chapterIndexAt, chaptersIn } from "@/lib/chapters";
 import type { LocatedChapter } from "@/lib/chapters";
 import { clock } from "@/lib/bookProgress";
 import type { Book } from "@/lib/types";
 import BookCover from "../BookCover";
+import { useBottomNoticeShowing } from "../OfflineBanner";
 
 /**
  * The app-wide audiobook engine. One <audio> element lives here, above the pages,
@@ -72,6 +74,8 @@ export interface AudioState {
   duration: number;
   current: number;
   savedPosition: number;
+  /** Two or more position saves failed in a row: show "Not synced, retrying". */
+  notSynced: boolean;
   playing: boolean;
   /** Playback was started for this book in this visit. */
   hasPlayed: boolean;
@@ -118,7 +122,7 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
   const enabled = bookId !== null;
   const id = bookId ?? 0;
 
-  const { mediaRef, duration, progressLoaded, savedPosition, mediaProps } = useMediaProgress<HTMLAudioElement>({
+  const { mediaRef, duration, progressLoaded, savedPosition, syncFails, mediaProps } = useMediaProgress<HTMLAudioElement>({
     bookId: id,
     field: "audio_position",
     enabled,
@@ -298,7 +302,7 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
   function completeChapter(chapter: LocatedChapter | undefined) {
     if (!chapter || bookId === null) return;
     track("chapter_complete", { book: bookId, chapter: chapter.id, format: "listen" });
-    if (book?.has_quiz) setCheckpointChapter(chapter.id);
+    if (book?.has_quiz && quickChecksEnabled()) setCheckpointChapter(chapter.id);
     if (sleep?.kind === "chapter") {
       setSleep(null);
       fadeOutAndPause(mediaRef.current);
@@ -340,6 +344,7 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
     duration,
     current,
     savedPosition,
+    notSynced: syncFails >= 2,
     playing,
     hasPlayed: playedBook !== null && playedBook === bookId,
     finished,
@@ -431,15 +436,23 @@ function playerOnScreen(pathname: string | null, bookId: number): boolean {
 
 function MiniPlayer({ state }: { state: AudioState }) {
   const pathname = usePathname();
+  const noticeShowing = useBottomNoticeShowing();
   const { bookId, book, hasPlayed, playing, current, duration, chapters, chapterIndex } = state;
   if (bookId === null || !book || !hasPlayed || playerOnScreen(pathname, bookId)) return null;
+  // Stay clear of other bottom layers: the book page's sticky buy bar (phones
+  // only, ~72px) and the offline / server-waking notice stack.
+  const onBookPage = /^\/books\/\d+\/?$/.test(pathname ?? "");
+  const lift = [
+    onBookPage ? "bottom-[5.25rem]" : "bottom-2",
+    noticeShowing ? (onBookPage ? "mb-12" : "mb-12 sm:mb-10") : "",
+  ].join(" ");
 
   const pct = duration > 0 ? (current / duration) * 100 : 0;
   const chapter = chapters[chapterIndex];
   const expand = () => track("mini_player", { book: bookId, action: "expand" });
 
   return (
-    <div className="mini-player fixed inset-x-2 bottom-2 z-50 sm:inset-x-auto sm:bottom-4 sm:right-4 sm:w-[26rem]" role="region" aria-label="Now playing">
+    <div className={`mini-player fixed inset-x-2 ${lift} z-50 transition-[bottom,margin] duration-300 sm:inset-x-auto sm:bottom-4 sm:right-4 sm:w-[26rem]`} role="region" aria-label="Now playing">
       <div className="relative overflow-hidden rounded-2xl bg-zinc-900/95 text-white shadow-2xl shadow-black/40 ring-1 ring-white/10 backdrop-blur">
         <div className="flex items-center gap-3 p-2.5 pr-2">
           <Link href={`/listen/${bookId}`} onClick={expand} className="relative shrink-0" aria-label={`Open the player for ${book.title}`}>
@@ -457,6 +470,7 @@ function MiniPlayer({ state }: { state: AudioState }) {
             <p className="truncate text-xs text-white/60">
               {chapter ? chapter.title : book.author_name}
               <span className="tabular-nums"> · {clock(current)}{duration > 0 && ` / ${clock(duration)}`}</span>
+              {state.notSynced && <span className="text-amber-300"> · Not synced, retrying…</span>}
             </p>
           </Link>
           <button onClick={() => state.skip(-BACK)} className="hidden rounded-full p-2 text-white/75 transition hover:bg-white/10 hover:text-white sm:block" aria-label={`Back ${BACK} seconds`}>

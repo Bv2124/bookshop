@@ -328,8 +328,11 @@ class AdminPublisherViewSet(
 
     permission_classes = [permissions.IsAdminUser]
     http_method_names = ["get", "patch", "post", "head", "options"]
-    filter_backends = [filters.SearchFilter]
+    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
     search_fields = ["display_name", "user__username", "user__email"]
+    # ?ordering=display_name|-created_at|-balance_amt … (default: newest first).
+    ordering_fields = ["display_name", "created_at", "balance_amt", "id"]
+    ordering = ["-created_at", "-id"]
 
     def get_queryset(self):
         qs = publishing.annotate_publishers(
@@ -422,13 +425,16 @@ class AdminBookSubmissionViewSet(
 ):
     permission_classes = [permissions.IsAdminUser]
     serializer_class = BookSubmissionSerializer
-    filter_backends = [filters.SearchFilter]
+    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
     search_fields = ["title", "author__name", "publisher__display_name"]
+    # ?ordering=created_at|-updated_at|title … (default: oldest first — a queue).
+    ordering_fields = ["created_at", "updated_at", "title", "id"]
+    ordering = ["created_at", "id"]
 
     def get_queryset(self):
         qs = (
             Book.objects.filter(publisher__isnull=False)
-            .select_related("author", "publisher")
+            .select_related("author", "publisher", "category")
             .order_by("created_at", "id")
         )
         wanted = self.request.query_params.get("status", Book.ReviewStatus.PENDING)
@@ -438,7 +444,7 @@ class AdminBookSubmissionViewSet(
 
     def _one(self, pk):
         return Response(BookSubmissionSerializer(
-            Book.objects.select_related("author", "publisher").get(pk=pk),
+            Book.objects.select_related("author", "publisher", "category").get(pk=pk),
             context={"request": self.request},
         ).data)
 

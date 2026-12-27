@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ApiError, applyAsPublisher, getMyPublisher } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { serverMessage } from "@/lib/errors";
 import type { PublisherProfile } from "@/lib/types";
+import { normaliseUrl } from "@/lib/upload";
 import { PublisherStatusBadge } from "@/components/publisher/StatusBadge";
 import { PageHeader } from "@/components/PageKit";
 import { Alert, btnPrimary, btnSecondary, card, input, label, muted, PageLoader, Spinner } from "@/components/ui";
@@ -21,13 +22,12 @@ export default function PublisherApplyPage() {
   const [displayName, setDisplayName] = useState("");
   const [bio, setBio] = useState("");
   const [website, setWebsite] = useState("");
-  const [method, setMethod] = useState<"upi" | "bank" | "">("upi");
-  const [details, setDetails] = useState("");
   const [accept, setAccept] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
   const [submitted, setSubmitted] = useState(false);
+  const termsRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (status === "approved") {
@@ -44,8 +44,6 @@ export default function PublisherApplyPage() {
         setDisplayName(p.display_name);
         setBio(p.bio);
         setWebsite(p.website);
-        setMethod(p.payout_method || "upi");
-        setDetails(p.payout_details);
       })
       .catch(() => {})
       .finally(() => alive && setLoading(false));
@@ -58,14 +56,24 @@ export default function PublisherApplyPage() {
     e.preventDefault();
     setError(null);
     setFieldErrors({});
+    // The button stays enabled so the reason is explained, not hidden (Feedback).
+    if (!accept) {
+      setFieldErrors({ accept_terms: ["Please tick the box to confirm you have the rights and accept the Publisher terms."] });
+      termsRef.current?.focus();
+      return;
+    }
+    const site = normaliseUrl(website);
+    setWebsite(site);
     setBusy(true);
     try {
+      // Payout details are asked for after approval, in the publisher profile
+      // (Progressive disclosure): nobody shares bank details just to apply.
+      // The payout fields are left out entirely, not sent as "": a rejected
+      // applicant re-applying would otherwise have their saved details wiped.
       await applyAsPublisher({
         display_name: displayName.trim(),
         bio: bio.trim(),
-        website: website.trim(),
-        payout_method: method,
-        payout_details: details.trim(),
+        website: site,
         accept_terms: accept,
       });
       await refreshUser();
@@ -93,10 +101,23 @@ export default function PublisherApplyPage() {
           <PublisherStatusBadge status="pending" />
         </div>
         <p className={`text-sm ${muted}`}>
-          An admin will review your application{existing ? ` for “${existing.display_name}”` : ""}. You&apos;ll get an
-          email as soon as there&apos;s a decision, and the publisher studio unlocks once you&apos;re approved.
+          An admin will review your application{existing ? ` for “${existing.display_name}”` : ""}. You&apos;ll get
+          an email as soon as there&apos;s a decision.
         </p>
-        <Link href="/books" className={btnSecondary}>Back to the store</Link>
+        <div className="rounded-lg border border-zinc-200 p-4 text-sm dark:border-zinc-800">
+          <p className="font-medium text-zinc-900 dark:text-zinc-100">What happens next</p>
+          <ol className={`mt-1 list-decimal space-y-0.5 pl-5 ${muted}`}>
+            <li>We check your details{user && !user.email_verified ? " (verify your email so the decision reaches you)" : ""}.</li>
+            <li>Once approved, the publisher studio unlocks: add your payout details and your first book.</li>
+            <li>Every book is reviewed before it goes live; you earn on each sale.</li>
+          </ol>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {user && !user.email_verified && !user.is_staff && (
+            <Link href="/account" className={btnPrimary}>Verify my email</Link>
+          )}
+          <Link href="/books" className={btnSecondary}>Back to the store</Link>
+        </div>
       </div>
     );
   }
@@ -137,7 +158,7 @@ export default function PublisherApplyPage() {
       <form
         onSubmit={onSubmit}
         style={{ animationDelay: "60ms" }}
-        className={`${card} anim-fade-up space-y-4 p-6 transition-shadow duration-300 hover:shadow-md`}
+        className={`${card} anim-fade-up space-y-4 p-6`}
       >
         <div>
           <label className={label} htmlFor="pub-name">Publisher / imprint name *</label>
@@ -154,41 +175,33 @@ export default function PublisherApplyPage() {
         </div>
         <div>
           <label className={label} htmlFor="pub-web">Website</label>
-          <input id="pub-web" type="url" className={input} value={website} placeholder="https://"
-            onChange={(e) => setWebsite(e.target.value)} />
+          <input id="pub-web" type="text" inputMode="url" autoCapitalize="none" className={input} value={website}
+            placeholder="example.com" onChange={(e) => setWebsite(e.target.value)}
+            onBlur={() => setWebsite(normaliseUrl(website))} />
           {fe("website")}
         </div>
-        <fieldset className="space-y-3 rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
-          <legend className="px-1 text-sm font-semibold text-zinc-700 dark:text-zinc-300">How should we pay you?</legend>
-          <div>
-            <label className={label} htmlFor="pub-method">Payout method *</label>
-            <select id="pub-method" className={input} value={method}
-              onChange={(e) => setMethod(e.target.value as "upi" | "bank")}>
-              <option value="upi">UPI</option>
-              <option value="bank">Bank transfer</option>
-            </select>
-            {fe("payout_method")}
-          </div>
-          <div>
-            <label className={label} htmlFor="pub-details">
-              {method === "bank" ? "Account holder, account number and IFSC *" : "UPI ID *"}
-            </label>
-            <textarea id="pub-details" className={`${input} min-h-20`} value={details} required
-              placeholder={method === "bank" ? "Name, A/C number, IFSC" : "yourname@bank"}
-              onChange={(e) => setDetails(e.target.value)} />
-            <p className={`mt-1 text-xs ${muted}`}>Only the admin who records your payouts can see this.</p>
-            {fe("payout_details")}
-          </div>
-        </fieldset>
+        <p className={`text-xs ${muted}`}>
+          No bank details needed to apply: you add how we should pay you after you&apos;re approved.
+        </p>
         <label className="flex items-start gap-2 text-sm text-zinc-700 dark:text-zinc-300">
-          <input type="checkbox" className="mt-1" checked={accept} onChange={(e) => setAccept(e.target.checked)} />
+          <input ref={termsRef} type="checkbox" className="mt-1 h-4 w-4" checked={accept}
+            aria-invalid={fieldErrors.accept_terms ? true : undefined}
+            aria-describedby={fieldErrors.accept_terms ? "pub-terms-error" : undefined}
+            onChange={(e) => {
+              setAccept(e.target.checked);
+              if (e.target.checked) setFieldErrors(({ accept_terms: _drop, ...rest }) => rest);
+            }} />
           <span>
             I have the rights to sell the books I upload, and I accept the{" "}
             <Link href="/terms#publisher-terms" className="font-medium underline" target="_blank">Publisher terms</Link>.
           </span>
         </label>
-        {fe("accept_terms")}
-        <button type="submit" className={btnPrimary} disabled={busy || !accept}>
+        {fieldErrors.accept_terms && (
+          <p id="pub-terms-error" className="-mt-2 text-xs font-medium text-red-600 dark:text-red-400">
+            {fieldErrors.accept_terms.join(" ")}
+          </p>
+        )}
+        <button type="submit" className={btnPrimary} disabled={busy}>
           {busy ? <Spinner /> : status === "rejected" ? "Re-apply" : "Submit application"}
         </button>
       </form>

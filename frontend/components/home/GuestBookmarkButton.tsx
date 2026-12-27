@@ -32,7 +32,7 @@ export default function GuestBookmarkButton({
     if (saved) {
       track("guest_bookmark", { book: book.id });
       toast("Saved in this browser. Create a free account to sync it across devices.", {
-        action: { label: "Sync it", href: signupHref },
+        action: { label: "Create free account", href: signupHref },
       });
     } else {
       toast("Removed from your saved titles.", { duration: 2500 });
@@ -52,7 +52,7 @@ export default function GuestBookmarkButton({
           : "bg-zinc-900/5 text-zinc-700 hover:bg-zinc-900/10 dark:bg-white/10 dark:text-zinc-200 dark:hover:bg-white/20"
       } ${className}`}
     >
-      <span aria-hidden>{on ? "🔖" : "＋"}</span>
+      <span aria-hidden>{on ? "✓" : "+"}</span>
       <span>{on ? "Saved" : "Save"}</span>
     </button>
   );

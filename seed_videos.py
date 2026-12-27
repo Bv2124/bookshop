@@ -37,6 +37,19 @@ from datetime import date
 # Covers use the shared "Duskbind" renderer (store/covers.py). No play glyph is
 # baked in — the storefront already overlays a play affordance on video cards.
 
+# The Blender open-movie films are real short films and stay on the storefront.
+# Google's "For Bigger ..." ad clips and car test reels read as test data on the
+# live site, so they are seeded unpublished (and older published rows are hidden).
+STOREFRONT = {"BigBuckBunny.mp4", "ElephantsDream.mp4", "Sintel.mp4", "TearsOfSteel.mp4"}
+
+DESCRIPTIONS = {
+    "Big Buck Bunny": "A gentle giant of a rabbit gets his own back on three bullying rodents. The Blender Institute's much-loved open movie.",
+    "Elephants Dream": "Two men explore a strange, endless machine. The world's first open movie, made with free software by the Blender Foundation.",
+    "Sintel": "A young woman searches a harsh land for the baby dragon she once rescued. A moving fantasy short from the Blender Foundation.",
+    "Tears Of Steel": "In a future Amsterdam, scientists try to save the world from robots by restaging a breakup. Live action meets visual effects.",
+}
+TEMPLATE_SUFFIX = " - sample video, stream it in your browser."
+
 created = 0
 for filename, (author_name, price, color) in VIDEOS.items():
     title = titleize(filename)
@@ -47,8 +60,8 @@ for filename, (author_name, price, color) in VIDEOS.items():
             author=author,
             price=price,
             published=date(2020, 1, 1),
-            description=f"{title} - sample video, stream it in your browser.",
-            is_published=True,
+            description=DESCRIPTIONS.get(title, f"{title} - sample video, stream it in your browser."),
+            is_published=filename in STOREFRONT,
             video_url=f"{BASE}{filename}",
         ),
     )
@@ -56,8 +69,18 @@ for filename, (author_name, price, color) in VIDEOS.items():
         created += 1
         book.cover_image.save("cover.webp", render_book_cover(title, author_name), save=False)
         book.save()
-    elif not book.video_url:
-        book.video_url = f"{BASE}{filename}"
-        book.save()
+    else:
+        fields = []
+        if not book.video_url:
+            book.video_url = f"{BASE}{filename}"
+            fields.append("video_url")
+        if filename not in STOREFRONT and book.is_published:
+            book.is_published = False
+            fields.append("is_published")
+        if title in DESCRIPTIONS and book.description == f"{title}{TEMPLATE_SUFFIX}":
+            book.description = DESCRIPTIONS[title]
+            fields.append("description")
+        if fields:
+            book.save(update_fields=fields)
 
 print(f"Seeded {created} new video books (total books now {Book.objects.count()}).")

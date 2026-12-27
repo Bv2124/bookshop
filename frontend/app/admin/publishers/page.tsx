@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { listAdminPublishers } from "@/lib/api";
@@ -10,7 +10,16 @@ import type { AdminPublisherRow, PublisherStatus } from "@/lib/types";
 import Pagination from "@/components/Pagination";
 import { PublisherStatusBadge } from "@/components/publisher/StatusBadge";
 import { PageHeader } from "@/components/PageKit";
-import { Alert, card, input, muted, PageLoader } from "@/components/ui";
+import {
+  CardFooter,
+  FilterPills,
+  orderingParam,
+  SearchInput,
+  SortHeader,
+  TableShell,
+  type SortState,
+} from "@/components/admin/TableKit";
+import { Alert, card, muted, PageLoader } from "@/components/ui";
 
 const TABS: { value: PublisherStatus | ""; label: string }[] = [
   { value: "", label: "All" },
@@ -32,19 +41,34 @@ function PublishersInner() {
     TABS.some((t) => t.value === initial) ? (initial ?? "") : ""
   );
   const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
+  const [sort, setSort] = useState<SortState>({ field: "created_at", dir: "desc" });
+  const onSort = (s: SortState) => {
+    setPage(1);
+    setSort(s);
+  };
   const [error, setError] = useState<string | null>(null);
+  // Only the newest request may update the table (typing fast can't show stale rows).
+  const latestRequest = useRef(0);
 
   const load = useCallback(() => {
+    const request = ++latestRequest.current;
     setLoading(true);
-    listAdminPublishers({ page, search, status })
+    listAdminPublishers({ page, search, status, ordering: orderingParam(sort) })
       .then((res) => {
+        if (request !== latestRequest.current) return;
         setRows(res.results);
         setCount(res.count);
         setError(null);
+        setLoaded(true);
       })
-      .catch((err) => setError(friendlyError(err, "Couldn't load publishers.")))
-      .finally(() => setLoading(false));
-  }, [page, search, status]);
+      .catch((err) => {
+        if (request === latestRequest.current) setError(friendlyError(err, "Couldn't load publishers."));
+      })
+      .finally(() => {
+        if (request === latestRequest.current) setLoading(false);
+      });
+  }, [page, search, status, sort]);
 
   useEffect(() => {
     const t = setTimeout(load, search ? 300 : 0);
@@ -62,61 +86,44 @@ function PublishersInner() {
       {error && <Alert>{error}</Alert>}
 
       {/* Filters and table share one card. */}
-      <div
-        style={{ animationDelay: "60ms" }}
-        className={`${card} anim-fade-up overflow-hidden transition-shadow duration-300 hover:shadow-md`}
-      >
+      <div style={{ animationDelay: "60ms" }} className={`${card} anim-fade-up overflow-hidden`}>
       <div className="flex flex-wrap items-center gap-3 border-b border-zinc-100 p-4 dark:border-zinc-800">
-        <div role="tablist" aria-label="Filter by status" className="flex flex-wrap gap-1">
-          {TABS.map((t) => {
-            const active = status === t.value;
-            return (
-              <button
-                key={t.value || "all"}
-                role="tab"
-                aria-selected={active}
-                onClick={() => {
-                  setPage(1);
-                  setStatus(t.value);
-                }}
-                className={`rounded-md px-3 py-1.5 text-sm font-medium transition-colors ${
-                  active
-                    ? "bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900"
-                    : "text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800"
-                }`}
-              >
-                {t.label}
-              </button>
-            );
-          })}
-        </div>
-        <input
-          className={`${input} max-w-xs`}
-          placeholder="Search name, username or email…"
-          aria-label="Search publishers"
-          value={search}
-          onChange={(e) => {
+        <FilterPills
+          label="Filter by status"
+          options={TABS}
+          value={status}
+          onChange={(v) => {
             setPage(1);
-            setSearch(e.target.value);
+            setStatus(v);
+          }}
+        />
+        <SearchInput
+          label="Search publishers"
+          placeholder="Search name, username or email…"
+          className="max-w-xs"
+          value={search}
+          onChange={(v) => {
+            setPage(1);
+            setSearch(v);
           }}
         />
       </div>
 
       <div className="overflow-x-auto">
-        {loading ? (
-          <PageLoader />
-        ) : rows.length === 0 ? (
-          <p className={`py-16 text-center text-sm ${muted}`}>No publishers found.</p>
-        ) : (
+        <TableShell
+          loading={loading}
+          initial={!loaded && loading}
+          empty={rows.length === 0 ? <p className={`py-16 text-center text-sm ${muted}`}>No publishers found.</p> : undefined}
+        >
           <table className="w-full text-sm">
             <thead className="border-b border-zinc-100 text-left text-xs uppercase tracking-wide text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
               <tr>
-                <th className="px-4 py-3 font-medium">Publisher</th>
-                <th className="px-4 py-3 font-medium">Status</th>
-                <th className="px-4 py-3 text-right font-medium">Books</th>
-                <th className="px-4 py-3 text-right font-medium">Commission</th>
-                <th className="px-4 py-3 text-right font-medium">Balance due</th>
-                <th className="px-4 py-3 font-medium">Applied</th>
+                <SortHeader label="Publisher" field="display_name" sort={sort} onSort={onSort} />
+                <th scope="col" className="px-4 py-3 font-medium">Status</th>
+                <th scope="col" className="px-4 py-3 text-right font-medium">Books</th>
+                <th scope="col" className="px-4 py-3 text-right font-medium">Commission</th>
+                <SortHeader label="Balance due" field="balance_amt" sort={sort} onSort={onSort} align="right" />
+                <SortHeader label="Applied" field="created_at" sort={sort} onSort={onSort} />
               </tr>
             </thead>
             <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
@@ -132,7 +139,7 @@ function PublishersInner() {
                   <td className="px-4 py-3 text-right tabular-nums">
                     {r.book_count}
                     {r.pending_books > 0 && (
-                      <span className="ml-1 text-xs text-amber-700 dark:text-amber-400">({r.pending_books} in review)</span>
+                      <Link href="/admin/submissions" className="ml-1 text-xs font-medium text-amber-700 hover:underline dark:text-amber-400">({r.pending_books} in review)</Link>
                     )}
                   </td>
                   <td className="px-4 py-3 text-right tabular-nums">{Number(r.commission_percent)}%</td>
@@ -144,10 +151,12 @@ function PublishersInner() {
               ))}
             </tbody>
           </table>
-        )}
+        </TableShell>
       </div>
+      <CardFooter>
+        <Pagination count={count} page={page} onPageChange={setPage} />
+      </CardFooter>
       </div>
-      <Pagination count={count} page={page} onPageChange={setPage} />
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import { Skeleton, card } from "./ui";
 
-/** Placeholder cards sized like the /books grid cards (3:4 cover + 3 text lines). */
+/** Placeholder cards sized like BookCard (3:4 cover + title, author, rating, formats, price). */
 export function BookGridSkeleton({ count = 8 }: { count?: number }) {
   return (
     <div
@@ -14,6 +14,7 @@ export function BookGridSkeleton({ count = 8 }: { count?: number }) {
           <div className="space-y-2 p-3">
             <Skeleton className="h-4 w-4/5" />
             <Skeleton className="h-3 w-1/2" />
+            <Skeleton className="h-3 w-2/3" />
             <Skeleton className="h-4 w-1/3" />
           </div>
         </div>
@@ -30,11 +31,14 @@ export function ShelfSkeleton({ count = 6 }: { count?: number }) {
       <Skeleton className="mb-3 h-4 w-56" />
       <div className="flex gap-4 overflow-hidden pb-2">
         {Array.from({ length: count }, (_, i) => (
-          <div key={i} className="w-40 shrink-0 sm:w-44">
-            <Skeleton className="aspect-[3/4] w-full rounded-xl" />
-            <Skeleton className="mt-2 h-4 w-4/5" />
-            <Skeleton className="mt-1 h-3 w-1/2" />
-            <Skeleton className="mt-2 h-4 w-2/3" />
+          <div key={i} className={`${card} w-40 shrink-0 overflow-hidden sm:w-44`}>
+            <Skeleton className="aspect-[3/4] w-full rounded-none" />
+            <div className="space-y-2 p-3">
+              <Skeleton className="h-4 w-4/5" />
+              <Skeleton className="h-3 w-1/2" />
+              <Skeleton className="h-3 w-2/3" />
+              <Skeleton className="h-4 w-1/3" />
+            </div>
           </div>
         ))}
       </div>
@@ -68,7 +72,7 @@ export function CollectionGridSkeleton({ count = 6 }: { count?: number }) {
       aria-label="Loading collections"
     >
       {Array.from({ length: count }, (_, i) => (
-        <div key={i} className={`${card} overflow-hidden rounded-2xl`}>
+        <div key={i} className={`${card} overflow-hidden`}>
           <Skeleton className="aspect-[16/10] w-full rounded-none" />
           <div className="space-y-2 p-4">
             <Skeleton className="h-5 w-3/5" />

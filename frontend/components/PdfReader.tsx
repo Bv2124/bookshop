@@ -26,11 +26,14 @@ import type { Annotation, AnnotationColor, Bookmark, Book } from "@/lib/types";
 import { friendlyError } from "@/lib/errors";
 import { muted, PageLoader } from "./ui";
 import FormatSwitcher from "./media/FormatSwitcher";
+import FinishCard from "./media/FinishCard";
+import { toast } from "@/lib/toast";
 import { clock, readingPace, timeLeftLabel } from "@/lib/bookProgress";
 import { addActiveSeconds } from "@/lib/activeTime";
 import { chapterIndexAt, chaptersIn, pageAtTime, syncAnchors, timeAtPage } from "@/lib/chapters";
 import type { LocatedChapter } from "@/lib/chapters";
 import { useAudio } from "./media/AudioProvider";
+import { quickChecksEnabled, setQuickChecksEnabled, useQuickChecksEnabled } from "@/lib/quickChecks";
 import { nextSpreadStart, pageSlot, prevSpreadStart, spreadOf, spreadStart } from "@/lib/bookSpread";
 import { ChapterList, CheckpointCard, GoalChip } from "./media/LearningKit";
 
@@ -103,7 +106,7 @@ const PREFS_KEY = "vaasi.reader.prefs";
 const HINT_KEY = "vaasi.reader.hintSeen";
 
 const BTN_BASE =
-  "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm transition-all duration-200 active:scale-95 disabled:pointer-events-none disabled:opacity-40";
+  "inline-flex min-h-10 min-w-10 items-center justify-center gap-1.5 rounded-lg px-2.5 py-1.5 text-sm transition-all duration-200 active:scale-95 disabled:pointer-events-none disabled:opacity-40";
 const BTN_IDLE = "text-zinc-700 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-800";
 const BTN_ACTIVE = "bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white";
 const BTN = `${BTN_BASE} ${BTN_IDLE}`;
@@ -131,6 +134,8 @@ const ICONS = {
   book: "M2 5.5c3-1.2 7-1.2 10 .8 3-2 7-2 10-.8v13c-3-1.2-7-1.2-10 .8-3-2-7-2-10-.8zM12 6.3v13.5",
   curl: "M5 3h9l5 5v13H5zM14 3v5h5",
   headphones: "M3 14v-2a9 9 0 0118 0v2M3 14h3v6H4a1 1 0 01-1-1zM21 14h-3v6h2a1 1 0 001-1z",
+  pill: "M6 8h12a4 4 0 010 8H6a4 4 0 010-8zM8 12h8",
+  quiz: "M12 21a9 9 0 100-18 9 9 0 000 18zM9.5 9.2a2.6 2.6 0 015 .9c0 1.7-2.5 2.2-2.5 3.6M12 16.8h.01",
 } as const;
 
 function Icon({ name, className = "h-[18px] w-[18px]", fill = false }: { name: keyof typeof ICONS; className?: string; fill?: boolean }) {
@@ -159,6 +164,11 @@ function isTypingTarget(target: EventTarget | null): boolean {
     target instanceof HTMLTextAreaElement ||
     target instanceof HTMLSelectElement
   );
+}
+
+/** Touch-first device (phone, tablet): page-turn tap zones make sense there. */
+function coarsePointer(): boolean {
+  return window.matchMedia?.("(pointer: coarse)").matches ?? false;
 }
 
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
@@ -201,17 +211,18 @@ async function readOutline(pdf: PdfDoc): Promise<LocatedChapter[]> {
 /** Newest-wins insert keeping bookmarks ordered by page. */
 const byPage = (a: Bookmark, b: Bookmark) => a.page - b.page;
 
-type Prefs = { theme: Theme; viewMode: ViewMode; zoom: number | null; motion: boolean };
+type Prefs = { theme: Theme; viewMode: ViewMode; zoom: number | null; motion: boolean; pagePill: boolean };
 function readPrefs(): Prefs {
   // First visit on a wide screen opens like a real book: two facing pages.
   const wide = typeof window !== "undefined" && window.innerWidth >= 1100;
-  const prefs: Prefs = { theme: "light", viewMode: wide ? "book" : "single", zoom: null, motion: true };
+  const prefs: Prefs = { theme: "light", viewMode: wide ? "book" : "single", zoom: null, motion: true, pagePill: true };
   try {
     const raw = JSON.parse(localStorage.getItem(PREFS_KEY) ?? "{}");
     if (THEMES.some((t) => t.id === raw.theme)) prefs.theme = raw.theme;
     if (raw.viewMode === "single" || raw.viewMode === "book" || raw.viewMode === "scroll") prefs.viewMode = raw.viewMode;
     if (typeof raw.zoom === "number") prefs.zoom = clamp(raw.zoom, MIN_ZOOM, MAX_ZOOM);
     if (typeof raw.motion === "boolean") prefs.motion = raw.motion;
+    if (typeof raw.pagePill === "boolean") prefs.pagePill = raw.pagePill;
   } catch {
     // Private mode or a corrupt value: defaults.
   }
@@ -266,6 +277,10 @@ export default function PdfReader({ bookId }: { bookId: number }) {
   const [actionError, setActionError] = useState<string | null>(null);
   // Page-turn animations (the reader can switch them off; reduced motion always does).
   const [motion, setMotion] = useState(initialPrefs.motion);
+  // The "Pages n of m" pill that flashes after each turn (the reader can hide it).
+  const [pagePill, setPagePill] = useState(initialPrefs.pagePill);
+  // End-of-chapter quick checks (shared with the audio and video players).
+  const quickChecks = useQuickChecksEnabled();
   // What is actually shown: two pages only when there is room for them.
   const mode: ViewMode = viewMode === "book" && viewer.w > 0 && viewer.w < BOOK_MIN_WIDTH ? "single" : viewMode;
   const bookTooNarrow = viewMode === "book" && mode !== "book";
@@ -276,7 +291,19 @@ export default function PdfReader({ bookId }: { bookId: number }) {
   const [showHint, setShowHint] = useState(() => !hintSeen());
   const [showHelp, setShowHelp] = useState(false);
   const [celebrate, setCelebrate] = useState(false);
+  // The finish card shows once per visit, not on every return to the last page.
+  const celebrated = useRef(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  // "Aa" popover holding the display settings (theme, layout, zoom, toggles).
+  const [displayOpen, setDisplayOpen] = useState(false);
+  const displayRef = useRef<HTMLDivElement>(null);
+  // "Back on page N · Start over", shown for a few seconds after a resume.
+  const [resumedAt, setResumedAt] = useState<number | null>(null);
+  // Consecutive failed progress saves; 2+ shows "Not synced, retrying".
+  const [syncFails, setSyncFails] = useState(0);
+  const [retryTick, setRetryTick] = useState(0);
+  // Deletes waiting out their Undo toast (key -> commit now).
+  const pendingDeletes = useRef(new Map<string, () => void>());
 
   const [bookmarks, setBookmarks] = useState<Bookmark[]>([]);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
@@ -338,6 +365,7 @@ export default function PdfReader({ bookId }: { bookId: number }) {
     getProgress(bookId)
       .then((p) => {
         if (p.last_page > 0) setPageNumber(p.last_page);
+        if (p.last_page > 1) setResumedAt(p.last_page);
         setCanSave(true);
       })
       .catch(() => {});
@@ -348,25 +376,63 @@ export default function PdfReader({ bookId }: { bookId: number }) {
   // Remember theme, layout and zoom for next time.
   useEffect(() => {
     try {
-      localStorage.setItem(PREFS_KEY, JSON.stringify({ theme, viewMode, zoom, motion }));
+      localStorage.setItem(PREFS_KEY, JSON.stringify({ theme, viewMode, zoom, motion, pagePill }));
     } catch {
       // Storage full or blocked: preferences just aren't kept.
     }
-  }, [theme, viewMode, zoom, motion]);
+  }, [theme, viewMode, zoom, motion, pagePill]);
 
   // Debounced progress autosave whenever the current page changes.
   useEffect(() => {
     if (!canSave || numPages === 0) return;
-    const percent = Math.round((pageNumber / numPages) * 100);
+    // In the book view both facing pages count as read.
+    const seen = mode === "book" ? spreadOf(pageNumber, numPages).at(-1) ?? pageNumber : pageNumber;
+    const percent = Math.round((seen / numPages) * 100);
     // Fire-and-forget, debounced so only the page the reader settles on is sent
     // (latest wins); it never blocks the UI and a failure is silent.
     pendingProgress.current = { last_page: pageNumber, percent };
+    let retry: ReturnType<typeof setTimeout> | undefined;
     const t = setTimeout(() => {
       pendingProgress.current = null;
-      saveProgress(bookId, { last_page: pageNumber, percent }).catch(() => {});
+      saveProgress(bookId, { last_page: pageNumber, percent })
+        .then(() => setSyncFails(0))
+        .catch(() => {
+          // Not silent any more: count it, and try again in a little while.
+          setSyncFails((n) => n + 1);
+          retry = setTimeout(() => setRetryTick((n) => n + 1), 10_000);
+        });
     }, 800);
+    return () => {
+      clearTimeout(t);
+      clearTimeout(retry);
+    };
+  }, [pageNumber, numPages, canSave, bookId, mode, retryTick]);
+
+  // Leaving the reader inside an Undo window: the delete still happens.
+  useEffect(() => {
+    const pending = pendingDeletes.current;
+    return () => {
+      pending.forEach((commit) => commit());
+      pending.clear();
+    };
+  }, []);
+
+  // The resume notice steps aside after a few seconds, like the players'.
+  useEffect(() => {
+    if (resumedAt === null) return;
+    const t = setTimeout(() => setResumedAt(null), 7000);
     return () => clearTimeout(t);
-  }, [pageNumber, numPages, canSave, bookId]);
+  }, [resumedAt]);
+
+  // The display popover closes on a click outside it.
+  useEffect(() => {
+    if (!displayOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (!displayRef.current?.contains(e.target as Node)) setDisplayOpen(false);
+    };
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
+  }, [displayOpen]);
 
   // Closing or hiding the tab inside the debounce window: send it with keepalive.
   useEffect(() => {
@@ -404,11 +470,6 @@ export default function PdfReader({ bookId }: { bookId: number }) {
     }, 9000);
     return () => clearTimeout(t);
   }, [showHint]);
-  useEffect(() => {
-    if (!celebrate) return;
-    const t = setTimeout(() => setCelebrate(false), 6000);
-    return () => clearTimeout(t);
-  }, [celebrate]);
 
   // Measure the viewer so "fit" can size the page to it.
   useEffect(() => {
@@ -450,7 +511,7 @@ export default function PdfReader({ bookId }: { bookId: number }) {
         if (p !== pageRef.current) {
           pageChangedRef.current?.(pageRef.current, p);
           setCanSave(true);
-          if (p === numPages && numPages > 1) setCelebrate(true);
+          if (p === numPages && numPages > 1) finishOnce();
           setPace(logPageTurn(paceLog.current));
         }
         setPageNumber(p);
@@ -470,6 +531,13 @@ export default function PdfReader({ bookId }: { bookId: number }) {
     if (!root || !slot) return;
     const top = slot.getBoundingClientRect().top - root.getBoundingClientRect().top + root.scrollTop - 16;
     root.scrollTo({ top, behavior: smooth && !prefersReducedMotion() ? "smooth" : "auto" });
+  }
+
+  /** The end-of-book card, once per visit. */
+  function finishOnce() {
+    if (celebrated.current) return;
+    celebrated.current = true;
+    setCelebrate(true);
   }
 
   function dismissHint() {
@@ -492,10 +560,17 @@ export default function PdfReader({ bookId }: { bookId: number }) {
     );
   }
 
+  /** Whether landing on ``p`` puts the last page on screen (in the book view the
+   *  last page can be the right-hand half of the spread that starts at ``p``). */
+  function showsLastPage(p: number) {
+    if (numPages <= 1) return false;
+    return mode === "book" ? spreadOf(p, numPages).includes(numPages) : p === numPages;
+  }
+
   /** Bookkeeping for every page change: active time, chapter ends, the finish. */
   function pageChanged(from: number, to: number) {
     lastActive.current = Date.now();
-    if (to === numPages && numPages > 1 && !readDone.current) {
+    if (showsLastPage(to) && !readDone.current) {
       readDone.current = true;
       track("read_complete", { book: bookId });
     }
@@ -504,7 +579,7 @@ export default function PdfReader({ bookId }: { bookId: number }) {
     // A step forward of one page (or one spread) that crosses into the next chapter.
     if (to > from && to - from <= 2 && a >= 0 && b === a + 1) {
       track("chapter_complete", { book: bookId, chapter: bookChapters[a].id, format: "read" });
-      if (book?.has_quiz) setCheckpointChapter(bookChapters[a].id);
+      if (book?.has_quiz && quickChecksEnabled()) setCheckpointChapter(bookChapters[a].id);
     }
   }
 
@@ -554,7 +629,7 @@ export default function PdfReader({ bookId }: { bookId: number }) {
     setPageNumber(target);
     setFlash((f) => f + 1);
     setPace(logPageTurn(paceLog.current));
-    if (target === numPages && numPages > 1) setCelebrate(true);
+    if (showsLastPage(target)) finishOnce();
     // A zoomed page scrolls inside the viewer: start the new one at its top (or
     // its bottom when the reader scrolled backwards into it).
     requestAnimationFrame(() => {
@@ -674,6 +749,13 @@ export default function PdfReader({ bookId }: { bookId: number }) {
         case "t":
           setMotion((m) => !m);
           break;
+        case "p":
+          setPagePill((v) => !v);
+          break;
+        case "q":
+          if (!book?.has_quiz) return;
+          setQuickChecksEnabled(!quickChecks);
+          break;
         case "Home":
           goTo(1);
           break;
@@ -700,7 +782,9 @@ export default function PdfReader({ bookId }: { bookId: number }) {
           setShowHelp((s) => !s);
           break;
         case "Escape":
-          if (showHelp) setShowHelp(false);
+          if (displayOpen) setDisplayOpen(false);
+          else if (celebrate) setCelebrate(false);
+          else if (showHelp) setShowHelp(false);
           else if (panel) setPanel(null);
           else return;
           break;
@@ -769,6 +853,17 @@ export default function PdfReader({ bookId }: { bookId: number }) {
     const t = e.changedTouches[0];
     const dx = t.clientX - start.x;
     const dy = t.clientY - start.y;
+    // A quick tap on the left or right third of the page turns it (phones and
+    // tablets, like an e-reader). Long presses select text, so they never count.
+    if (Math.abs(dx) < 10 && Math.abs(dy) < 10 && Date.now() - start.t < 300) {
+      if (!coarsePointer() || window.getSelection()?.toString()) return;
+      if ((e.target as HTMLElement).closest("button, a, input, textarea, [role=dialog]")) return;
+      const box = e.currentTarget.getBoundingClientRect();
+      const x = (t.clientX - box.left) / box.width;
+      if (x < 1 / 3) step(-1);
+      else if (x > 2 / 3) step(1);
+      return;
+    }
     if (Date.now() - start.t > 700 || Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
     const el = e.currentTarget;
     if (el.scrollWidth > el.clientWidth + 2) return;
@@ -823,17 +918,50 @@ export default function PdfReader({ bookId }: { bookId: number }) {
       setActionError(errorMessage(err, "Couldn't add the bookmark."));
     }
   }
-  async function removeBookmark(id: number) {
+  /** Remove at once, but only tell the server once the Undo toast has gone. */
+  function undoableDelete(key: string, text: string, commit: () => Promise<unknown>, restore: () => void, failMessage: string) {
+    let done = false;
+    const run = () => {
+      if (done) return;
+      done = true;
+      pendingDeletes.current.delete(key);
+      commit().catch((err) => {
+        restore();
+        setActionError(errorMessage(err, failMessage));
+      });
+    };
+    const timer = setTimeout(run, 7000);
+    pendingDeletes.current.set(key, () => {
+      clearTimeout(timer);
+      run();
+    });
+    toast(text, {
+      duration: 7000,
+      action: {
+        label: "Undo",
+        onClick: () => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          pendingDeletes.current.delete(key);
+          restore();
+        },
+      },
+    });
+  }
+
+  function removeBookmark(id: number) {
     const removed = bookmarks.find((b) => b.id === id);
     if (!removed || id < 0) return; // unknown, or still being created
     setActionError(null);
     setBookmarks((prev) => prev.filter((b) => b.id !== id));
-    try {
-      await deleteBookmark(id);
-    } catch (err) {
-      setBookmarks((prev) => [...prev, removed].sort(byPage));
-      setActionError(errorMessage(err, "Couldn't remove the bookmark."));
-    }
+    undoableDelete(
+      `bookmark-${id}`,
+      `Bookmark on page ${removed.page} removed`,
+      () => deleteBookmark(id),
+      () => setBookmarks((prev) => (prev.some((b) => b.id === id) ? prev : [...prev, removed].sort(byPage))),
+      "Couldn't remove the bookmark."
+    );
   }
 
   function captureSelection() {
@@ -872,17 +1000,18 @@ export default function PdfReader({ bookId }: { bookId: number }) {
       setActionError(errorMessage(err, "Couldn't save the note."));
     }
   }
-  async function removeAnnotation(id: number) {
+  function removeAnnotation(id: number) {
     const removed = annotations.find((a) => a.id === id);
     if (!removed || id < 0) return;
     setActionError(null);
     setAnnotations((prev) => prev.filter((a) => a.id !== id));
-    try {
-      await deleteAnnotation(id);
-    } catch (err) {
-      setAnnotations((prev) => [...prev, removed].sort((a, b) => a.id - b.id));
-      setActionError(errorMessage(err, "Couldn't delete the note."));
-    }
+    undoableDelete(
+      `note-${id}`,
+      `Note on page ${removed.page} deleted`,
+      () => deleteAnnotation(id),
+      () => setAnnotations((prev) => (prev.some((a) => a.id === id) ? prev : [...prev, removed].sort((a, b) => a.id - b.id))),
+      "Couldn't delete the note."
+    );
   }
 
   // ---- Layout ---------------------------------------------------------------
@@ -992,7 +1121,7 @@ export default function PdfReader({ bookId }: { bookId: number }) {
   return (
     <div ref={containerRef} className="flex h-[calc(100dvh-4rem-1px)] flex-col bg-white dark:bg-zinc-900">
       {/* ---- Toolbar ---- */}
-      <div className="relative z-20 flex flex-wrap items-center gap-x-1 gap-y-1.5 border-b border-zinc-200 bg-white/95 px-2 py-1.5 text-sm backdrop-blur dark:border-zinc-800 dark:bg-zinc-900/95 sm:px-3">
+      <div className="relative z-40 flex flex-wrap items-center gap-x-1 gap-y-1.5 border-b border-zinc-200 bg-white/95 px-2 py-1.5 text-sm backdrop-blur dark:border-zinc-800 dark:bg-zinc-900/95 sm:px-3">
         <Link
           href={`/books/${bookId}`}
           className="group inline-flex min-w-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-white"
@@ -1021,87 +1150,122 @@ export default function PdfReader({ bookId }: { bookId: number }) {
 
         <div className="mx-1 hidden h-6 w-px bg-zinc-200 dark:bg-zinc-800 lg:block" />
 
-        {/* Theme swatches */}
-        <div className="flex items-center gap-1 rounded-full bg-zinc-100 p-1 dark:bg-zinc-800" role="group" aria-label="Page theme">
-          {THEMES.map((t) => (
-            <button
-              key={t.id}
-              onClick={() => setTheme(t.id)}
-              aria-pressed={theme === t.id}
-              aria-label={`${t.label} theme`}
-              title={`${t.label} theme`}
-              className={`h-6 w-6 rounded-full border border-zinc-300 transition-all duration-200 hover:scale-110 dark:border-zinc-600 ${
-                theme === t.id ? "scale-110 ring-2 ring-indigo-500 ring-offset-1 ring-offset-zinc-100 dark:ring-offset-zinc-800" : ""
-              }`}
-              style={{ backgroundColor: t.swatch }}
-            />
-          ))}
-        </div>
-
-        {/* Layout */}
-        <div className="flex items-center rounded-full bg-zinc-100 p-1 dark:bg-zinc-800" role="group" aria-label="View mode">
-          {(
-            [
-              ["single", "single", "Single page"],
-              ["book", "book", "Two-page book (D)"],
-              ["scroll", "scroll", "Continuous scroll"],
-            ] as const
-          ).map(([mode, icon, label]) => (
-            <button
-              key={mode}
-              onClick={() => changeViewMode(mode)}
-              aria-pressed={viewMode === mode}
-              aria-label={label}
-              title={mode === "book" && bookTooNarrow ? "Two-page book: widen the window to see two pages" : label}
-              className={`rounded-full px-2.5 py-1 transition-all duration-200 ${
-                viewMode === mode
-                  ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-600 dark:text-white"
-                  : "text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white"
-              }`}
-            >
-              <Icon name={icon} className="h-4 w-4" />
-            </button>
-          ))}
-          <span className="mx-0.5 h-4 w-px bg-zinc-300 dark:bg-zinc-600" aria-hidden="true" />
-          <button
-            onClick={() => setMotion((m) => !m)}
-            aria-pressed={motion}
-            aria-label="Page-turn animation"
-            title={motion ? "Page-turn animation: on (T)" : "Page-turn animation: off (T)"}
-            className={`rounded-full px-2.5 py-1 transition-all duration-200 ${
-              motion
-                ? "bg-white text-indigo-600 shadow-sm dark:bg-zinc-600 dark:text-indigo-200"
-                : "text-zinc-400 hover:text-zinc-900 dark:text-zinc-500 dark:hover:text-white"
-            }`}
-          >
-            <Icon name="curl" className="h-4 w-4" />
-          </button>
-        </div>
-
-        {/* Zoom */}
-        <div className="flex items-center rounded-full bg-zinc-100 p-1 max-sm:hidden dark:bg-zinc-800">
-          <button onClick={() => zoomBy(-0.1)} disabled={scale <= MIN_ZOOM} className="rounded-full p-1 text-zinc-600 transition hover:bg-white active:scale-90 disabled:opacity-40 dark:text-zinc-300 dark:hover:bg-zinc-700" aria-label="Zoom out" title="Zoom out (−)">
-            <Icon name="minus" className="h-4 w-4" />
-          </button>
-          <span className="w-11 text-center text-xs font-medium tabular-nums text-zinc-700 dark:text-zinc-200" aria-live="polite">
-            {Math.round(scale * 100)}%
-          </span>
-          <button onClick={() => zoomBy(0.1)} disabled={scale >= MAX_ZOOM} className="rounded-full p-1 text-zinc-600 transition hover:bg-white active:scale-90 disabled:opacity-40 dark:text-zinc-300 dark:hover:bg-zinc-700" aria-label="Zoom in" title="Zoom in (+)">
-            <Icon name="plus" className="h-4 w-4" />
-          </button>
-          <button
-            onClick={() => setZoom(null)}
-            aria-pressed={zoom === null}
-            className={`ml-0.5 rounded-full px-2 py-0.5 text-xs font-medium transition ${
-              zoom === null ? "bg-white text-indigo-600 shadow-sm dark:bg-zinc-600 dark:text-indigo-200" : "text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white"
-            }`}
-            title="Fit the page to the window (0)"
-          >
-            Fit
-          </button>
-        </div>
-
         <div className="ml-auto flex items-center gap-0.5">
+          {/* Display settings: one "Aa" popover instead of a dozen toolbar
+              buttons (Hick, progressive disclosure). */}
+          <div ref={displayRef} className="relative">
+            <button
+              onClick={() => setDisplayOpen((o) => !o)}
+              aria-expanded={displayOpen}
+              aria-haspopup="dialog"
+              aria-controls="reader-display"
+              className={btn(displayOpen, "font-semibold")}
+              title="Display: theme, layout, zoom"
+            >
+              <span aria-hidden="true" className="font-serif text-base leading-none">Aa</span>
+              <span className="sr-only">Display settings</span>
+            </button>
+            {displayOpen && (
+              <div
+                id="reader-display"
+                role="dialog"
+                aria-label="Display settings"
+                className="anim-pop absolute right-0 top-full z-40 mt-2 w-[min(20rem,calc(100vw-1rem))] space-y-4 rounded-2xl border border-zinc-200 bg-white p-4 text-sm shadow-2xl dark:border-zinc-700 dark:bg-zinc-900"
+              >
+                <div>
+                  <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">Page colour</p>
+                  <div className="flex gap-2" role="group" aria-label="Page theme">
+                    {THEMES.map((t) => (
+                      <button
+                        key={t.id}
+                        onClick={() => setTheme(t.id)}
+                        aria-pressed={theme === t.id}
+                        className={`flex min-h-10 flex-1 items-center justify-center gap-2 rounded-lg border px-2 text-xs font-medium transition ${
+                          theme === t.id
+                            ? "border-indigo-500 ring-2 ring-indigo-500/30 text-zinc-900 dark:text-white"
+                            : "border-zinc-200 text-zinc-600 hover:border-zinc-400 dark:border-zinc-700 dark:text-zinc-300"
+                        }`}
+                      >
+                        <span className="h-4 w-4 rounded-full border border-zinc-300 dark:border-zinc-600" style={{ backgroundColor: t.swatch }} aria-hidden="true" />
+                        {t.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">Layout</p>
+                  <div className="flex gap-2" role="group" aria-label="View mode">
+                    {(
+                      [
+                        ["single", "Single"],
+                        ["book", "Two-page"],
+                        ["scroll", "Scroll"],
+                      ] as const
+                    ).map(([m, label]) => (
+                      <button
+                        key={m}
+                        onClick={() => changeViewMode(m)}
+                        aria-pressed={viewMode === m}
+                        title={m === "book" && bookTooNarrow ? "Two-page book: widen the window to see two pages" : undefined}
+                        className={`flex min-h-10 flex-1 flex-col items-center justify-center gap-0.5 rounded-lg border px-1 py-1 text-xs font-medium transition ${
+                          viewMode === m
+                            ? "border-indigo-500 ring-2 ring-indigo-500/30 text-zinc-900 dark:text-white"
+                            : "border-zinc-200 text-zinc-600 hover:border-zinc-400 dark:border-zinc-700 dark:text-zinc-300"
+                        }`}
+                      >
+                        <Icon name={m} className="h-4 w-4" />
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  {bookTooNarrow && <p className={`mt-1 text-xs ${muted}`}>Widen the window to see two pages.</p>}
+                </div>
+
+                <div>
+                  <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">Zoom</p>
+                  <div className="flex items-center gap-2">
+                    <button onClick={() => zoomBy(-0.1)} disabled={scale <= MIN_ZOOM} className={btn(false, "border border-zinc-200 dark:border-zinc-700")} aria-label="Zoom out" title="Zoom out (−)">
+                      <Icon name="minus" className="h-4 w-4" />
+                    </button>
+                    <span className="w-12 text-center text-sm font-medium tabular-nums text-zinc-700 dark:text-zinc-200" aria-live="polite">
+                      {Math.round(scale * 100)}%
+                    </span>
+                    <button onClick={() => zoomBy(0.1)} disabled={scale >= MAX_ZOOM} className={btn(false, "border border-zinc-200 dark:border-zinc-700")} aria-label="Zoom in" title="Zoom in (+)">
+                      <Icon name="plus" className="h-4 w-4" />
+                    </button>
+                    <button
+                      onClick={() => setZoom(null)}
+                      aria-pressed={zoom === null}
+                      className={btn(zoom === null, "ml-auto border border-zinc-200 text-xs dark:border-zinc-700")}
+                      title="Fit the page to the window (0)"
+                    >
+                      Fit page
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-1 border-t border-zinc-200 pt-3 dark:border-zinc-800">
+                  <SettingSwitch label="Page-turn animation" hint="T" on={motion} onChange={() => setMotion((m) => !m)} />
+                  <SettingSwitch label="Show page number after each turn" hint="P" on={pagePill} onChange={() => setPagePill((v) => !v)} />
+                  {book?.has_quiz && (
+                    <SettingSwitch label="Quick check after each chapter" hint="Q" on={quickChecks} onChange={() => setQuickChecksEnabled(!quickChecks)} />
+                  )}
+                </div>
+
+                <button
+                  onClick={() => {
+                    setDisplayOpen(false);
+                    setShowHelp(true);
+                  }}
+                  className="flex min-h-10 w-full items-center gap-2 rounded-lg px-2 text-left text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800 max-sm:hidden"
+                >
+                  <Icon name="keyboard" className="h-4 w-4" /> Keyboard shortcuts <Kbd>?</Kbd>
+                </button>
+              </div>
+            )}
+          </div>
+
           {book?.has_audio && (
             <button
               onClick={toggleReadAlong}
@@ -1115,6 +1279,19 @@ export default function PdfReader({ bookId }: { bookId: number }) {
             </button>
           )}
           <button
+            onClick={captureSelection}
+            className={`${BTN_BASE} bg-amber-100 font-medium text-amber-900 hover:bg-amber-200 dark:bg-amber-900/40 dark:text-amber-200 dark:hover:bg-amber-900/60`}
+            title="Highlight the selected text"
+            aria-label="Highlight the selected text"
+          >
+            <Icon name="highlight" className="h-4 w-4" />
+            <span className="hidden sm:inline">Highlight</span>
+          </button>
+
+          <span className="mx-1 hidden h-6 w-px bg-zinc-200 dark:bg-zinc-800 sm:block" aria-hidden="true" />
+
+          {/* Navigation and saving: always visible, at the end where the eye lands. */}
+          <button
             onClick={() => setPanel(panel === "contents" ? null : "contents")}
             aria-pressed={panel === "contents"}
             aria-label="Contents"
@@ -1123,15 +1300,6 @@ export default function PdfReader({ bookId }: { bookId: number }) {
           >
             <Icon name="toc" />
             <span className="hidden md:inline">Contents</span>
-          </button>
-          <button
-            onClick={captureSelection}
-            className={`${BTN_BASE} bg-amber-100 font-medium text-amber-900 hover:bg-amber-200 dark:bg-amber-900/40 dark:text-amber-200 dark:hover:bg-amber-900/60`}
-            title="Highlight the selected text"
-            aria-label="Highlight the selected text"
-          >
-            <Icon name="highlight" className="h-4 w-4" />
-            <span className="hidden sm:inline">Highlight</span>
           </button>
           <button
             onClick={toggleBookmark}
@@ -1165,15 +1333,6 @@ export default function PdfReader({ bookId }: { bookId: number }) {
             <Icon name="note" />
             <span className="hidden md:inline">Notes</span>
             {annotations.length > 0 && <CountBadge n={annotations.length} />}
-          </button>
-          <button
-            onClick={() => setShowHelp((s) => !s)}
-            aria-pressed={showHelp}
-            className={btn(showHelp, "max-sm:hidden")}
-            title="Keyboard shortcuts (?)"
-            aria-label="Keyboard shortcuts"
-          >
-            <Icon name="keyboard" />
           </button>
           <button onClick={toggleFullscreen} className={BTN} title="Fullscreen (F)" aria-label="Toggle fullscreen">
             <Icon name={isFullscreen ? "shrink" : "expand"} />
@@ -1326,7 +1485,7 @@ export default function PdfReader({ bookId }: { bookId: number }) {
           )}
 
           {/* "Page n of m" flash after each turn */}
-          {flash > 0 && numPages > 0 && (
+          {pagePill && flash > 0 && numPages > 0 && (
             <div key={flash} className="reader-toast pointer-events-none absolute bottom-5 left-1/2 z-20 rounded-full bg-zinc-900/85 px-4 py-1.5 text-sm font-medium text-white shadow-lg backdrop-blur dark:bg-white/90 dark:text-zinc-900">
               {spread.length === 2 ? `Pages ${spread[0]}–${spread[1]}` : `Page ${pageNumber}`} <span className="opacity-60">of {numPages}</span>
               {currentChapter && <span className="ml-1 hidden max-w-[16rem] truncate align-bottom opacity-60 sm:inline-block">· {currentChapter.title}</span>}
@@ -1339,7 +1498,7 @@ export default function PdfReader({ bookId }: { bookId: number }) {
               <div className="flex max-w-md items-center gap-3 rounded-2xl bg-zinc-900/90 px-4 py-3 text-sm text-white shadow-2xl backdrop-blur dark:bg-white/95 dark:text-zinc-900">
                 <span className="text-xl" aria-hidden="true">📖</span>
                 <p className="leading-snug">
-                  Turn pages with the <b>arrows</b>, a <b>swipe</b>, scrolling past the page, or <Kbd>←</Kbd> <Kbd>→</Kbd>.
+                  Turn pages with the <b>arrows</b>, a <b>tap</b> on the page edge, a <b>swipe</b>, scrolling past the page, or <Kbd>←</Kbd> <Kbd>→</Kbd>.
                 </p>
                 <button onClick={dismissHint} className="shrink-0 rounded-full p-1 opacity-70 transition hover:bg-white/10 hover:opacity-100 dark:hover:bg-zinc-900/10" aria-label="Dismiss tip">
                   <Icon name="close" className="h-4 w-4" />
@@ -1365,6 +1524,8 @@ export default function PdfReader({ bookId }: { bookId: number }) {
                     [["B"], "Bookmark this page"],
                     [["D"], "Two-page book / single page"],
                     [["T"], "Page-turn animation on / off"],
+                    [["P"], "Page number pill on / off"],
+                    [["Q"], "Chapter quick checks on / off"],
                     [["+", "−"], "Zoom in / out"],
                     [["0"], "Fit page to window"],
                     [["F"], "Fullscreen"],
@@ -1385,8 +1546,34 @@ export default function PdfReader({ bookId }: { bookId: number }) {
           )}
 
           {/* Finished the book */}
-          {celebrate && (
-            <Celebration title={book?.title} hasQuiz={!!book?.has_quiz} bookId={bookId} next={book?.related_books?.[0]} onClose={() => setCelebrate(false)} />
+          {celebrate && book && (
+            <FinishCard
+              book={book}
+              finished="read"
+              onReplay={() => {
+                setCelebrate(false);
+                goTo(1);
+              }}
+              onClose={() => setCelebrate(false)}
+            />
+          )}
+
+          {/* Resumed: say where, and offer the start (same as audio and video) */}
+          {resumedAt !== null && !celebrate && numPages > 0 && (
+            <div className="anim-fade-up absolute left-3 top-3 z-20 flex items-center gap-2 rounded-full bg-zinc-900/85 py-1 pl-3.5 pr-1 text-sm text-white shadow-lg ring-1 ring-white/10 backdrop-blur dark:bg-white/90 dark:text-zinc-900">
+              <span>
+                Back on page <b className="tabular-nums">{resumedAt}</b>
+              </span>
+              <button
+                onClick={() => {
+                  setResumedAt(null);
+                  goTo(1);
+                }}
+                className="min-h-8 rounded-full bg-white/15 px-3 text-xs font-medium transition hover:bg-white/25 dark:bg-zinc-900/10 dark:hover:bg-zinc-900/20"
+              >
+                Start over
+              </button>
+            </div>
           )}
 
           {/* Read-along controls */}
@@ -1462,6 +1649,7 @@ export default function PdfReader({ bookId }: { bookId: number }) {
                     goTo(c.start);
                     if (narrow) setPanel(null);
                   }}
+                  quickChecks={!!book?.has_quiz}
                   tone="light"
                 />
               </div>
@@ -1571,6 +1759,11 @@ export default function PdfReader({ bookId }: { bookId: number }) {
             <span className="block truncate font-medium">{currentChapter.title}</span>
           </button>
         )}
+        {syncFails >= 2 && (
+          <span role="status" className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-900 dark:bg-amber-900/40 dark:text-amber-200" title="We couldn't save your page to your account. We'll keep trying.">
+            Not synced, retrying…
+          </span>
+        )}
         <span className="hidden shrink-0 text-right text-xs leading-tight text-zinc-500 tabular-nums dark:text-zinc-400 sm:block">
           <span className="block font-semibold text-zinc-800 dark:text-zinc-100">{percent}% read</span>
           {numPages > 0 &&
@@ -1624,6 +1817,25 @@ function TurnArrow({
   );
 }
 
+function SettingSwitch({ label, hint, on, onChange }: { label: string; hint?: string; on: boolean; onChange: () => void }) {
+  return (
+    <button
+      role="switch"
+      aria-checked={on}
+      onClick={onChange}
+      className="flex min-h-10 w-full items-center justify-between gap-3 rounded-lg px-2 text-left text-zinc-700 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-800"
+    >
+      <span>
+        {label}
+        {hint && <span className="ml-1.5 text-xs text-zinc-400 max-sm:hidden">({hint})</span>}
+      </span>
+      <span className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${on ? "bg-indigo-600" : "bg-zinc-300 dark:bg-zinc-600"}`} aria-hidden="true">
+        <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${on ? "left-[1.125rem]" : "left-0.5"}`} />
+      </span>
+    </button>
+  );
+}
+
 function CountBadge({ n }: { n: number }) {
   return (
     <span key={n} className="anim-pop min-w-[1.25rem] rounded-full bg-indigo-600 px-1.5 text-center text-[10px] font-semibold leading-[1.25rem] text-white">
@@ -1637,67 +1849,6 @@ function Kbd({ children }: { children: React.ReactNode }) {
     <kbd className="inline-flex min-w-[1.6rem] justify-center rounded-md border border-current/20 bg-black/5 px-1.5 py-0.5 font-sans text-xs font-semibold dark:bg-white/10">
       {children}
     </kbd>
-  );
-}
-
-const CONFETTI = ["#f43f5e", "#f59e0b", "#10b981", "#3b82f6", "#a855f7", "#ec4899"];
-
-function Celebration({
-  title,
-  hasQuiz,
-  bookId,
-  next,
-  onClose,
-}: {
-  title?: string;
-  hasQuiz: boolean;
-  bookId: number;
-  /** A related book to go on to. */
-  next?: Book;
-  onClose: () => void;
-}) {
-  return (
-    <div className="pointer-events-none absolute inset-0 z-30 overflow-hidden" role="status">
-      {Array.from({ length: 28 }, (_, i) => (
-        <span
-          key={i}
-          className="anim-confetti absolute top-0 h-2.5 w-1.5 rounded-sm"
-          style={{
-            left: `${(i * 37) % 100}%`,
-            backgroundColor: CONFETTI[i % CONFETTI.length],
-            animationDelay: `${(i % 7) * 0.12}s`,
-          }}
-          aria-hidden="true"
-        />
-      ))}
-      <div className="absolute inset-x-0 top-6 flex justify-center px-4">
-        <div className="anim-pop pointer-events-auto flex items-center gap-3 rounded-2xl bg-white px-5 py-3 shadow-2xl ring-1 ring-black/5 dark:bg-zinc-900 dark:ring-white/10">
-          <span className="text-2xl" aria-hidden="true">🎉</span>
-          <div className="text-sm">
-            <p className="font-semibold text-zinc-900 dark:text-zinc-100">You reached the end{title ? ` of ${title}` : ""}!</p>
-            {hasQuiz ? (
-              <Link href={`/books/${bookId}/quiz`} className="text-indigo-600 hover:underline dark:text-indigo-300">
-                Test yourself with the quiz →
-              </Link>
-            ) : (
-              <p className={muted}>Nicely done.</p>
-            )}
-            {next && (
-              <Link
-                href={`/books/${next.id}`}
-                onClick={() => track("up_next_click", { book: bookId, next: next.id, from: "read" })}
-                className="mt-0.5 block max-w-[16rem] truncate text-zinc-600 hover:underline dark:text-zinc-300"
-              >
-                Up next: <b>{next.title}</b> →
-              </Link>
-            )}
-          </div>
-          <button onClick={onClose} className="rounded-full p-1 text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800" aria-label="Dismiss">
-            <Icon name="close" className="h-4 w-4" />
-          </button>
-        </div>
-      </div>
-    </div>
   );
 }
 
@@ -1739,7 +1890,7 @@ function BookmarksPanel({
               </button>
               <button
                 onClick={() => onRemove(b.id)}
-                className="rounded p-1 text-xs text-zinc-400 opacity-60 transition hover:text-red-600 group-hover:opacity-100"
+                className="-my-1 flex h-10 w-10 items-center justify-center rounded text-xs text-zinc-500 opacity-70 transition hover:text-red-600 focus-visible:opacity-100 group-hover:opacity-100"
                 aria-label={`Remove bookmark on page ${b.page}`}
               >
                 ✕
@@ -1834,7 +1985,7 @@ function NotesPanel({
                 <button onClick={() => onJump(a.page)} className="text-xs font-semibold text-zinc-700 hover:underline">
                   Page {a.page} →
                 </button>
-                <button onClick={() => onRemove(a.id)} className="text-xs text-zinc-600 opacity-60 transition hover:text-red-700 group-hover:opacity-100" aria-label={`Delete note on page ${a.page}`}>
+                <button onClick={() => onRemove(a.id)} className="-m-2 flex h-10 w-10 shrink-0 items-center justify-center text-xs text-zinc-700 opacity-70 transition hover:text-red-700 focus-visible:opacity-100 group-hover:opacity-100" aria-label={`Delete note on page ${a.page}`}>
                   ✕
                 </button>
               </div>

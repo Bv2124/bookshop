@@ -244,6 +244,10 @@ class Book(models.Model):
         max_length=20, choices=ReviewStatus.choices, default=ReviewStatus.APPROVED
     )
     review_note = models.CharField(max_length=300, blank=True, default="")
+    # The review-relevant fields as they stood when an admin last approved the
+    # book (see publishing.review_snapshot), so a resubmission can show the
+    # reviewer exactly what changed. NULL = never approved.
+    approved_snapshot = models.JSONField(null=True, blank=True, editable=False)
 
     # SET_NULL: removing a category just un-shelves its books.
     category = models.ForeignKey(

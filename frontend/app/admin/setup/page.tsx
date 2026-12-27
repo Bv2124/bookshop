@@ -8,7 +8,8 @@ import type { SystemCheck, SystemCheckStatus, SystemStatus } from "@/lib/types";
 import EmailPanel from "@/components/admin/setup/EmailPanel";
 import PublisherQueue from "@/components/admin/setup/PublisherQueue";
 import SubmissionQueue from "@/components/admin/setup/SubmissionQueue";
-import { DashCard, PageHeader, StatCard } from "@/components/PageKit";
+import { DashCard, PageHeader } from "@/components/PageKit";
+import { IconBook, IconLayers, IconPlus } from "@/components/admin/icons";
 import { Alert, btnSecondary, card, muted, PageLoader } from "@/components/ui";
 
 const ICON: Record<SystemCheckStatus, { symbol: string; label: string; cls: string }> = {
@@ -18,9 +19,9 @@ const ICON: Record<SystemCheckStatus, { symbol: string; label: string; cls: stri
 };
 
 const ADD_LINKS = [
-  { href: "/admin/books/new", icon: "➕", title: "Add books", text: "One book, many at once, or import from YouTube." },
-  { href: "/admin/collections/new", icon: "🗂️", title: "New collection", text: "Bundle books into a themed shelf." },
-  { href: "/admin/books", icon: "📚", title: "Manage catalogue", text: "Edit, publish or unpublish existing books." },
+  { href: "/admin/books/new", Icon: IconPlus, title: "Add books", text: "One book, many at once, or import from YouTube." },
+  { href: "/admin/collections/new", Icon: IconLayers, title: "New collection", text: "Bundle books into a themed shelf." },
+  { href: "/admin/books", Icon: IconBook, title: "Manage catalogue", text: "Edit, publish or unpublish existing books." },
 ];
 
 function CheckRow({ c }: { c: SystemCheck }) {
@@ -50,8 +51,6 @@ function CheckRow({ c }: { c: SystemCheck }) {
 export default function AdminSetupPage() {
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [pendingPublishers, setPendingPublishers] = useState<number | null>(null);
-  const [pendingBooks, setPendingBooks] = useState<number | null>(null);
 
   const load = useCallback(() => {
     getSystemStatus()
@@ -79,8 +78,8 @@ export default function AdminSetupPage() {
 
       {error && <Alert>{error}</Alert>}
 
-      {/* At-a-glance */}
-      <div className="grid gap-4 sm:grid-cols-3">
+      {/* At-a-glance + what's waiting (decisions happen in the review pages they link to) */}
+      <div className="grid items-start gap-4 lg:grid-cols-3">
         <div
           className={`${card} anim-fade-up h-full overflow-hidden p-5`}
         >
@@ -93,29 +92,14 @@ export default function AdminSetupPage() {
           <p className="mt-1 text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">
             {status ? (problems === 0 ? "All good" : `${problems} to fix`) : "…"}
           </p>
+          {status && problems > 0 && (
+            <a href="#health" className="mt-1 inline-block text-sm font-medium text-amber-700 underline dark:text-amber-400">
+              See what to fix
+            </a>
+          )}
         </div>
-        <StatCard
-          index={1}
-          href="#queue-publishers"
-          label="Publisher applications"
-          value={pendingPublishers ?? 0}
-          format={(n) => (pendingPublishers === null ? "…" : Math.round(n).toLocaleString("en-IN"))}
-          accent="bg-sky-500"
-        />
-        <StatCard
-          index={2}
-          href="#queue-books"
-          label="Books to review"
-          value={pendingBooks ?? 0}
-          format={(n) => (pendingBooks === null ? "…" : Math.round(n).toLocaleString("en-IN"))}
-          accent="bg-orange-500"
-        />
-      </div>
-
-      {/* Needs a decision */}
-      <div className="grid items-start gap-4 lg:grid-cols-2">
-        <PublisherQueue onChanged={setPendingPublishers} index={3} />
-        <SubmissionQueue onChanged={setPendingBooks} index={4} />
+        <PublisherQueue index={1} />
+        <SubmissionQueue index={2} />
       </div>
 
       {/* Add content */}
@@ -125,9 +109,9 @@ export default function AdminSetupPage() {
             <Link
               key={l.href}
               href={l.href}
-              className="group block rounded-lg border border-zinc-200 p-4 transition duration-300 hover:-translate-y-0.5 hover:border-zinc-300 hover:shadow-md dark:border-zinc-800 dark:hover:border-zinc-700"
+              className="group block rounded-lg border border-zinc-200 p-4 transition-colors hover:border-zinc-400 hover:bg-zinc-50 dark:border-zinc-800 dark:hover:border-zinc-600 dark:hover:bg-zinc-800/40"
             >
-              <p className="text-2xl transition-transform duration-300 group-hover:scale-110" aria-hidden>{l.icon}</p>
+              <l.Icon className="h-6 w-6 text-zinc-600 dark:text-zinc-300" />
               <p className="mt-1 font-semibold text-zinc-900 dark:text-zinc-100">{l.title}</p>
               <p className={`text-sm ${muted}`}>{l.text}</p>
             </Link>

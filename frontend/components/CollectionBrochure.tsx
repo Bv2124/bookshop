@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { getFeaturedCollections, paths } from "@/lib/api";
 import { useApiData } from "@/lib/useApiData";
@@ -9,6 +9,7 @@ import { Skeleton } from "@/components/ui";
 import type { Collection } from "@/lib/types";
 import { priceLabel } from "@/lib/format";
 import { isYouTube, youtubeId } from "@/lib/youtube";
+import { Icon, UI_ICON } from "@/components/FormatIcon";
 
 /* eslint-disable @next/next/no-img-element */
 
@@ -52,23 +53,6 @@ function SlideMedia({ c, active }: { c: Collection; active: boolean }) {
   return <div className="absolute inset-0 bg-gradient-to-br from-indigo-600 via-purple-600 to-fuchsia-700" />;
 }
 
-const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
-
-function subscribeReducedMotion(onChange: () => void) {
-  const mq = window.matchMedia(REDUCED_MOTION);
-  mq.addEventListener("change", onChange);
-  return () => mq.removeEventListener("change", onChange);
-}
-
-/** Live prefers-reduced-motion flag (false during SSR). */
-function usePrefersReducedMotion(): boolean {
-  return useSyncExternalStore(
-    subscribeReducedMotion,
-    () => window.matchMedia(REDUCED_MOTION).matches,
-    () => false
-  );
-}
-
 export default function CollectionBrochure() {
   const featured = useApiData(paths.featuredCollections(), getFeaturedCollections);
   const items = useMemo(
@@ -78,16 +62,16 @@ export default function CollectionBrochure() {
   const [idx, setIdx] = useState(0);
   // Hover/focus inside the brochure pauses rotation for as long as it lasts.
   const [hovering, setHovering] = useState(false);
-  // The viewer's explicit Pause/Play choice; null = follow prefers-reduced-motion.
-  const [rotationChoice, setRotationChoice] = useState<boolean | null>(null);
+  // Slides change only when the viewer asks (arrows, dots) or presses Play: an
+  // auto-rotating carousel moves content out from under the reader and competes
+  // with everything else on the page (Occam / Von Restorff).
+  const [autoRotate, setRotationChoice] = useState(false);
   const [audioPlaying, setAudioPlaying] = useState(false);
   const audioRef = useRef<HTMLAudioElement>(null);
-  const reducedMotion = usePrefersReducedMotion();
-  const autoRotate = rotationChoice ?? !reducedMotion;
 
   // Promo audio belongs to its slide, so rotation also holds while it plays. It
-  // also holds while the tab is hidden or the carousel is off-screen. Reduced
-  // motion is already honoured by `autoRotate` (an explicit Play overrides it).
+  // also holds while the tab is hidden or the carousel is off-screen. Rotation only
+  // runs after an explicit Play, which overrides reduced motion.
   const rootRef = useRef<HTMLElement>(null);
   useVisibleInterval(() => setIdx((i) => (i + 1) % items.length), 6500, rootRef, {
     enabled: autoRotate && !hovering && !audioPlaying && items.length > 1,
@@ -157,8 +141,8 @@ export default function CollectionBrochure() {
 
         {/* Content overlay (always reflects the active slide) */}
         <div className="relative flex h-full flex-col justify-end p-6 sm:p-10">
-          <span className="inline-flex w-fit items-center rounded-full bg-emerald-500/90 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-white">
-            ✨ Featured collection
+          <span className="inline-flex w-fit items-center gap-1 rounded-full bg-violet-600/90 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-white">
+            <Icon d={UI_ICON.sparkle} className="h-3.5 w-3.5" /> Featured collection
           </span>
           <h2 className="mt-3 max-w-2xl text-3xl font-extrabold leading-tight text-white sm:text-5xl">
             {active.title}
@@ -169,7 +153,7 @@ export default function CollectionBrochure() {
           <div className="mt-5 flex flex-wrap items-center gap-3">
             <Link
               href={`/collections/${active.slug}`}
-              className="rounded-full bg-white px-6 py-2.5 font-semibold text-zinc-900 transition-transform hover:scale-105"
+              className="inline-flex min-h-11 items-center rounded-lg bg-white px-6 py-2.5 font-semibold text-zinc-900 transition-transform hover:scale-105"
             >
               Explore →
             </Link>
@@ -187,9 +171,9 @@ export default function CollectionBrochure() {
                 type="button"
                 onClick={toggleAudio}
                 aria-pressed={audioPlaying}
-                className="rounded-full border border-white/30 px-3 py-1.5 text-xs font-medium text-white hover:bg-white/10"
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-white/30 px-3 py-1.5 text-xs font-medium text-white hover:bg-white/10 sm:min-h-9"
               >
-                <span aria-hidden>{audioPlaying ? "🔇" : "🔊"}</span>{" "}
+                <Icon d={audioPlaying ? UI_ICON.mute : UI_ICON.speaker} className="h-4 w-4" />
                 {audioPlaying ? "Stop promo audio" : "Play promo audio"}
               </button>
             )}
@@ -200,16 +184,18 @@ export default function CollectionBrochure() {
         {items.length > 1 && (
           <>
             <button
-              aria-label="Previous"
+              type="button"
+              aria-label="Previous collection"
               onClick={() => go(idx - 1)}
-              className="absolute left-3 top-1/2 hidden -translate-y-1/2 rounded-full bg-black/40 p-2 text-white backdrop-blur hover:bg-black/60 sm:block"
+              className="absolute left-3 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-black/40 text-2xl text-white backdrop-blur hover:bg-black/60"
             >
               ‹
             </button>
             <button
-              aria-label="Next"
+              type="button"
+              aria-label="Next collection"
               onClick={() => go(idx + 1)}
-              className="absolute right-3 top-1/2 hidden -translate-y-1/2 rounded-full bg-black/40 p-2 text-white backdrop-blur hover:bg-black/60 sm:block"
+              className="absolute right-3 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-black/40 text-2xl text-white backdrop-blur hover:bg-black/60"
             >
               ›
             </button>
@@ -222,11 +208,10 @@ export default function CollectionBrochure() {
             <button
               type="button"
               onClick={() => setRotationChoice(!autoRotate)}
-              aria-pressed={!autoRotate}
-              className="mr-1.5 rounded-full bg-black/40 px-2.5 py-1 text-xs font-medium text-white backdrop-blur hover:bg-black/60"
+              aria-label={autoRotate ? "Pause slideshow" : "Play slideshow"}
+              className="mr-1 inline-flex min-h-10 items-center rounded-full bg-black/40 px-3 text-xs font-medium text-white backdrop-blur hover:bg-black/60"
             >
               <span aria-hidden>{autoRotate ? "❚❚ Pause" : "▶ Play"}</span>
-              <span className="sr-only">Pause slideshow</span>
             </button>
             {items.map((c, i) => (
               <button
@@ -235,10 +220,15 @@ export default function CollectionBrochure() {
                 aria-label={`Go to slide ${i + 1}`}
                 aria-current={i === idx ? "true" : undefined}
                 onClick={() => go(i)}
-                className={`h-1.5 rounded-full transition-all ${
-                  i === idx ? "w-6 bg-white" : "w-1.5 bg-white/50 hover:bg-white/80"
-                }`}
-              />
+                // A small dot inside a 40px hit area.
+                className="group/dot flex h-10 items-center px-1"
+              >
+                <span
+                  className={`block h-1.5 rounded-full transition-all ${
+                    i === idx ? "w-6 bg-white" : "w-1.5 bg-white/50 group-hover/dot:bg-white/80"
+                  }`}
+                />
+              </button>
             ))}
           </div>
         )}

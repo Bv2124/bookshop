@@ -107,7 +107,7 @@ class DeployWipesDiskTests(_TempMedia, TestCase):
 
 @override_settings(STORAGES=DISK_ONLY_STORAGES)
 class RealCoverTests(_TempMedia, TestCase):
-    """Real works get their bundled published cover; invented titles keep the generated one."""
+    """Mapped titles get their bundled cover; any other title keeps the generated one."""
 
     def setUp(self):
         super().setUp()
@@ -141,9 +141,9 @@ class RealCoverTests(_TempMedia, TestCase):
                 self.assertIsNotNone(data, (title, kind))
                 Image.open(io.BytesIO(data)).verify()
 
-    def test_invented_titles_have_no_real_cover(self):
+    def test_unmapped_titles_have_no_real_cover(self):
         from store import covers
-        self.assertIsNone(covers.real_cover_bytes("Python in an Afternoon"))
+        self.assertIsNone(covers.real_cover_bytes("A Brand New Story"))
         self.assertIsNone(covers.real_cover(""))
 
     def test_seed_covers_replaces_generated_cover_and_thumb(self):

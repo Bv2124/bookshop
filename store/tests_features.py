@@ -166,6 +166,24 @@ class CategoryTests(FeatureBase):
         self.assertEqual(self.titles("format=video"), {"Video Book", "Video Title"})
         self.assertEqual(self.client.get("/api/books/?format=epub").status_code, 400)
 
+    def test_filter_by_several_formats_is_an_or(self):
+        self.assertEqual(
+            self.titles("format=audio,video"), {"Thriller Book", "Video Book", "Video Title"}
+        )
+        # Order, case, spaces and repeats don't matter; a single value still works.
+        self.assertEqual(self.titles("format=VIDEO, audio,audio"), self.titles("format=audio,video"))
+        self.assertEqual(
+            self.titles("format=pdf,audio,video"),
+            {"Edu Book", "Owned Title", "Thriller Book", "Video Book", "Video Title"},
+        )
+        # Unknown entries in a list are ignored; nothing known at all is still a 400.
+        self.assertEqual(self.titles("format=audio,epub"), {"Thriller Book"})
+        self.assertEqual(self.titles("format=audio,"), {"Thriller Book"})
+        self.assertEqual(self.client.get("/api/books/?format=epub,mobi").status_code, 400)
+        self.assertEqual(self.client.get("/api/books/?format=,").status_code, 400)
+        # Combines with the other filters as an AND.
+        self.assertEqual(self.titles("format=audio,video&category=education"), {"Video Book"})
+
     def test_filter_by_price(self):
         self.assertEqual(self.titles("price=free"), {"Edu Book"})
         self.assertIn("Thriller Book", self.titles("price=paid"))
@@ -896,6 +914,25 @@ class LibraryFeatureTests(FeatureBase):
         self.assertEqual(self.titles("kind=audio"), ["Gamma Audio"])
         self.assertEqual(self.titles("kind=video"), [])
         self.assertEqual(self.client.get("/api/library/?kind=epub").status_code, 400)
+
+    def test_status_filter_matches_the_frontend_definition(self):
+        # b1 opened at 0% (in progress), b2 at 99% (finished), b3 never opened.
+        ReadingProgress.objects.create(user=self.alice, book=self.b1, percent=0)
+        ReadingProgress.objects.create(user=self.alice, book=self.b2, percent=99)
+        # Someone else's progress must not count for alice.
+        ReadingProgress.objects.create(user=self.bob, book=self.b3, percent=100)
+        self.assertEqual(self.titles("status=in_progress"), ["Alpha Guide"])
+        self.assertEqual(self.titles("status=finished"), ["Beta Notes"])
+        self.assertEqual(self.titles("status=not_started"), ["Gamma Audio"])
+        self.assertEqual(self.get("status=finished").data["count"], 1)
+        self.assertEqual(len(self.titles("status=")), 3)  # empty = no filter
+        ReadingProgress.objects.filter(user=self.alice, book=self.b2).update(percent=98.5)
+        self.assertEqual(self.titles("status=in_progress&ordering=title"), ["Alpha Guide", "Beta Notes"])
+        self.assertEqual(self.titles("status=finished"), [])
+        # Combines with the other filters.
+        self.assertEqual(self.titles("status=in_progress&kind=pdf"), ["Beta Notes"])
+        self.assertEqual(self.titles("status=in_progress&q=alpha"), ["Alpha Guide"])
+        self.assertEqual(self.client.get("/api/library/?status=done").status_code, 400)
 
     def test_title_ordering(self):
         self.assertEqual(self.titles("ordering=title"), ["Alpha Guide", "Beta Notes", "Gamma Audio"])

@@ -1,20 +1,25 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { createReview, deleteReview, listReviews, paths, updateReview } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { optimistic } from "@/lib/cache";
 import { friendlyError, serverMessage } from "@/lib/errors";
 import type { Paginated, Review } from "@/lib/types";
 import { useApiData } from "@/lib/useApiData";
+import { toast } from "@/lib/toast";
 import RatingStars from "./RatingStars";
 import { Alert, btnPrimary, btnSecondary, card, input, LoadError, muted, Skeleton, Spinner } from "./ui";
 
-/** Button styling for the small Edit/Delete links on a review card. */
+/** Button styling for the small Edit/Delete links on a review card (44px/36px tall). */
 const linkBtn =
-  "rounded text-xs font-medium text-zinc-500 underline-offset-2 hover:text-zinc-900 hover:underline disabled:opacity-50 dark:text-zinc-400 dark:hover:text-zinc-100";
+  "inline-flex min-h-11 items-center rounded px-1 text-xs font-medium sm:min-h-9 text-zinc-500 underline-offset-2 hover:text-zinc-900 hover:underline disabled:opacity-50 dark:text-zinc-400 dark:hover:text-zinc-100";
 
 type ReviewPageData = Paginated<Review>;
+
+/** How long a deleted review can be brought back. */
+const UNDO_MS = 6000;
 
 /** Rewrite the review lists of one book in the cache (every page, and the
  *  signed-in user's own `mine=1` entry). Returns the rollback. */
@@ -162,19 +167,35 @@ export default function ReviewSection({
     }
   }
 
-  async function remove(r: Review) {
+  /** Delete without a confirm dialog: the review disappears at once and an Undo
+   *  toast keeps it recoverable. The server delete is only sent once the toast has
+   *  had its chance (there is no "restore" endpoint to undo a real delete). */
+  function remove(r: Review) {
     const own = r.username === user?.username;
-    const prompt = own ? "Delete your review?" : `Delete ${r.username}'s review?`;
-    if (!window.confirm(prompt)) return;
     setNotice(null);
     const rollback = patchReviews(bookId, (results) => results.filter((x) => x.id !== r.id));
     if (editingId === r.id) setEditingId(null);
-    try {
-      await deleteReview(r.id);
-    } catch (err) {
-      rollback();
-      setNotice(serverMessage(err, "Could not delete the review. Please try again."));
-    }
+    let undone = false;
+    const timer = window.setTimeout(async () => {
+      if (undone) return;
+      try {
+        await deleteReview(r.id);
+      } catch (err) {
+        rollback();
+        toast(serverMessage(err, "Could not delete the review. Please try again."), { tone: "error" });
+      }
+    }, UNDO_MS + 300);
+    toast(own ? "Your review was deleted" : `${r.username}'s review was deleted`, {
+      duration: UNDO_MS,
+      action: {
+        label: "Undo",
+        onClick: () => {
+          undone = true;
+          window.clearTimeout(timer);
+          rollback();
+        },
+      },
+    });
   }
 
   function renderReview(r: Review) {
@@ -224,7 +245,7 @@ export default function ReviewSection({
           </p>
         )}
         {canDelete && (
-          <div className="mt-2 flex gap-3">
+          <div className="-ml-1 mt-1 flex gap-2">
             {own && (
               <button type="button" className={linkBtn} disabled={unsaved} onClick={() => startEdit(r)}>
                 Edit
@@ -277,8 +298,31 @@ export default function ReviewSection({
         </form>
       )}
 
+      {/* Say why there is no form instead of hiding it silently. */}
+      {!canReview && (
+        <p className={`text-sm ${muted}`}>
+          {user ? (
+            "Own this book to leave a review."
+          ) : (
+            <>
+              <Link href={`/login?next=${encodeURIComponent(`/books/${bookId}#reviews`)}`} className="font-medium text-zinc-700 underline underline-offset-2 dark:text-zinc-300">
+                Log in
+              </Link>{" "}
+              and own this book to leave a review.
+            </>
+          )}
+        </p>
+      )}
+
       {!first.loading && !first.error && count === 0 && (
-        <p className={`text-sm ${muted}`}>No reviews yet.</p>
+        <div className="rounded-lg border border-dashed border-zinc-300 p-5 text-center dark:border-zinc-700">
+          <p className="font-medium text-zinc-800 dark:text-zinc-200">No reviews yet</p>
+          <p className={`mt-1 text-sm ${muted}`}>
+            {showForm
+              ? "Be the first: pick a star rating above and share a few words."
+              : "Readers who get this book can leave the first review."}
+          </p>
+        </div>
       )}
 
       <div className="space-y-3">

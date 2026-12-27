@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { downloadCsv, getPublisherReport } from "@/lib/api";
 import { friendlyError } from "@/lib/errors";
+import { IconDownload } from "@/components/admin/icons";
 import { formatPriceExact } from "@/lib/format";
 import type { PublisherReport } from "@/lib/types";
 import { PageHeader, StatCard } from "@/components/PageKit";
@@ -42,7 +43,7 @@ export default function AdminReportsPage() {
         subtitle="Sales, commission kept by Vaasi, and what each publisher is still owed."
         actions={
           <button className={btnSecondary} onClick={exportCsv} disabled={exporting || !report}>
-            {exporting ? <Spinner /> : "⬇ Export CSV"}
+            {exporting ? <Spinner /> : <><IconDownload /> Export CSV</>}
           </button>
         }
       />
@@ -89,7 +90,7 @@ export default function AdminReportsPage() {
       {report && (
         <div
           style={{ animationDelay: "240ms" }}
-          className={`${card} anim-fade-up overflow-x-auto transition-shadow duration-300 hover:shadow-md`}
+          className={`${card} anim-fade-up overflow-x-auto`}
         >
           {report.rows.length === 0 ? (
             <p className={`py-16 text-center text-sm ${muted}`}>No publisher sales yet.</p>

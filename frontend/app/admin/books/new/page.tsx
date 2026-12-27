@@ -4,8 +4,10 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ApiError, bulkCreateBooks, getYouTubeInfo, importYouTube } from "@/lib/api";
-import type { BulkResult, YouTubeInfo } from "@/lib/types";
+import type { Book, BulkResult, YouTubeInfo } from "@/lib/types";
+import { normalisePrice } from "@/lib/upload";
 import BookForm from "@/components/admin/BookForm";
+import { IconX } from "@/components/admin/icons";
 import { PageHeader } from "@/components/PageKit";
 import {
   Alert,
@@ -57,17 +59,29 @@ function SingleTab() {
   // Bumped after every save: the new key remounts BookForm so book #3 doesn't
   // start with book #2's title/author still filled in.
   const [saves, setSaves] = useState(0);
-  const done = saves > 0;
+  const [last, setLast] = useState<Book | null>(null);
   return (
     <div className="p-6">
-      {done && (
-        <div className="mb-4">
-          <Alert kind="info">Book created. Add another, or view the catalogue.</Alert>
+      {last && (
+        // A proper finish moment with the next steps one click away (Peak-end).
+        <div role="status" className="anim-pop mb-5 rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm dark:border-emerald-900/60 dark:bg-emerald-950/30">
+          <p className="font-semibold text-emerald-800 dark:text-emerald-300">
+            &ldquo;{last.title}&rdquo; created{last.is_published ? " and live in the store" : " as a draft"}.
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Link href={`/books/${last.id}`} target="_blank" className={btnSecondary}>View</Link>
+            <Link href={`/admin/books/${last.id}/edit`} className={btnSecondary}>Edit</Link>
+            <a href="#title" className={btnSecondary}
+              onClick={(e) => { e.preventDefault(); document.getElementById("title")?.focus(); }}>
+              Add another
+            </a>
+          </div>
         </div>
       )}
       <BookForm
         key={saves}
-        onSaved={() => {
+        onSaved={(saved) => {
+          setLast(saved);
           setSaves((n) => n + 1);
           window.scrollTo({ top: 0, behavior: "smooth" });
           router.refresh();
@@ -86,6 +100,13 @@ interface Row {
   author_name: string;
   price: string;
 }
+
+/** Per-row problems found before sending (Postel: forgiving, but never silently ₹0). */
+interface RowProblem {
+  title?: string;
+  author?: string;
+  price?: string;
+}
 const blankRow = (): Row => ({ title: "", author_name: "", price: "" });
 const blankRows = () => [blankRow(), blankRow(), blankRow()];
 
@@ -96,24 +117,62 @@ function MultipleTab() {
   // Readable per-row messages, numbered by the rows still on screen.
   const [rowErrors, setRowErrors] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [priceAll, setPriceAll] = useState("");
+  const [problems, setProblems] = useState<RowProblem[]>([]);
 
   function setRow(i: number, patch: Partial<Row>) {
+    setProblems((prev) => prev.map((p, idx) => (idx === i ? {} : p)));
     setRows((prev) => prev.map((r, idx) => (idx === i ? { ...r, ...patch } : r)));
+  }
+
+  /** The price a row will be sent with: its own, or the "price for all" default. */
+  const rowPrice = (r: Row) => normalisePrice(r.price) || normalisePrice(priceAll);
+
+  function check(filled: Row[]): RowProblem[] {
+    return filled.map((r) => {
+      const p: RowProblem = {};
+      if (!r.author_name.trim()) p.author = "Add the author (or type Unknown).";
+      const price = rowPrice(r);
+      if (!price) p.price = "Set a price here or in “Price for all”.";
+      else if (!/^\d+(\.\d{1,2})?$/.test(price)) p.price = "Write the price as a number, e.g. 199.";
+      return p;
+    });
   }
 
   async function submit() {
     const filled = rows.filter((r) => r.title.trim());
-    const payload = filled
-      .map((r) => ({
-        title: r.title.trim(),
-        author_name: r.author_name.trim() || "Unknown",
-        price: r.price.trim() || "0",
-        published: today(),
-      }));
-    if (payload.length === 0) {
+    if (filled.length === 0) {
       setError("Add at least one row with a title.");
       return;
     }
+    const found = check(filled);
+    // Problems are shown against the rows on screen, so map back to their indexes.
+    const byRow: RowProblem[] = rows.map((r) => {
+      const i = filled.indexOf(r);
+      return i === -1 ? {} : found[i];
+    });
+    setProblems(byRow);
+    if (found.some((p) => Object.keys(p).length > 0)) {
+      setError("Some rows need a price or an author before they can be created.");
+      return;
+    }
+    const free = filled.filter((r) => Number(rowPrice(r)) === 0);
+    if (
+      free.length > 0 &&
+      !window.confirm(
+        `${free.length} book${free.length === 1 ? " is" : "s are"} priced ₹0 and will be free for everyone:\n\n` +
+          free.map((r) => `• ${r.title.trim()}`).join("\n") +
+          "\n\nCreate anyway?"
+      )
+    ) {
+      return;
+    }
+    const payload = filled.map((r) => ({
+      title: r.title.trim(),
+      author_name: r.author_name.trim(),
+      price: rowPrice(r),
+      published: today(),
+    }));
     setError(null);
     setRowErrors([]);
     setBusy(true);
@@ -123,12 +182,13 @@ function MultipleTab() {
       // Drop the rows that were created (a second click must not duplicate
       // them) and keep only the failed ones, so they can be fixed and resent.
       const failed = res.errors.filter((e) => e.index !== undefined && filled[e.index]);
+      setProblems([]);
       if (failed.length === 0) {
         setRows(blankRows());
       } else {
         setRows(failed.map((e) => filled[e.index!]));
         setRowErrors(
-          failed.map((e, i) => `Row ${i + 1} — ${describeErrors(e.errors ?? e.error)}`)
+          failed.map((e, i) => `Row ${i + 1}: ${describeErrors(e.errors ?? e.error)}`)
         );
       }
     } catch (err) {
@@ -152,35 +212,81 @@ function MultipleTab() {
             Created {result.created.length} book{result.created.length === 1 ? "" : "s"}.
             {result.errors.length > 0 &&
               ` ${result.errors.length} row(s) had errors — they're still below so you can fix them.`}
+            {result.created.length > 0 && (
+              <>
+                {" "}Next, add each book&apos;s cover and files:
+                <ul className="mt-2 flex flex-wrap gap-2">
+                  {result.created.map((b) => (
+                    <li key={b.id}>
+                      <Link href={`/admin/books/${b.id}/edit`} className="font-medium underline">
+                        {b.title}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
           </Alert>
         </div>
       )}
 
+      <div className="mb-4 max-w-xs">
+        <label className={label} htmlFor="price-all">Price for all (₹ INR)</label>
+        <input id="price-all" className={input} value={priceAll} inputMode="decimal" placeholder="e.g. 199"
+          aria-describedby="price-all-hint"
+          onChange={(e) => setPriceAll(e.target.value)} onBlur={() => setPriceAll(normalisePrice(priceAll))} />
+        <p id="price-all-hint" className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+          Used for rows with no price of their own. A blank price is never treated as free.
+        </p>
+      </div>
+
       <div className="space-y-2">
-        <div className="hidden grid-cols-[1fr_1fr_120px_40px] gap-2 px-1 text-xs font-medium uppercase text-zinc-500 dark:text-zinc-400 sm:grid">
-          <span>Title</span>
-          <span>Author</span>
-          <span>Price</span>
+        <div className="hidden grid-cols-[1fr_1fr_120px_44px] gap-2 px-1 text-xs font-medium uppercase text-zinc-500 dark:text-zinc-400 sm:grid">
+          <span>Title *</span>
+          <span>Author *</span>
+          <span>Price *</span>
           <span />
         </div>
-        {rows.map((row, i) => (
-          <div key={i} className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1fr_120px_40px]">
-            <input className={input} placeholder="Title" value={row.title}
-              aria-label={`Row ${i + 1} title`}
-              onChange={(e) => setRow(i, { title: e.target.value })} />
-            <input className={input} placeholder="Author" value={row.author_name}
-              aria-label={`Row ${i + 1} author`}
-              onChange={(e) => setRow(i, { author_name: e.target.value })} />
-            <input className={input} placeholder="0.00" inputMode="decimal" value={row.price}
-              aria-label={`Row ${i + 1} price`}
-              onChange={(e) => setRow(i, { price: e.target.value })} />
-            <button type="button" aria-label={`Remove row ${i + 1}`}
-              className="rounded-md border border-zinc-200 dark:border-zinc-800 text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 hover:text-red-600"
-              onClick={() => setRows((prev) => prev.filter((_, idx) => idx !== i))}>
-              ✕
-            </button>
-          </div>
-        ))}
+        {rows.map((row, i) => {
+          const pr = problems[i] ?? {};
+          const free = row.title.trim() !== "" && rowPrice(row) !== "" && Number(rowPrice(row)) === 0;
+          return (
+            <div key={i}>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1fr_120px_44px]">
+                <input className={input} placeholder="Title" value={row.title}
+                  aria-label={`Row ${i + 1} title`}
+                  onChange={(e) => setRow(i, { title: e.target.value })} />
+                <input className={`${input} ${pr.author ? "!border-red-500" : ""}`} placeholder="Author" value={row.author_name}
+                  aria-label={`Row ${i + 1} author`} aria-invalid={pr.author ? true : undefined}
+                  aria-describedby={pr.author || pr.price ? `row-${i}-problem` : undefined}
+                  onChange={(e) => setRow(i, { author_name: e.target.value })} />
+                <input className={`${input} ${pr.price ? "!border-red-500" : ""}`}
+                  placeholder={normalisePrice(priceAll) ? `${normalisePrice(priceAll)} (all)` : "199"}
+                  inputMode="decimal" value={row.price}
+                  aria-label={`Row ${i + 1} price`} aria-invalid={pr.price ? true : undefined}
+                  aria-describedby={pr.author || pr.price ? `row-${i}-problem` : undefined}
+                  onChange={(e) => setRow(i, { price: e.target.value })}
+                  onBlur={() => setRow(i, { price: normalisePrice(row.price) })} />
+                <button type="button" aria-label={`Remove row ${i + 1}`}
+                  className="inline-flex min-h-11 items-center justify-center rounded-md border border-zinc-200 text-zinc-500 hover:bg-zinc-100 hover:text-red-600 dark:border-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-800 sm:min-h-9"
+                  onClick={() => {
+                    setRows((prev) => prev.filter((_, idx) => idx !== i));
+                    setProblems((prev) => prev.filter((_, idx) => idx !== i));
+                  }}>
+                  <IconX />
+                </button>
+              </div>
+              {(pr.author || pr.price) && (
+                <p id={`row-${i}-problem`} className="mt-1 text-xs font-medium text-red-600 dark:text-red-400">
+                  Row {i + 1}: {[pr.author, pr.price].filter(Boolean).join(" ")}
+                </p>
+              )}
+              {free && !pr.price && (
+                <p className="mt-1 text-xs font-medium text-amber-700 dark:text-amber-400">Row {i + 1}: ₹0 makes this book free for everyone.</p>
+              )}
+            </div>
+          );
+        })}
       </div>
 
       <div className="mt-4 flex gap-2">
@@ -229,8 +335,9 @@ function YouTubeTab() {
   const urls = () =>
     text.split("\n").map((l) => l.trim()).filter(Boolean);
   const hasUrls = text.trim() !== "";
-  const priceSet = price.trim() !== "";
-  const isFree = priceSet && Number(price) === 0;
+  const cleanPrice = normalisePrice(price);
+  const priceSet = cleanPrice !== "";
+  const isFree = priceSet && Number(cleanPrice) === 0;
 
   async function preview() {
     const list = urls();
@@ -264,7 +371,7 @@ function YouTubeTab() {
     setImporting(true);
     setError(null);
     try {
-      const res = await importYouTube(list, price.trim(), isPublished);
+      const res = await importYouTube(list, cleanPrice, isPublished);
       setResult(res);
       if (res.created.length > 0) {
         setText("");
@@ -309,7 +416,7 @@ function YouTubeTab() {
           <input id="yt-price" className={`${input} w-32`} value={price} inputMode="decimal"
             required placeholder="e.g. 199"
             aria-describedby={isFree ? "yt-price-free" : undefined}
-            onChange={(e) => setPrice(e.target.value)} />
+            onChange={(e) => setPrice(e.target.value)} onBlur={() => setPrice(cleanPrice)} />
         </div>
         <label className="flex items-center gap-2 pb-2 text-sm text-zinc-700 dark:text-zinc-300">
           <input type="checkbox" checked={isPublished}
@@ -331,7 +438,7 @@ function YouTubeTab() {
 
       {isFree && (
         <p id="yt-price-free" className="mt-2 text-xs font-medium text-amber-700 dark:text-amber-400">
-          ⚠ ₹0 makes the video free for everyone.
+          ₹0 makes the video free for everyone.
         </p>
       )}
 
@@ -352,7 +459,7 @@ function YouTubeTab() {
                 </>
               ) : (
                 <div className="min-w-0">
-                  <p className="truncate text-sm font-medium text-red-600">⚠ {p.error}</p>
+                  <p className="truncate text-sm font-medium text-red-600 dark:text-red-400">{p.error}</p>
                   <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">{p.url}</p>
                 </div>
               )}
@@ -369,10 +476,10 @@ function YouTubeTab() {
 export default function AddBooksPage() {
   const [tab, setTab] = useState<Tab>("single");
 
-  const tabs: { key: Tab; label: string; icon: string }[] = [
-    { key: "single", label: "Single book", icon: "📖" },
-    { key: "multiple", label: "Multiple", icon: "🗂️" },
-    { key: "youtube", label: "From YouTube", icon: "▶️" },
+  const tabs: { key: Tab; label: string }[] = [
+    { key: "single", label: "Single book" },
+    { key: "multiple", label: "Several at once" },
+    { key: "youtube", label: "From YouTube" },
   ];
 
   return (
@@ -388,21 +495,22 @@ export default function AddBooksPage() {
       {/* The tab switcher is the card's header, so tabs and form read as one block. */}
       <div
         style={{ animationDelay: "60ms" }}
-        className={`${card} anim-fade-up overflow-hidden transition-shadow duration-300 hover:shadow-md`}
+        className={`${card} anim-fade-up`}
       >
       <div className="border-b border-zinc-100 p-3 dark:border-zinc-800">
       <div className="inline-flex flex-wrap rounded-lg bg-zinc-100 p-1 dark:bg-zinc-950">
         {tabs.map((t) => (
           <button
             key={t.key}
+            type="button"
+            aria-pressed={tab === t.key}
             onClick={() => setTab(t.key)}
-            className={`rounded-md px-4 py-1.5 text-sm font-medium transition-colors ${
+            className={`min-h-11 rounded-md px-4 py-1.5 text-sm font-medium sm:min-h-9 transition-colors ${
               tab === t.key
                 ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-sm"
                 : "text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
             }`}
           >
-            <span className="mr-1.5">{t.icon}</span>
             {t.label}
           </button>
         ))}

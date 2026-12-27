@@ -1,5 +1,6 @@
 // Contact page. The support address comes from NEXT_PUBLIC_SUPPORT_EMAIL
-// (lib/site.ts); until it is set we say so instead of showing a dead link.
+// (lib/site.ts); until it is set we show a customer-friendly fallback (never
+// the env var name) instead of a dead link.
 
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -40,8 +41,12 @@ export default function ContactPage() {
                 {SUPPORT_EMAIL}
               </a>
             ) : (
+              // Never show configuration details to customers: point them at
+              // the pre-filled help on their orders instead.
               <p className={`mt-0.5 text-sm ${muted}`}>
-                Support e-mail not configured yet — set <code>NEXT_PUBLIC_SUPPORT_EMAIL</code>.
+                Our support inbox is being set up. For anything about a purchase, open{" "}
+                <Link href="/orders" className={link}>your orders</Link> — each order shows its id and
+                payment status.
               </p>
             )}
           </div>
@@ -49,16 +54,12 @@ export default function ContactPage() {
       </InfoSection>
 
       <InfoSection>
-        <p>To help us sort things out quickly, please include:</p>
-        <ul className="list-disc space-y-1 pl-5">
-          <li>the username you sign in with,</li>
-          <li>
-            the order id shown on your{" "}
-            <Link href="/orders" className={link}>Orders</Link> page (it starts with{" "}
-            <code>order_</code>), and
-          </li>
-          <li>what you expected to happen and what happened instead.</li>
-        </ul>
+        <p>
+          <strong className="font-semibold">About an order?</strong> Open{" "}
+          <Link href="/orders" className={link}>your orders</Link> and tap &ldquo;Get help with this
+          order&rdquo; — the email arrives with your username, order id and item already filled in.
+        </p>
+        <p>For anything else, tell us what you expected to happen and what happened instead.</p>
         <p className={muted}>
           See also our <Link href="/refunds" className={link}>refund policy</Link>,{" "}
           <Link href="/terms" className={link}>terms</Link> and{" "}

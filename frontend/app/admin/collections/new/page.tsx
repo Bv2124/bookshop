@@ -20,10 +20,10 @@ export default function NewCollectionPage() {
       <PageHeader title="New collection" className="mt-1 !mb-4" />
       <div
         style={{ animationDelay: "60ms" }}
-        className={`${card} anim-fade-up p-6 transition-shadow duration-300 hover:shadow-md`}
+        className={`${card} anim-fade-up p-6`}
       >
         <CollectionForm
-          onSaved={(saved: Collection) => router.push(`/admin/collections/${saved.slug}/edit`)}
+          onSaved={(saved: Collection) => router.push(`/admin/collections/${saved.slug}/edit?created=1`)}
         />
       </div>
     </div>

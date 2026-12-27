@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { downloadCsv, getMySalesReport } from "@/lib/api";
 import { friendlyError } from "@/lib/errors";
+import { IconDownload } from "@/components/admin/icons";
 import type { SalesReport } from "@/lib/types";
 import ReportTable from "@/components/publisher/ReportTable";
 import { DashCard, PageHeader } from "@/components/PageKit";
@@ -39,7 +40,7 @@ export default function PublisherReportsPage() {
         subtitle="Refunds are already netted out of these figures."
         actions={
           <button className={btnSecondary} onClick={exportCsv} disabled={exporting || !report}>
-            {exporting ? <Spinner /> : "⬇ Export CSV"}
+            {exporting ? <Spinner /> : <><IconDownload /> Export CSV</>}
           </button>
         }
       />

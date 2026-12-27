@@ -76,7 +76,7 @@ export default function ChaptersEditor({
   return (
     <div className="space-y-2">
       {rows.length > 0 && (
-        <div className="hidden grid-cols-[1.5rem_1fr_5rem_6rem_6rem_4.5rem] gap-2 px-1 text-xs font-medium text-zinc-500 sm:grid dark:text-zinc-400">
+        <div className="hidden grid-cols-[1.5rem_1fr_5rem_6rem_6rem_6.5rem] gap-2 px-1 text-xs font-medium text-zinc-500 sm:grid dark:text-zinc-400">
           <span>#</span>
           <span>Title</span>
           <span>PDF page</span>
@@ -86,7 +86,7 @@ export default function ChaptersEditor({
         </div>
       )}
       {rows.map((r, i) => (
-        <div key={r.key} className="grid grid-cols-[1.5rem_1fr] items-center gap-2 rounded-lg bg-zinc-50 p-2 sm:grid-cols-[1.5rem_1fr_5rem_6rem_6rem_4.5rem] sm:bg-transparent sm:p-0 dark:bg-zinc-900 sm:dark:bg-transparent">
+        <div key={r.key} className="grid grid-cols-[1.5rem_1fr] items-center gap-2 rounded-lg bg-zinc-50 p-2 sm:grid-cols-[1.5rem_1fr_5rem_6rem_6rem_6.5rem] sm:bg-transparent sm:p-0 dark:bg-zinc-900 sm:dark:bg-transparent">
           <span className="text-xs tabular-nums text-zinc-400">{i + 1}</span>
           <input className={cell} value={r.title} placeholder="Chapter title" aria-label={`Chapter ${i + 1} title`} onChange={(e) => update(r.key, { title: e.target.value })} />
           <input className={`${cell} max-sm:col-start-2`} value={r.page} inputMode="numeric" placeholder="page" aria-label={`Chapter ${i + 1} PDF page`} onChange={(e) => update(r.key, { page: e.target.value })} />
@@ -114,7 +114,7 @@ export default function ChaptersEditor({
         </div>
       ))}
       <div className="flex flex-wrap items-center gap-3">
-        <button type="button" onClick={add} className="rounded-md border border-dashed border-zinc-300 px-3 py-1.5 text-sm text-zinc-700 transition hover:border-zinc-500 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-900">
+        <button type="button" onClick={add} className="min-h-11 rounded-md border border-dashed border-zinc-300 px-3 py-1.5 sm:min-h-9 text-sm text-zinc-700 transition hover:border-zinc-500 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-900">
           + Add chapter
         </button>
         <span className={`${label} !mb-0 font-normal text-zinc-500`}>Times as 75, 1:15 or 1:01:15. Leave a format blank if the chapter isn&apos;t in it.</span>
@@ -132,7 +132,7 @@ function IconButton({ children, label: text, onClick, disabled }: { children: Re
       disabled={disabled}
       aria-label={text}
       title={text}
-      className="h-7 w-7 rounded-md text-sm text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-30 dark:hover:bg-zinc-800 dark:hover:text-white"
+      className="inline-flex h-11 w-11 items-center justify-center rounded-md text-sm sm:h-8 sm:w-8 text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-30 dark:hover:bg-zinc-800 dark:hover:text-white"
     >
       {children}
     </button>

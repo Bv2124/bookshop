@@ -6,11 +6,11 @@ import { friendlyError } from "@/lib/errors";
 import { formatPriceExact } from "@/lib/format";
 import type { EarningEntry, Payout, PublisherSummary } from "@/lib/types";
 import EarningsTable from "@/components/publisher/EarningsTable";
-import StatCard from "@/components/publisher/StatCard";
 import { tbodyCls, theadCls } from "@/components/publisher/ReportTable";
 import Pagination from "@/components/Pagination";
-import { DashCard, PageHeader } from "@/components/PageKit";
-import { Alert, muted, PageLoader } from "@/components/ui";
+import { TableShell } from "@/components/admin/TableKit";
+import { DashCard, PageHeader, StatCard } from "@/components/PageKit";
+import { Alert, muted } from "@/components/ui";
 
 export default function PublisherEarningsPage() {
   const [summary, setSummary] = useState<PublisherSummary | null>(null);
@@ -19,6 +19,7 @@ export default function PublisherEarningsPage() {
   const [page, setPage] = useState(1);
   const [payouts, setPayouts] = useState<Payout[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -35,6 +36,7 @@ export default function PublisherEarningsPage() {
       .then((res) => {
         setRows(res.results);
         setCount(res.count);
+        setLoaded(true);
       })
       .catch((err) => setError(friendlyError(err, "Couldn't load your earnings.")))
       .finally(() => setLoading(false));
@@ -52,22 +54,25 @@ export default function PublisherEarningsPage() {
 
       {summary && (
         <div className="grid gap-4 sm:grid-cols-3">
-          <StatCard index={0} label="Balance due" value={formatPriceExact(summary.balance)} hint="We pay this out manually" accent />
-          <StatCard index={1} label="Lifetime earnings" value={formatPriceExact(summary.lifetime_net)} />
-          <StatCard index={2} label="Paid out" value={formatPriceExact(summary.paid_out)} />
+          <StatCard index={0} label="Balance due" value={Number(summary.balance) || 0} format={formatPriceExact}
+            hint="We pay this out manually" accent="bg-teal-500" />
+          <StatCard index={1} label="Lifetime earnings" value={Number(summary.lifetime_net) || 0} format={formatPriceExact}
+            hint="After commission" accent="bg-indigo-500" />
+          <StatCard index={2} label="Paid out" value={Number(summary.paid_out) || 0} format={formatPriceExact}
+            accent="bg-emerald-500" />
         </div>
       )}
 
       <DashCard title="Ledger" meta={count > 0 ? `${count} ${count === 1 ? "entry" : "entries"}` : undefined} index={3} id="ledger">
-        {loading ? (
-          <PageLoader />
-        ) : rows.length === 0 ? (
-          <p className={`py-12 text-center text-sm ${muted}`}>No earnings yet.</p>
-        ) : (
+        <TableShell
+          loading={loading}
+          initial={!loaded && loading}
+          empty={rows.length === 0 ? <p className={`py-12 text-center text-sm ${muted}`}>No earnings yet.</p> : undefined}
+        >
           <div className="-mx-5 overflow-x-auto">
             <EarningsTable rows={rows} />
           </div>
-        )}
+        </TableShell>
         <div className="mt-3 empty:hidden">
           <Pagination
             count={count}

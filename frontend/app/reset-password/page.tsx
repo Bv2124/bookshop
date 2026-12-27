@@ -7,12 +7,9 @@ import { confirmPasswordReset } from "@/lib/api";
 import { serverMessage } from "@/lib/errors";
 import Container from "@/components/Container";
 import { AuthCard, GlowPage, proseLink, surface } from "@/components/PageShell";
-import { Alert, btnPrimary, input, label, muted, Spinner } from "@/components/ui";
+import { Alert, btnCta, input, label, muted, Spinner } from "@/components/ui";
 import PasswordInput from "@/components/PasswordInput";
-
-// Mirrors Django's AUTH_PASSWORD_VALIDATORS so users see the rules up front.
-const PASSWORD_RULES =
-  "At least 8 characters, not just numbers, not too similar to your username or email.";
+import PasswordRules from "@/components/PasswordRules";
 
 function ResetForm() {
   const params = useSearchParams();
@@ -23,6 +20,9 @@ function ResetForm() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
+  // Returned by the server once the code checks out: shown so nobody has to
+  // remember which username goes with this address.
+  const [username, setUsername] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   async function onSubmit(e: React.FormEvent) {
@@ -30,7 +30,8 @@ function ResetForm() {
     setError(null);
     setBusy(true);
     try {
-      await confirmPasswordReset({ email: email.trim(), code: code.trim(), new_password: password });
+      const res = await confirmPasswordReset({ email: email.trim(), code: code.trim(), new_password: password });
+      setUsername(res.username ?? null);
       setDone(true);
     } catch (err) {
       setError(serverMessage(err, "Couldn't reset your password. Please try again."));
@@ -52,7 +53,16 @@ function ResetForm() {
             </div>
             <h1 className="text-xl font-bold text-zinc-900 dark:text-zinc-100">Password updated</h1>
             <p className={`mt-1 text-sm ${muted}`}>You can now sign in with your new password.</p>
-            <Link href="/login" className={`${btnPrimary} mt-5`}>
+            {username && (
+              <p className="mt-3 rounded-lg bg-zinc-100 px-3 py-2 text-sm text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200">
+                Your username is <strong className="font-mono">{username}</strong>
+                <span className={`block text-xs ${muted}`}>You can also log in with your email address.</span>
+              </p>
+            )}
+            <Link
+              href={`/login?reason=password_reset${username ? `&username=${encodeURIComponent(username)}` : ""}`}
+              className={`${btnCta} mt-5`}
+            >
               Log in
             </Link>
           </div>
@@ -130,11 +140,9 @@ function ResetForm() {
             required
             aria-describedby="password-rules"
           />
-          <p id="password-rules" className={`mt-1 text-xs ${muted}`}>
-            {PASSWORD_RULES}
-          </p>
+          <PasswordRules id="password-rules" password={password} email={email} />
         </div>
-        <button type="submit" className={`${btnPrimary} w-full`} disabled={busy || code.length < 6}>
+        <button type="submit" className={`${btnCta} w-full`} disabled={busy || code.length < 6}>
           {busy ? <Spinner /> : "Update password"}
         </button>
       </form>

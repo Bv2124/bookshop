@@ -49,6 +49,15 @@ export function worthShowing(shelf: Book[], ...alreadyShown: Book[][]): boolean 
   return !alreadyShown.some((s) => isSameSet(shelf, s));
 }
 
+/** Fewest distinct books a home shelf needs before it is shown at all: a row of
+ *  one to three covers leaves a big empty gap on desktop and reads as broken. */
+export const MIN_SHELF_BOOKS = 4;
+
+/** The shelf's books when there are enough of them to be worth a row, else []. */
+export function fullShelf(books: Book[], min = MIN_SHELF_BOOKS): Book[] {
+  return uniqueBooks(books).length >= min ? books : [];
+}
+
 /** Cheap-and-cheerful shelf: paid books at or under `max`, cheapest first. */
 export function underPrice(books: Book[], max: number): Book[] {
   return books
@@ -73,15 +82,17 @@ export interface ShelfRow<K extends string = string> {
  * every row. Rows are served in `claimOrder` (narrow rows such as audio and video
  * first, so the broad "new arrivals" row can't take their only titles); each takes
  * books no earlier row has taken. A row left with fewer than `minSize` books is
- * topped back up from its own list (repeats are better than a near-empty row).
- * The original order of each row is kept, and each is capped at `maxSize`.
+ * topped back up from its own list (repeats are better than a near-empty row),
+ * but never with a book already on `maxRows` rows, so no cover shows up on
+ * every shelf. The original order of each row is kept, and each is capped at
+ * `maxSize`.
  */
 export function distributeShelves<K extends string>(
   rows: ShelfRow<K>[],
   claimOrder: K[],
-  { minSize = 4, maxSize = 10 }: { minSize?: number; maxSize?: number } = {}
+  { minSize = 4, maxSize = 10, maxRows = 2 }: { minSize?: number; maxSize?: number; maxRows?: number } = {}
 ): Record<K, Book[]> {
-  const claimed = new Set<number>();
+  const shown = new Map<number, number>(); // book id -> rows it is on
   const out = {} as Record<K, Book[]>;
   const byKey = new Map(rows.map((r) => [r.key, r]));
   const order = [...claimOrder, ...rows.map((r) => r.key).filter((k) => !claimOrder.includes(k))];
@@ -89,16 +100,16 @@ export function distributeShelves<K extends string>(
     const row = byKey.get(key);
     if (!row) continue;
     const pool = uniqueBooks(row.noVideoOnly ? row.books.filter((b) => !isVideoOnly(b)) : row.books);
-    const fresh = new Set(pool.filter((b) => !claimed.has(b.id)).map((b) => b.id));
+    const fresh = new Set(pool.filter((b) => !shown.has(b.id)).map((b) => b.id));
     if (fresh.size < minSize) {
       // Top up with repeats, in the row's own order, until it reaches minSize.
       for (const b of pool) {
         if (fresh.size >= minSize) break;
-        fresh.add(b.id);
+        if ((shown.get(b.id) ?? 0) < maxRows) fresh.add(b.id);
       }
     }
     const books = pool.filter((b) => fresh.has(b.id)).slice(0, maxSize);
-    books.forEach((b) => claimed.add(b.id));
+    books.forEach((b) => shown.set(b.id, (shown.get(b.id) ?? 0) + 1));
     out[key] = books;
   }
   return out;

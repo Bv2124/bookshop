@@ -4,6 +4,7 @@ import Link from "next/link";
 import { continueEntries, type GuestEntry, type GuestKind } from "@/lib/guestShelf";
 import BookCover, { thumbOf } from "@/components/BookCover";
 import { useGuestShelf } from "@/components/home/GuestBookmarkButton";
+import { btnPrimary } from "@/components/ui";
 
 const KIND_LABEL: Record<GuestKind, string> = {
   bookmark: "🔖 Saved for later",
@@ -32,9 +33,10 @@ export default function GuestContinueRow({ entries, signupHref }: { entries: Gue
         </h2>
         <p className="text-sm text-zinc-600 dark:text-zinc-400">
           Saved in this browser.{" "}
-          <Link href={signupHref} className="font-semibold text-violet-700 underline-offset-4 hover:underline dark:text-emerald-300">
-            Create a free account to sync across devices
-          </Link>
+          <Link href={signupHref} className="font-semibold text-violet-700 underline-offset-4 hover:underline dark:text-violet-300">
+            Create free account
+          </Link>{" "}
+          to sync across devices.
         </p>
       </div>
       <ul className="flex snap-x gap-4 overflow-x-auto pb-2 pt-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -50,11 +52,10 @@ export default function GuestContinueRow({ entries, signupHref }: { entries: Gue
             <div className="flex min-w-0 flex-1 flex-col">
               <p className="line-clamp-2 text-sm font-semibold leading-snug text-zinc-900 dark:text-white">{book.title}</p>
               <p className="mt-0.5 text-xs text-zinc-600 dark:text-zinc-400">{KIND_LABEL[kind]}</p>
-              <Link
-                href={`/books/${book.id}`}
-                className="mt-auto inline-flex items-center justify-center gap-1 rounded-md bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-zinc-700 dark:bg-white dark:text-zinc-900 dark:hover:bg-zinc-200"
-              >
-                Pick up where you left off
+              {/* Guests' previews don't record a position, so this opens the book page
+                  (where the sample / clip lives) and says exactly that. */}
+              <Link href={`/books/${book.id}`} className={`${btnPrimary} mt-auto w-full`}>
+                Open book
               </Link>
             </div>
           </li>

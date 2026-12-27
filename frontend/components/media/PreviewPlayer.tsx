@@ -94,7 +94,7 @@ export default function PreviewPlayer({
   function onTimeUpdate() {
     const el = mediaRef.current;
     if (!el) return;
-    setTime(el.currentTime);
+    setTime(Math.min(el.currentTime, limit));
     if (el.currentTime >= limit) {
       el.pause();
       setEnded(true);

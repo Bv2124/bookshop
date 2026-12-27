@@ -16,7 +16,7 @@ Public API:
     render_collection_cover(name, *, width=1200, fmt="webp") -> ContentFile
     render_collection_promo(name, *, width=1600, fmt="webp") -> ContentFile
     fetch_cover(title, author) -> bytes | None    # Open Library (DEV/SEED only)
-    real_cover(title) -> ContentFile | None       # bundled published cover, if any
+    real_cover(title) -> ContentFile | None       # bundled cover for this title, if any
     theme_colors(title) -> (c0, c1, accent)
 """
 from __future__ import annotations
@@ -326,9 +326,11 @@ def render_collection_promo(name, *, width=1600, fmt="webp"):
 
 
 # --- Bundled real covers ----------------------------------------------------
-# The published covers of the real works in the showcase catalogue, shipped in
-# store/real_covers/ (sources and licences in SOURCES.md there). Keyed by exact
-# book title; every other book keeps its generated cover.
+# Shipped in store/real_covers/ (sources and licences in SOURCES.md there), keyed
+# by exact book title: the published covers of the real works in the showcase
+# catalogue, and for the invented demo titles a public-domain painting or
+# illustration that fits the book, with its title and author set on it. Any
+# other book keeps its generated cover.
 
 REAL_COVERS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "real_covers")
 REAL_COVER_FILES = {
@@ -346,6 +348,22 @@ REAL_COVER_FILES = {
     # Three items of one film: a different official poster each, so shelves vary.
     "Big Buck Bunny (YouTube Edition)": "bunny-poster2.webp",
     "Big Buck Bunny: Ten-Second Teaser": "bunny-rodents.webp",
+    # Invented demo titles (seed_learning_demo.py): fitting public-domain art.
+    "Python in an Afternoon": "book-python.webp",
+    "How the Internet Works": "book-internet.webp",
+    "Money Basics": "book-money.webp",
+    "Brains and Learning": "book-brain.webp",
+    "The Last Train to Halden": "book-train.webp",
+    "Silent Frequency": "book-silent.webp",
+    "The Lighthouse Ledger": "book-lighthouse.webp",
+    "Pip the Penguin Learns to Share": "book-penguin.webp",
+    "The Little Cloud's Big Journey": "book-cloud.webp",
+    "Zara and the Number Garden": "book-garden.webp",
+    "Small Steps, Big Habits": "book-habits.webp",
+    "Calm Mind, Clear Day": "book-calm.webp",
+    "Speak with Confidence": "book-speak.webp",
+    "Study Smarter: 10 Quick Tips": "book-study.webp",
+    "A Bedtime Story Sampler": "book-bedtime.webp",
 }
 
 

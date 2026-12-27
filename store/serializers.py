@@ -181,9 +181,11 @@ class UserSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = [
-            "id", "username", "email", "is_staff", "is_superuser",
+            "id", "username", "email", "first_name", "last_name", "is_staff", "is_superuser",
             "email_verified", "publisher_status", "marketing_opt_in", "daily_goal_minutes",
         ]
+        # Changed only through PATCH /auth/me/ (AccountUpdateSerializer).
+        read_only_fields = ["first_name", "last_name"]
 
     def get_marketing_opt_in(self, obj) -> bool:
         profile = getattr(obj, "profile", None)
@@ -208,6 +210,9 @@ class AccountUpdateSerializer(serializers.Serializer):
     marketing_opt_in = serializers.BooleanField(required=False)
     # 0 turns the daily goal off; 4 hours is plenty for a reading goal.
     daily_goal_minutes = serializers.IntegerField(required=False, min_value=0, max_value=240)
+    # The name printed on certificates ("Name on certificate"). Blank clears it.
+    first_name = serializers.CharField(required=False, allow_blank=True, max_length=150)
+    last_name = serializers.CharField(required=False, allow_blank=True, max_length=150)
 
 
 def normalize_email(value: str) -> str:
@@ -1106,9 +1111,33 @@ class CollectionDetailSerializer(CollectionListSerializer):
     """Adds the ordered list of books for the collection page."""
 
     books = serializers.SerializerMethodField()
+    # "Complete the collection" (store/pricing.py): the bundle price prorated by
+    # the books this user still lacks — exactly what checkout charges. Same
+    # decimal-string format as ``price``; equal to it for anonymous users.
+    price_for_you = serializers.SerializerMethodField()
+    owned_count = serializers.SerializerMethodField()
 
     class Meta(CollectionListSerializer.Meta):
-        fields = CollectionListSerializer.Meta.fields + ["books"]
+        fields = CollectionListSerializer.Meta.fields + [
+            "books", "price_for_you", "owned_count",
+        ]
+
+    def _quote(self, obj):
+        cache = self.__dict__.setdefault("_quotes", {})
+        if obj.pk not in cache:
+            from .pricing import collection_quote
+
+            user = getattr(self.context.get("request"), "user", None)
+            cache[obj.pk] = collection_quote(
+                user, obj, books=[item.book for item in obj.items.all()]
+            )
+        return cache[obj.pk]
+
+    def get_price_for_you(self, obj) -> str:
+        return str(self._quote(obj).price)
+
+    def get_owned_count(self, obj) -> int:
+        return self._quote(obj).owned_count
 
     def get_books(self, obj):
         # Reuse the prefetched, ordered items (the retrieve queryset prefetches

@@ -83,6 +83,16 @@ def _shares(payment: Payment) -> list[tuple[Book, Decimal]]:
     ]
     if not books:
         return []
+    # "Complete the collection" (store/pricing.py): a buyer who already owned
+    # some of the books paid only for the rest, so only those books share the
+    # payment — the owned ones' publishers were paid when they were first sold.
+    from .pricing import owned_in_collection
+
+    owned_before = owned_in_collection(
+        payment.user, collection, books, before=payment.created_at
+    )
+    if owned_before and len(owned_before) < len(books):
+        books = [b for b in books if b.id not in owned_before]
     # A bundle's price is split in proportion to the books' own prices (equally
     # if they're all free), so each publisher is credited for their part of it.
     total = sum((Decimal(b.price) for b in books), ZERO)
@@ -308,6 +318,72 @@ def submit_book(book: Book) -> Book:
     return book
 
 
+# What a reviewer approves: (snapshot key, label, kind). Files (and the video
+# link) are compared by stored name only - the reviewer just needs to know the
+# content was swapped, not two opaque storage paths.
+REVIEW_SNAPSHOT_FIELDS = (
+    ("title", "Title", "text"),
+    ("author", "Author", "text"),
+    ("category", "Category", "text"),
+    ("price", "Price", "price"),
+    ("description", "Description", "long"),
+    ("cover_image", "Cover", "file"),
+    ("pdf_file", "PDF", "file"),
+    ("audio_file", "Audio", "file"),
+    ("video_file", "Video", "file"),
+    ("video_url", "Video link", "file"),
+)
+_LONG_TEXT_PREVIEW = 140
+
+
+def review_snapshot(book: Book) -> dict:
+    """The review-relevant state of ``book`` as plain JSON (stored on approval)."""
+    def name(f) -> str:
+        return (f.name or "") if f else ""
+
+    return {
+        "title": book.title,
+        "description": book.description or "",
+        "price": str(money(book.price)),
+        "author": book.author.name if book.author_id else "",
+        "category": book.category.name if book.category_id else "",
+        "pdf_file": name(book.pdf_file),
+        "audio_file": name(book.audio_file),
+        "video_file": name(book.video_file),
+        "video_url": book.video_url or "",
+        "cover_image": name(book.cover_image),
+    }
+
+
+def changes_since_approval(book: Book) -> list[dict] | None:
+    """``None`` if the book was never approved, else ``[{field, label, before,
+    after}]`` for every review field that differs from the approved snapshot.
+    A file change reports ``before: None`` and ``after`` "replaced" / "added" /
+    "removed"; long text is trimmed to a preview."""
+    snap = book.approved_snapshot
+    if snap is None:
+        return None
+    now = review_snapshot(book)
+    out = []
+    for field, label, kind in REVIEW_SNAPSHOT_FIELDS:
+        if field not in snap:
+            continue
+        before, after = snap.get(field) or "", now.get(field) or ""
+        if before == after:
+            continue
+        if kind == "file":
+            change = "replaced" if before and after else ("added" if after else "removed")
+            out.append({"field": field, "label": label, "before": None, "after": change})
+            continue
+        if kind == "long":
+            before, after = (
+                v if len(v) <= _LONG_TEXT_PREVIEW else v[: _LONG_TEXT_PREVIEW - 1] + "\u2026"
+                for v in (before, after)
+            )
+        out.append({"field": field, "label": label, "before": before, "after": after})
+    return out
+
+
 def approve_book(book: Book) -> Book:
     R = Book.ReviewStatus
     if book.review_status != R.PENDING:
@@ -317,7 +393,9 @@ def approve_book(book: Book) -> Book:
     book.review_status = R.APPROVED
     book.review_note = ""
     book.is_published = True
-    book.save(update_fields=["review_status", "review_note", "is_published"])
+    # The baseline the next resubmission is compared against (admin queue).
+    book.approved_snapshot = review_snapshot(book)
+    book.save(update_fields=["review_status", "review_note", "is_published", "approved_snapshot"])
     if book.publisher_id:
         emails.send_notice(
             book.publisher.user,

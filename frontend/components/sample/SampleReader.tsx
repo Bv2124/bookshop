@@ -131,7 +131,7 @@ export default function SampleReader({ book, onClose }: { book: SampleBook; onCl
             type="button"
             onClick={onClose}
             aria-label="Close sample"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-zinc-500 hover:bg-zinc-900/5 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-white/10 dark:hover:text-white"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-zinc-500 hover:bg-zinc-900/5 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-white/10 dark:hover:text-white"
           >
             ✕
           </button>
@@ -242,7 +242,7 @@ export default function SampleReader({ book, onClose }: { book: SampleBook; onCl
               type="button"
               onClick={() => go(-1)}
               disabled={page <= 1}
-              className="rounded-full border border-zinc-300 px-4 py-2 text-sm font-semibold hover:bg-zinc-50 disabled:opacity-40 dark:border-white/20 dark:hover:bg-white/10"
+              className="inline-flex min-h-11 items-center rounded-lg border border-zinc-300 px-4 py-2 text-sm font-semibold hover:bg-zinc-50 disabled:opacity-40 dark:border-white/20 dark:hover:bg-white/10"
             >
               ← Previous
             </button>
@@ -260,7 +260,7 @@ export default function SampleReader({ book, onClose }: { book: SampleBook; onCl
               type="button"
               onClick={() => go(1)}
               disabled={atEnd}
-              className="rounded-full bg-zinc-900 px-4 py-2 text-sm font-semibold text-white hover:scale-105 disabled:opacity-40 disabled:hover:scale-100 dark:bg-white dark:text-zinc-900"
+              className="inline-flex min-h-11 items-center rounded-lg bg-zinc-900 px-4 py-2 text-sm font-semibold text-white hover:scale-105 disabled:opacity-40 disabled:hover:scale-100 dark:bg-white dark:text-zinc-900"
             >
               Next →
             </button>

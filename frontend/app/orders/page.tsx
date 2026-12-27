@@ -3,13 +3,15 @@
 // Order history ("receipts"): every payment attempt for the signed-in user,
 // newest first, with the gateway order id support will ask for.
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { getPayments, paths } from "@/lib/api";
 import { useApiData } from "@/lib/useApiData";
 import { friendlyError } from "@/lib/errors";
 import type { Payment } from "@/lib/types";
 import { formatPrice } from "@/lib/format";
+import { useAuth } from "@/lib/auth";
+import { SUPPORT_EMAIL } from "@/lib/site";
 import ProtectedRoute from "@/components/ProtectedRoute";
 import Container from "@/components/Container";
 import { PageHeader } from "@/components/PageKit";
@@ -35,9 +37,55 @@ function resumeHref(p: Payment): string | null {
   return null;
 }
 
+/** Copies the order id so nobody has to retype "order_…" for support (Miller). */
+function CopyId({ value }: { value: string }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(value);
+    } catch {
+      window.prompt("Copy the order id:", value);
+      return;
+    }
+    setCopied(true);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setCopied(false), 2000);
+  }
+  return (
+    <button
+      type="button"
+      onClick={() => void copy()}
+      className="inline-flex min-h-9 items-center rounded-md px-2 text-xs font-medium text-violet-700 hover:bg-violet-50 dark:text-violet-300 dark:hover:bg-violet-500/10"
+      aria-label={copied ? "Order id copied" : `Copy order id ${value}`}
+    >
+      {copied ? "✓ Copied" : "Copy"}
+    </button>
+  );
+}
+
+/** A support email with the username, order id and item already filled in. */
+function helpHref(p: Payment, username: string): string {
+  if (!SUPPORT_EMAIL) return "/contact";
+  const subject = `Help with order ${p.gateway_order_id || `#${p.id}`}`;
+  const body = [
+    `Username: ${username}`,
+    `Order id: ${p.gateway_order_id || `#${p.id}`}`,
+    `Item: ${p.description}`,
+    `Amount: ${formatPrice(p.amount)}`,
+    `Date: ${dateFmt.format(new Date(p.created_at))}`,
+    "",
+    "What happened:",
+    "",
+  ].join("\n");
+  return `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
+
 const dateFmt = new Intl.DateTimeFormat("en-IN", { dateStyle: "medium", timeStyle: "short" });
 
 function OrderList() {
+  const { user } = useAuth();
   const [page, setPage] = useState(1);
   const { data, error, loading, stale, reload } = useApiData(
     paths.payments({ page }),
@@ -90,8 +138,8 @@ function OrderList() {
         return (
           <li
             key={p.id}
-            className={`${card} flex flex-col gap-2 p-4 transition-shadow duration-300 hover:shadow-md sm:flex-row sm:items-center ${i < 12 ? "anim-fade-up" : ""}`}
-            style={i < 12 ? { animationDelay: `${60 + i * 40}ms` } : undefined}
+            className={`${card} flex flex-col gap-2 p-4 transition-shadow duration-300 hover:shadow-md sm:flex-row sm:items-center ${i < 5 ? "anim-fade-up" : ""}`}
+            style={i < 5 ? { animationDelay: `${60 + i * 40}ms` } : undefined}
           >
             <div className="min-w-0 flex-1">
               <p className="font-medium text-zinc-900 dark:text-zinc-100">{p.description}</p>
@@ -100,26 +148,42 @@ function OrderList() {
                 {p.gateway === "free" && " · Free"}
                 {isTest && " · Test — no money was charged"}
               </p>
-              {p.promo_code && Number(p.discount_amount) > 0 && (
-                <p className="text-sm text-emerald-700 dark:text-emerald-400">
-                  <span aria-hidden="true">🏷️</span> Code <span className="font-medium">{p.promo_code}</span> saved{" "}
-                  {formatPrice(p.discount_amount)}
-                </p>
-              )}
               {p.gateway_order_id && (
-                <p className={`mt-1 break-all font-mono text-xs ${muted}`}>
+                <p className={`mt-1 flex flex-wrap items-center gap-1 font-mono text-xs ${muted}`}>
                   <span className="sr-only">Order id: </span>
-                  {p.gateway_order_id}
+                  <span className="break-all">{p.gateway_order_id}</span>
+                  <CopyId value={p.gateway_order_id} />
                 </p>
               )}
+              <p className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm">
+                {p.status === "paid" && !isTest && p.gateway !== "free" && (
+                  <Link
+                    href={`/orders/${p.id}/receipt`}
+                    className="font-medium text-violet-700 underline-offset-2 hover:underline dark:text-violet-300"
+                  >
+                    Receipt
+                  </Link>
+                )}
+                <a
+                  href={helpHref(p, user?.username ?? "")}
+                  className="font-medium text-zinc-700 underline-offset-2 hover:underline dark:text-zinc-300"
+                >
+                  Get help with this order
+                </a>
+              </p>
             </div>
             <div className="flex items-center gap-3 sm:flex-col sm:items-end sm:gap-1">
               <span className="font-semibold text-zinc-900 dark:text-zinc-100">
                 {formatPrice(p.amount)}
               </span>
               {p.promo_code && Number(p.discount_amount) > 0 && (
-                <span className={`text-xs line-through ${muted}`}>
-                  {formatPrice(Number(p.amount) + Number(p.discount_amount))}
+                <span className="text-right text-xs">
+                  <span className={`line-through ${muted}`}>
+                    {formatPrice(Number(p.amount) + Number(p.discount_amount))}
+                  </span>{" "}
+                  <span className="text-emerald-700 dark:text-emerald-400">
+                    <span aria-hidden="true">🏷️</span> {p.promo_code} −{formatPrice(p.discount_amount)}
+                  </span>
                 </span>
               )}
               <Badge tone={status.tone}>{status.label}</Badge>
@@ -148,8 +212,8 @@ export default function OrdersPage() {
           title="Orders"
           subtitle={
             <>
-              Your purchases and payment attempts. Quote the order id if you{" "}
-              <Link href="/contact" className="underline underline-offset-2">contact support</Link>.
+              Your purchases and payment attempts. Need help? Use &ldquo;Get help with this order&rdquo; —
+              it fills in the details for you.
             </>
           }
         />

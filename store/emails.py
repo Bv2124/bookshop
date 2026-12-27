@@ -341,6 +341,7 @@ def send_reset_code(user) -> None:
         "Reset your Vaasi password",
         f"Hi {user.username},\n\n"
         f"Your Vaasi password reset code is: {code}\n\n"
+        f"Your username is: {user.username} (you can also sign in with this email address).\n\n"
         f"It expires in {minutes} minutes. If you didn't request a reset, "
         f"someone may have entered your address by mistake — you can safely "
         f"ignore this message and your password will not change.\n",
@@ -348,7 +349,8 @@ def send_reset_code(user) -> None:
             heading="Reset your password",
             greeting=f"Hi {user.username},",
             paragraphs=["We received a request to reset the password on your Vaasi account. "
-                        "Use this code to choose a new one."],
+                        "Use this code to choose a new one.",
+                        f"Your username is {user.username}. You can also sign in with this email address."],
             code=code,
             code_caption="Your password reset code",
             button=("Reset password", f"{settings.SITE_URL}/reset-password"),

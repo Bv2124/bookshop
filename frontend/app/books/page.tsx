@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { serverGet } from "@/lib/server/api";
 import { paths } from "@/lib/api";
-import { hasAnyFilter, parseStoreFilters, storeApiOpts } from "@/lib/filters";
+import { DEFAULT_ORDERING, hasAnyFilter, parseStoreFilters, storeApiOpts } from "@/lib/filters";
 import type { Book, Category, Paginated } from "@/lib/types";
 import StoreClient, { type InitialStore } from "./StoreClient";
 
@@ -25,7 +25,7 @@ export async function generateMetadata({ searchParams }: Props): Promise<Metadat
     // Every filter/search combination canonicalises to the plain store page, and
     // only that one is meant to be indexed.
     alternates: { canonical: "/books" },
-    ...(hasAnyFilter(filters) || filters.page > 1 || filters.ordering !== "title"
+    ...(hasAnyFilter(filters) || filters.page > 1 || filters.ordering !== DEFAULT_ORDERING
       ? { robots: { index: false, follow: true } }
       : {}),
   };

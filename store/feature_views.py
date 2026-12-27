@@ -263,7 +263,11 @@ class PromoValidateView(APIView):
             if not request.user.is_staff:
                 qs = qs.filter(is_published=True)
             target = get_object_or_404(qs, **({"pk": int(ref)} if ref.isdigit() else {"slug": ref}))
-            kind, price = Payment.Kind.COLLECTION, Decimal(target.price)
+            # Quote against what checkout will charge this user (prorated when
+            # they already own some of the books — store/pricing.py).
+            from .pricing import collection_quote
+
+            kind, price = Payment.Kind.COLLECTION, collection_quote(request.user, target).price
         try:
             q = promos.quote(request.user, data["code"], kind=kind, target=target, original=price)
         except promos.PromoError as exc:
@@ -321,6 +325,26 @@ class BookCertificateView(APIView):
         if cert is None:
             raise NotFound("You haven't earned a certificate for this book yet.")
         return Response(certificate_payload(cert, public=False))
+
+
+class MyCertificatesView(APIView):
+    """GET /api/me/certificates/ - every certificate the signed-in user holds,
+    newest first, so they can be found again after the quiz screen."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        certs = (
+            Certificate.objects.select_related("book__author", "user")
+            .filter(user=request.user)
+            .order_by("-created_at")
+        )
+        return Response(
+            [
+                {**certificate_payload(c, public=False), "book_id": c.book_id}
+                for c in certs
+            ]
+        )
 
 
 class PublicCertificateView(APIView):

@@ -6,10 +6,11 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/lib/auth";
 import { ApiError } from "@/lib/api";
 import { safeNext } from "@/lib/navigation";
-import { isValidEmail } from "@/lib/validation";
+import { isValidEmail, passwordChecks, usernameProblem } from "@/lib/validation";
+import PasswordRules from "@/components/PasswordRules";
 import GoogleSignIn from "@/components/GoogleSignIn";
 import { AuthCard, proseLink } from "@/components/PageShell";
-import { Alert, btnPrimary, input, label, muted, Spinner } from "@/components/ui";
+import { Alert, btnCta, input, label, muted, Spinner } from "@/components/ui";
 import PasswordInput from "@/components/PasswordInput";
 
 type Field = "username" | "email" | "password";
@@ -34,10 +35,6 @@ function splitErrors(err: unknown): {
   return { fields, form };
 }
 
-// Mirrors Django's AUTH_PASSWORD_VALIDATORS so users see the rules up front.
-const PASSWORD_RULES =
-  "At least 8 characters, not just numbers, not too similar to your username.";
-
 function RegisterForm() {
   const { register, loginWithGoogle } = useAuth();
   const router = useRouter();
@@ -59,8 +56,17 @@ function RegisterForm() {
     setFormError(null);
     setErrors({});
     // Typo guard: the code is mailed to this address and there's no other way in.
+    const badName = usernameProblem(form.username);
+    if (badName) {
+      setErrors({ username: badName });
+      return;
+    }
     if (!isValidEmail(form.email)) {
       setErrors({ email: "Enter a valid email address, like name@example.com." });
+      return;
+    }
+    if (passwordChecks(form.password, form).some((c) => !c.ok)) {
+      setErrors({ password: "Your password doesn't meet all the rules below yet." });
       return;
     }
     setBusy(true);
@@ -130,10 +136,23 @@ function RegisterForm() {
             value={form.username}
             onChange={(e) => set("username", e.target.value)}
             autoComplete="username"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            maxLength={150}
             required
-            aria-invalid={errors.username ? true : undefined}
-            aria-describedby={describedBy("username")}
+            aria-invalid={errors.username || usernameProblem(form.username) ? true : undefined}
+            aria-describedby={describedBy("username", "username-hint")}
           />
+          <p
+            id="username-hint"
+            className={`mt-1 text-xs ${
+              usernameProblem(form.username) && !errors.username ? "text-amber-700 dark:text-amber-400" : muted
+            }`}
+          >
+            {usernameProblem(form.username) ??
+              "Letters, numbers and @ . + - _ — no spaces. You can also log in with your email."}
+          </p>
           {errorText("username")}
         </div>
         <div>
@@ -171,12 +190,15 @@ function RegisterForm() {
             aria-invalid={errors.password ? true : undefined}
             aria-describedby={describedBy("password", "password-rules")}
           />
-          <p id="password-rules" className={`mt-1 text-xs ${muted}`}>
-            {PASSWORD_RULES}
-          </p>
+          <PasswordRules
+            id="password-rules"
+            password={form.password}
+            username={form.username}
+            email={form.email}
+          />
           {errorText("password")}
         </div>
-        <button type="submit" className={`${btnPrimary} w-full`} disabled={busy}>
+        <button type="submit" className={`${btnCta} w-full`} disabled={busy}>
           {busy ? <Spinner /> : "Create account"}
         </button>
       </form>

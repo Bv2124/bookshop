@@ -1,9 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ApiError, changePassword, sendEmailCode, updateMe, verifyEmail } from "@/lib/api";
+import { ApiError, changePassword, getMyCertificates, sendEmailCode, updateMe, verifyEmail } from "@/lib/api";
+import type { MyCertificate } from "@/lib/types";
 import { useAuth } from "@/lib/auth";
 import { serverMessage } from "@/lib/errors";
 import ProtectedRoute from "@/components/ProtectedRoute";
@@ -12,9 +13,171 @@ import { PageHeader } from "@/components/PageKit";
 import { PublisherStatusBadge } from "@/components/publisher/StatusBadge";
 import { Alert, Badge, btnPrimary, btnSecondary, card, input, label, muted, Spinner } from "@/components/ui";
 import PasswordInput from "@/components/PasswordInput";
+import PasswordRules from "@/components/PasswordRules";
 
-const PASSWORD_RULES =
-  "At least 8 characters, not just numbers, not too similar to your username.";
+/** A brief "✓ Saved" that fades out — confirms a setting that saves itself. */
+function useSavedTick(): [boolean, () => void] {
+  const [shown, setShown] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  return [
+    shown,
+    () => {
+      setShown(true);
+      window.clearTimeout(timer.current);
+      timer.current = window.setTimeout(() => setShown(false), 2000);
+    },
+  ];
+}
+
+function SavedTick({ shown }: { shown: boolean }) {
+  return (
+    <span
+      role="status"
+      className={`text-xs font-medium text-emerald-700 transition-opacity duration-300 dark:text-emerald-400 ${
+        shown ? "opacity-100" : "opacity-0"
+      }`}
+    >
+      {shown ? "✓ Saved" : ""}
+    </span>
+  );
+}
+
+/** "Name on certificate": first/last name, printed on every certificate
+ *  (existing ones too — the name is read live). */
+function NameSection() {
+  const { user, refreshUser } = useAuth();
+  const [first, setFirst] = useState(user?.first_name ?? "");
+  const [last, setLast] = useState(user?.last_name ?? "");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [saved, flashSaved] = useSavedTick();
+  if (!user) return null;
+  const dirty = first.trim() !== (user.first_name ?? "") || last.trim() !== (user.last_name ?? "");
+
+  async function onSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setBusy(true);
+    try {
+      await updateMe({ first_name: first.trim(), last_name: last.trim() });
+      await refreshUser();
+      setFirst(first.trim());
+      setLast(last.trim());
+      flashSaved();
+    } catch (err) {
+      setError(serverMessage(err, "Couldn't save your name. Please try again."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section
+      id="name"
+      className={`${card} anim-fade-up scroll-mt-24 space-y-3 p-6`}
+      aria-labelledby="name-heading"
+    >
+      <h2 id="name-heading" className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+        Name on certificate
+      </h2>
+      <p className={`text-sm ${muted}`}>
+        Printed on the certificates you earn. Without it we print your username
+        {user.first_name ? "" : ` (“${user.username}”)`}.
+      </p>
+      {error && (
+        <div role="alert">
+          <Alert>{error}</Alert>
+        </div>
+      )}
+      <form onSubmit={onSubmit} className="space-y-3">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label className={label} htmlFor="first-name">
+              First name
+            </label>
+            <input
+              id="first-name"
+              className={input}
+              value={first}
+              onChange={(e) => setFirst(e.target.value)}
+              autoComplete="given-name"
+              maxLength={150}
+            />
+          </div>
+          <div>
+            <label className={label} htmlFor="last-name">
+              Last name
+            </label>
+            <input
+              id="last-name"
+              className={input}
+              value={last}
+              onChange={(e) => setLast(e.target.value)}
+              autoComplete="family-name"
+              maxLength={150}
+            />
+          </div>
+        </div>
+        <div className="flex items-center gap-3">
+          <button type="submit" className={btnPrimary} disabled={busy || !dirty}>
+            {busy ? <Spinner /> : "Save name"}
+          </button>
+          <SavedTick shown={saved} />
+        </div>
+      </form>
+    </section>
+  );
+}
+
+/** Every certificate earned, so they can be found again after the quiz. */
+function CertificatesSection() {
+  const [certs, setCerts] = useState<MyCertificate[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    getMyCertificates()
+      .then((c) => alive && setCerts(c))
+      .catch(() => alive && setFailed(true));
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  return (
+    <section id="certificates" className={`${card} anim-fade-up scroll-mt-24 space-y-3 p-6`} aria-labelledby="certs-heading">
+      <h2 id="certs-heading" className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+        Certificates
+      </h2>
+      {failed ? (
+        <p className={`text-sm ${muted}`}>Couldn&apos;t load your certificates. Refresh to try again.</p>
+      ) : certs === null ? (
+        <Spinner />
+      ) : certs.length === 0 ? (
+        <p className={`text-sm ${muted}`}>
+          Pass a book&apos;s quiz to earn a shareable certificate. Look for &ldquo;Take the quiz&rdquo; when you
+          finish a book.
+        </p>
+      ) : (
+        <ul className="divide-y divide-zinc-200 dark:divide-zinc-800">
+          {certs.map((c) => (
+            <li key={c.code} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">{c.book_title}</p>
+                <p className={`text-xs ${muted}`}>
+                  Score {c.score}% · {new Date(c.issued_at).toLocaleDateString()}
+                </p>
+              </div>
+              <Link href={c.verify_url_path} className={btnSecondary}>
+                View &amp; share
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
 
 function EmailSection() {
   const { user, refreshUser } = useAuth();
@@ -134,6 +297,7 @@ function EmailPrefsSection() {
   const [override, setOverride] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [tick, flashTick] = useSavedTick();
   if (!user) return null;
 
   const saved = Boolean(user.marketing_opt_in);
@@ -150,6 +314,7 @@ function EmailPrefsSection() {
     try {
       await updateMe({ marketing_opt_in: next });
       await refreshUser();
+      flashTick();
     } catch (err) {
       setOverride(null);
       setError(serverMessage(err, "Couldn't save that preference. Please try again."));
@@ -164,9 +329,12 @@ function EmailPrefsSection() {
       style={{ animationDelay: "120ms" }}
       aria-labelledby="prefs-heading"
     >
-      <h2 id="prefs-heading" className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
-        Email updates
-      </h2>
+      <div className="flex items-center justify-between gap-3">
+        <h2 id="prefs-heading" className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+          Email updates
+        </h2>
+        <SavedTick shown={tick} />
+      </div>
       {error && (
         <div role="alert">
           <Alert>{error}</Alert>
@@ -191,7 +359,7 @@ function EmailPrefsSection() {
 }
 
 function PasswordSection() {
-  const { logout } = useAuth();
+  const { user, logout } = useAuth();
   const router = useRouter();
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
@@ -208,7 +376,7 @@ function PasswordSection() {
       await changePassword({ current_password: current, new_password: next });
       // The server dropped our token; clear the session and sign in afresh.
       await logout();
-      router.push("/login");
+      router.push("/login?reason=password_changed");
     } catch (err) {
       if (err instanceof ApiError && err.status === 400) {
         const fe = err.fieldErrors;
@@ -273,9 +441,7 @@ function PasswordSection() {
             aria-invalid={fieldErrors.next ? true : undefined}
             aria-describedby={fieldErrors.next ? "new-password-error new-password-rules" : "new-password-rules"}
           />
-          <p id="new-password-rules" className={`mt-1 text-xs ${muted}`}>
-            {PASSWORD_RULES}
-          </p>
+          <PasswordRules id="new-password-rules" password={next} username={user?.username} email={user?.email} />
           {fieldErrors.next && (
             <p id="new-password-error" className="mt-1 text-sm text-red-600 dark:text-red-400">
               {fieldErrors.next}
@@ -334,7 +500,9 @@ function PublisherSection() {
         {status && <PublisherStatusBadge status={status} />}
       </div>
       <p className={`text-sm ${muted}`}>{copy.text}</p>
-      <Link href={copy.href} className={status === "approved" || !status ? btnPrimary : btnSecondary}>
+      {/* Secondary for everyone but approved sellers: applying to sell is not
+          what most readers come to this page for (visual hierarchy). */}
+      <Link href={copy.href} className={status === "approved" ? btnPrimary : btnSecondary}>
         {copy.cta}
       </Link>
     </section>
@@ -354,6 +522,8 @@ function AccountInner() {
           </>
         }
       />
+      <NameSection />
+      <CertificatesSection />
       <EmailSection />
       <EmailPrefsSection />
       <PasswordSection />

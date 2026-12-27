@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useCallback } from "react";
+import { Suspense, useCallback, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { listPublishers, paths } from "@/lib/api";
@@ -10,8 +10,7 @@ import PublisherLogo from "@/components/publisher/PublisherLogo";
 import Pagination from "@/components/Pagination";
 import SearchBar from "@/components/SearchBar";
 import { RowsSkeleton } from "@/components/Skeletons";
-import { PageHeader } from "@/components/PageKit";
-import { card, LoadError, muted } from "@/components/ui";
+import { btnLink, btnSecondary, card, LoadError, muted } from "@/components/ui";
 
 function pageParam(raw: string | null): number {
   const n = Number(raw);
@@ -30,43 +29,50 @@ function PublishersInner() {
   );
   const items = data?.results ?? [];
   const count = data?.count ?? 0;
+  const [searchKey, setSearchKey] = useState(0);
+  // Cards fade in on the first paint only, not on every search or page change.
+  const [animate, setAnimate] = useState(true);
 
+  /** Paging pushes a history entry (Back works like the store); typing replaces it. */
   const setQuery = useCallback(
-    (next: { page?: number; q?: string }) => {
+    (next: { page?: number; q?: string }, mode: "push" | "replace" = "push") => {
+      setAnimate(false);
       const qs = new URLSearchParams(params.toString());
       for (const [name, value] of Object.entries(next)) {
         if (value === undefined || value === "" || (name === "page" && value === 1)) qs.delete(name);
         else qs.set(name, String(value));
       }
       const query = qs.toString();
-      window.history.replaceState(null, "", query ? `/publishers?${query}` : "/publishers");
+      const url = query ? `/publishers?${query}` : "/publishers";
+      if (mode === "push") window.history.pushState(null, "", url);
+      else window.history.replaceState(null, "", url);
     },
     [params]
   );
 
   return (
     <Container>
-      <PageHeader
-        className="!mb-4"
-        title="Publishers"
-        subtitle="Independent publishers and authors selling their books on Vaasi."
-        actions={
-          <Link
-            href="/publisher/apply"
-            className="group text-sm font-medium text-zinc-700 underline underline-offset-2 dark:text-zinc-300"
-          >
+      {/* Title, search and the seller link share one panel, like Store and Collections. */}
+      <div className={`${card} anim-fade-up mb-6 space-y-4 p-5 sm:p-6`}>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h1 className="text-2xl font-bold text-zinc-900 dark:text-zinc-100">Publishers</h1>
+            <p className="mt-1 text-zinc-500 dark:text-zinc-400">
+              Independent publishers and authors selling their books on Vaasi.
+            </p>
+          </div>
+          <Link href="/publisher/apply" className={`${btnLink} group`}>
             Sell on Vaasi{" "}
-            <span className="inline-block transition-transform duration-200 group-hover:translate-x-1">→</span>
+            <span className="inline-block transition-transform duration-200 group-hover:translate-x-1" aria-hidden="true">→</span>
           </Link>
-        }
-      />
-
-      <div className="anim-fade-up mb-4" style={{ animationDelay: "60ms" }}>
+        </div>
         <SearchBar
+          key={searchKey}
           initial={search}
           placeholder="Search publishers…"
           label="Search publishers"
-          onSearch={(v) => setQuery({ q: v, page: 1 })}
+          busy={stale}
+          onSearch={(v) => setQuery({ q: v, page: 1 }, "replace")}
         />
       </div>
 
@@ -75,8 +81,34 @@ function PublishersInner() {
       ) : loading ? (
         <RowsSkeleton count={6} rowClassName="h-24" />
       ) : items.length === 0 ? (
-        <div className={`${card} anim-fade-up py-20 text-center`}>
-          <p className={muted}>{search ? <>No publishers match “{search}”.</> : <>No publishers yet.</>}</p>
+        <div className={`${card} anim-fade-up space-y-3 px-6 py-16 text-center`}>
+          <p className="text-zinc-700 dark:text-zinc-300">
+            {search ? <>No publishers match “{search}”.</> : <>No publishers yet.</>}
+          </p>
+          {search ? (
+            <button
+              type="button"
+              className={btnSecondary}
+              onClick={() => {
+                setSearchKey((k) => k + 1);
+                setQuery({ q: "", page: 1 });
+              }}
+            >
+              Clear search
+            </button>
+          ) : (
+            <>
+              <p className={`text-sm ${muted}`}>Publish your own books and reach readers here.</p>
+              <div className="flex flex-wrap justify-center gap-2">
+                <Link href="/books" className={btnSecondary}>
+                  Browse the store
+                </Link>
+                <Link href="/publisher/apply" className={btnSecondary}>
+                  Sell on Vaasi
+                </Link>
+              </div>
+            </>
+          )}
         </div>
       ) : (
         <ul
@@ -84,7 +116,11 @@ function PublishersInner() {
           aria-busy={stale}
         >
           {items.map((p, n) => (
-            <li key={p.id} className="anim-fade-up" style={{ animationDelay: `${Math.min(120 + n * 40, 600)}ms` }}>
+            <li
+              key={p.id}
+              className={animate && n < 12 ? "anim-fade-up" : undefined}
+              style={animate && n < 12 ? { animationDelay: `${n * 12}ms` } : undefined}
+            >
               <Link
                 href={`/publishers/${p.slug}`}
                 className={`${card} group flex h-full items-start gap-4 p-4 transition duration-300 hover:-translate-y-0.5 hover:shadow-md`}

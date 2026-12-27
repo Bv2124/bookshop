@@ -1,18 +1,30 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { deleteMyBook, listMyBooks, setMyBookLive, submitMyBook } from "@/lib/api";
 import { friendlyError, serverMessage } from "@/lib/errors";
 import { formatPrice } from "@/lib/format";
+import { toast } from "@/lib/toast";
 import type { PublisherBook, ReviewStatus } from "@/lib/types";
 import BookCover from "@/components/BookCover";
 import Pagination from "@/components/Pagination";
-import { ReviewStatusBadge } from "@/components/publisher/StatusBadge";
+import { PublisherBookStatusBadge } from "@/components/publisher/StatusBadge";
 import { tbodyCls, theadCls } from "@/components/publisher/ReportTable";
+import { IconPlus } from "@/components/admin/icons";
+import {
+  CardFooter,
+  FilterPills,
+  RowActions,
+  rowBtn,
+  rowBtnDanger,
+  rowBtnPrimary,
+  SearchInput,
+  TableShell,
+} from "@/components/admin/TableKit";
 import { PageHeader } from "@/components/PageKit";
-import { Alert, Badge, btnPrimary, btnSecondary, card, input, muted, PageLoader } from "@/components/ui";
+import { Alert, btnPrimary, card, muted, PageLoader } from "@/components/ui";
 
 const FILTERS: { value: ReviewStatus | ""; label: string }[] = [
   { value: "", label: "All" },
@@ -22,8 +34,13 @@ const FILTERS: { value: ReviewStatus | ""; label: string }[] = [
   { value: "rejected", label: "Changes requested" },
 ];
 
+/** Client-side copy of the server rule: a book needs something to read, hear or watch. */
+const hasContent = (b: PublisherBook) => b.has_pdf || b.has_audio || b.has_video || Boolean(b.video_url);
+
 function BooksInner() {
   const params = useSearchParams();
+  const router = useRouter();
+  const pathname = usePathname();
   const initial = params.get("status") as ReviewStatus | null;
   const saved = params.get("saved");
 
@@ -35,19 +52,42 @@ function BooksInner() {
     FILTERS.some((f) => f.value === initial) ? (initial ?? "") : ""
   );
   const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
+  const latestRequest = useRef(0);
+
+  // Arriving from the form: say what happened once, then clean the URL.
+  useEffect(() => {
+    if (!saved) return;
+    toast(
+      saved === "submitted"
+        ? "Sent for review. We'll email you the decision."
+        : "Saved as a draft. Send it for review when you're ready.",
+      { tone: "success" }
+    );
+    const next = new URLSearchParams(params.toString());
+    next.delete("saved");
+    router.replace(next.size ? `${pathname}?${next}` : pathname, { scroll: false });
+  }, [saved, params, pathname, router]);
 
   const load = useCallback(() => {
+    const request = ++latestRequest.current;
     setLoading(true);
     listMyBooks({ page, search, review_status: status })
       .then((res) => {
+        if (request !== latestRequest.current) return; // a newer search is in flight
         setBooks(res.results);
         setCount(res.count);
         setError(null);
+        setLoaded(true);
       })
-      .catch((err) => setError(friendlyError(err, "Couldn't load your books.")))
-      .finally(() => setLoading(false));
+      .catch((err) => {
+        if (request === latestRequest.current) setError(friendlyError(err, "Couldn't load your books."));
+      })
+      .finally(() => {
+        if (request === latestRequest.current) setLoading(false);
+      });
   }, [page, search, status]);
 
   useEffect(() => {
@@ -55,11 +95,12 @@ function BooksInner() {
     return () => clearTimeout(t);
   }, [load, search]);
 
-  async function act(book: PublisherBook, fn: () => Promise<unknown>, fallback: string) {
+  async function act(book: PublisherBook, fn: () => Promise<unknown>, fallback: string, done: string) {
     setBusyId(book.id);
     setError(null);
     try {
       await fn();
+      toast(done, { tone: "success" });
       load();
     } catch (err) {
       setError(serverMessage(err, fallback));
@@ -68,19 +109,33 @@ function BooksInner() {
     }
   }
 
-  /** Publish / unpublish: optimistic, rolled back with an inline error on failure. */
-  async function toggleLive(book: PublisherBook) {
-    const next = !book.is_published;
+  function sendForReview(b: PublisherBook) {
+    if (!hasContent(b)) {
+      setError(`“${b.title}” needs a PDF, an audiobook or a video before it can be reviewed. Edit it to add one.`);
+      return;
+    }
+    void act(b, () => submitMyBook(b.id), "Couldn't send that book for review.",
+      `“${b.title}” sent for review. We'll email you the decision.`);
+  }
+
+  /** Publish / unpublish: optimistic, rolled back on failure, Undo in the toast. */
+  async function setLive(book: PublisherBook, next: boolean, quiet = false) {
     const setFlag = (value: boolean) =>
       setBooks((prev) => prev.map((b) => (b.id === book.id ? { ...b, is_published: value } : b)));
     setBusyId(book.id);
     setError(null);
     setFlag(next);
     try {
-      const saved = await setMyBookLive(book.id, next);
-      setBooks((prev) => prev.map((b) => (b.id === book.id ? saved : b)));
+      const fresh = await setMyBookLive(book.id, next);
+      setBooks((prev) => prev.map((b) => (b.id === book.id ? fresh : b)));
+      if (!quiet) {
+        toast(next ? `“${book.title}” is back on sale.` : `“${book.title}” is hidden from the store.`, {
+          tone: "success",
+          action: { label: "Undo", onClick: () => void setLive(fresh, !next, true) },
+        });
+      }
     } catch (err) {
-      setFlag(book.is_published);
+      setFlag(!next);
       setError(serverMessage(err, "Couldn't update that book."));
     } finally {
       setBusyId(null);
@@ -89,7 +144,7 @@ function BooksInner() {
 
   function remove(book: PublisherBook) {
     if (!window.confirm(`Delete “${book.title}”? This can't be undone.`)) return;
-    void act(book, () => deleteMyBook(book.id), "Couldn't delete that book.");
+    void act(book, () => deleteMyBook(book.id), "Couldn't delete that book.", `“${book.title}” deleted.`);
   }
 
   return (
@@ -98,135 +153,124 @@ function BooksInner() {
         className="!mb-2"
         title="My books"
         subtitle={`${count} ${count === 1 ? "book" : "books"}`}
-        actions={<Link href="/publisher/books/new" className={btnPrimary}>➕ Add a book</Link>}
+        actions={
+          <Link href="/publisher/books/new" className={btnPrimary}>
+            <IconPlus /> Add a book
+          </Link>
+        }
       />
-
-      {saved && (
-        <Alert kind="info">
-          {saved === "submitted"
-            ? "Sent for review. We'll email you when an admin has decided."
-            : "Saved as a draft. Send it for review when you're ready."}
-        </Alert>
-      )}
 
       {error && <Alert>{error}</Alert>}
 
-      {/* Filters and the table share one card, so the toolbar reads as the table's own header. */}
-      <div
-        style={{ animationDelay: "60ms" }}
-        className={`${card} anim-fade-up overflow-hidden transition-shadow duration-300 hover:shadow-md`}
-      >
+      {/* Filters, table and pager share one card, so the toolbar reads as the table's own header. */}
+      <div style={{ animationDelay: "60ms" }} className={`${card} anim-fade-up overflow-hidden`}>
         <div className="flex flex-wrap items-center gap-3 p-4">
-          <input
-            className={`${input} max-w-xs`}
+          <SearchInput
+            label="Search your books"
             placeholder="Search by title…"
-            aria-label="Search your books"
+            className="max-w-xs"
             value={search}
-            onChange={(e) => {
+            onChange={(v) => {
               setPage(1);
-              setSearch(e.target.value);
+              setSearch(v);
             }}
           />
-          <select
-            className={`${input} w-auto`}
-            aria-label="Filter by review status"
+          <FilterPills
+            label="Filter by status"
+            options={FILTERS}
             value={status}
-            onChange={(e) => {
+            onChange={(v) => {
               setPage(1);
-              setStatus(e.target.value as ReviewStatus | "");
+              setStatus(v);
             }}
-          >
-            {FILTERS.map((f) => (
-              <option key={f.value} value={f.value}>{f.label}</option>
-            ))}
-          </select>
+          />
         </div>
 
         <div className="overflow-x-auto">
-          {loading ? (
-            <PageLoader />
-          ) : books.length === 0 ? (
-            <p className={`py-16 text-center text-sm ${muted}`}>
-              No books here yet.{" "}
-              <Link href="/publisher/books/new" className="font-medium underline">Add your first book</Link>.
-            </p>
-          ) : (
+          <TableShell
+            loading={loading}
+            initial={!loaded && loading}
+            empty={
+              books.length === 0 ? (
+                <p className={`py-16 text-center text-sm ${muted}`}>
+                  {search || status ? "No books match." : "No books here yet."}{" "}
+                  <Link href="/publisher/books/new" className="font-medium underline">Add a book</Link>
+                </p>
+              ) : undefined
+            }
+          >
             <table className="w-full text-sm">
               <thead className={theadCls}>
                 <tr>
-                  <th className="px-4 py-3 font-medium">Book</th>
-                  <th className="px-4 py-3 font-medium">Price</th>
-                  <th className="px-4 py-3 font-medium">Review</th>
-                  <th className="px-4 py-3 font-medium">Store</th>
-                  <th className="px-4 py-3 text-right font-medium">Sold</th>
-                  <th className="px-4 py-3 text-right font-medium">Actions</th>
+                  <th scope="col" className="px-4 py-3 font-medium">Book</th>
+                  <th scope="col" className="px-4 py-3 font-medium">Price</th>
+                  <th scope="col" className="px-4 py-3 font-medium">Status</th>
+                  <th scope="col" className="px-4 py-3 text-right font-medium">Sold</th>
+                  <th scope="col" className="px-4 py-3 text-right font-medium">Actions</th>
                 </tr>
               </thead>
               <tbody className={tbodyCls}>
-                {books.map((b) => (
-                  <tr key={b.id} className="align-top">
-                    <td className="px-4 py-3">
-                      <div className="flex items-start gap-3">
-                        <BookCover src={b.cover_thumb ?? b.cover_image} title={b.title} className="h-14 w-10 shrink-0 rounded" />
-                        <div>
-                          <Link href={`/publisher/books/${b.id}/edit`} className="font-medium text-zinc-900 hover:underline dark:text-zinc-100">
-                            {b.title}
-                          </Link>
-                          <p className={`text-xs ${muted}`}>{b.author_name}</p>
-                          {b.review_status === "rejected" && b.review_note && (
-                            <p className="mt-1 max-w-xs text-xs text-red-600 dark:text-red-400">{b.review_note}</p>
-                          )}
+                {books.map((b) => {
+                  const busy = busyId === b.id;
+                  return (
+                    <tr key={b.id} className="align-top">
+                      <td className="px-4 py-3">
+                        <div className="flex items-start gap-3">
+                          <BookCover src={b.cover_thumb ?? b.cover_image} title={b.title} className="h-14 w-10 shrink-0 rounded" />
+                          <div>
+                            <Link href={`/publisher/books/${b.id}/edit`} className="font-medium text-zinc-900 hover:underline dark:text-zinc-100">
+                              {b.title}
+                            </Link>
+                            <p className={`text-xs ${muted}`}>{b.author_name}</p>
+                            {b.review_status === "rejected" && b.review_note && (
+                              <p className="mt-1 max-w-xs text-xs text-red-600 dark:text-red-400">Reviewer: {b.review_note}</p>
+                            )}
+                            {(b.review_status === "draft" || b.review_status === "rejected") && !hasContent(b) && (
+                              <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">Add a PDF, audio or video to send it for review.</p>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    </td>
-                    <td className="whitespace-nowrap px-4 py-3 tabular-nums">{formatPrice(b.price)}</td>
-                    <td className="px-4 py-3"><ReviewStatusBadge status={b.review_status} /></td>
-                    <td className="px-4 py-3">
-                      {b.is_published ? <Badge tone="green">Live</Badge> : <Badge tone="zinc">Hidden</Badge>}
-                    </td>
-                    <td className="px-4 py-3 text-right tabular-nums">{b.sales_count}</td>
-                    <td className="px-4 py-3">
-                      <div className="flex flex-wrap justify-end gap-1.5">
-                        <Link href={`/publisher/books/${b.id}/edit`} className={`${btnSecondary} !px-2.5 !py-1 text-xs`}>
-                          Edit
-                        </Link>
-                        {(b.review_status === "draft" || b.review_status === "rejected") && (
-                          <button
-                            className={`${btnPrimary} !px-2.5 !py-1 text-xs`}
-                            disabled={busyId === b.id}
-                            onClick={() => act(b, () => submitMyBook(b.id), "Couldn't send that book for review.")}
-                          >
-                            Send for review
-                          </button>
-                        )}
-                        {b.review_status === "approved" && (
-                          <button
-                            className={`${btnSecondary} !px-2.5 !py-1 text-xs`}
-                            disabled={busyId === b.id}
-                            onClick={() => toggleLive(b)}
-                          >
-                            {b.is_published ? "Unpublish" : "Publish"}
-                          </button>
-                        )}
-                        {b.review_status !== "pending" && (
-                          <button
-                            className={`${btnSecondary} !px-2.5 !py-1 text-xs text-red-600 dark:text-red-400`}
-                            disabled={busyId === b.id}
-                            onClick={() => remove(b)}
-                          >
-                            Delete
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 tabular-nums">{formatPrice(b.price)}</td>
+                      <td className="px-4 py-3"><PublisherBookStatusBadge book={b} /></td>
+                      <td className="px-4 py-3 text-right tabular-nums">{b.sales_count}</td>
+                      <td className="px-4 py-3">
+                        <RowActions
+                          danger={
+                            b.review_status !== "pending" && (
+                              <button className={rowBtnDanger} disabled={busy} onClick={() => remove(b)}
+                                aria-label={`Delete ${b.title}`}>
+                                Delete
+                              </button>
+                            )
+                          }
+                        >
+                          <Link href={`/publisher/books/${b.id}/edit`} className={rowBtn} aria-label={`Edit ${b.title}`}>
+                            Edit
+                          </Link>
+                          {(b.review_status === "draft" || b.review_status === "rejected") && (
+                            <button className={rowBtnPrimary} disabled={busy} onClick={() => sendForReview(b)}>
+                              Send for review
+                            </button>
+                          )}
+                          {b.review_status === "approved" && (
+                            <button className={rowBtn} disabled={busy} onClick={() => setLive(b, !b.is_published)}>
+                              {b.is_published ? "Hide from store" : "Put on sale"}
+                            </button>
+                          )}
+                        </RowActions>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
-          )}
+          </TableShell>
         </div>
+        <CardFooter>
+          <Pagination count={count} page={page} onPageChange={setPage} />
+        </CardFooter>
       </div>
-      <Pagination count={count} page={page} onPageChange={setPage} />
     </div>
   );
 }

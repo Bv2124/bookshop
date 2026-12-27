@@ -5,7 +5,7 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useState,
+  useSyncExternalStore,
 } from "react";
 import { safeStorage } from "./storage";
 
@@ -37,41 +37,56 @@ function applyClass(resolved: Resolved) {
   document.documentElement.classList.toggle("dark", resolved === "dark");
 }
 
+// The stored preference and the OS colour scheme are both external state, read
+// with useSyncExternalStore (no setState-in-effect, no hydration mismatch: the
+// server snapshot is "system"/light, and the no-flash script in the document head
+// has already set the right class before first paint).
+const THEME_EVENT = "vaasi:theme";
+// In-memory copy so a choice still sticks for this visit when storage is blocked.
+let memoryPref: ThemePref | null = null;
+
+function readPref(): ThemePref {
+  // Via safeStorage: blocked storage (Safari private mode, extensions) must fall
+  // back gracefully, not take down the whole tree.
+  const raw = safeStorage.get(THEME_KEY);
+  if (raw === "light" || raw === "dark" || raw === "system") return raw;
+  return memoryPref ?? "system";
+}
+
+function subscribePref(onChange: () => void) {
+  // Same-tab changes come from setTheme's event; other tabs via "storage".
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === null || e.key === THEME_KEY) onChange();
+  };
+  window.addEventListener(THEME_EVENT, onChange);
+  window.addEventListener("storage", onStorage);
+  return () => {
+    window.removeEventListener(THEME_EVENT, onChange);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+function subscribeSystem(onChange: () => void) {
+  if (typeof window.matchMedia !== "function") return () => {};
+  const mq = window.matchMedia("(prefers-color-scheme: dark)");
+  mq.addEventListener("change", onChange);
+  return () => mq.removeEventListener("change", onChange);
+}
+
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [theme, setThemeState] = useState<ThemePref>("system");
-  const [resolved, setResolved] = useState<Resolved>("light");
+  const theme = useSyncExternalStore<ThemePref>(subscribePref, readPref, () => "system");
+  const osDark = useSyncExternalStore(subscribeSystem, systemDark, () => false);
+  const resolved: Resolved = theme === "system" ? (osDark ? "dark" : "light") : theme;
 
-  // Load the stored preference once on mount (the no-flash script in the
-  // document head has already set the correct class before first paint).
+  // Syncing React state OUT to the DOM is exactly what effects are for.
   useEffect(() => {
-    // Via safeStorage: blocked storage (Safari private mode, extensions) must
-    // fall back to "system", not take down the whole tree.
-    const raw = safeStorage.get(THEME_KEY);
-    const stored: ThemePref = raw === "light" || raw === "dark" ? raw : "system";
-    setThemeState(stored);
-  }, []);
-
-  // Resolve the preference to a concrete theme and keep it in sync with the OS
-  // when the preference is "system".
-  useEffect(() => {
-    const r: Resolved = theme === "system" ? (systemDark() ? "dark" : "light") : theme;
-    setResolved(r);
-    applyClass(r);
-
-    if (theme !== "system") return;
-    const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const onChange = () => {
-      const rr: Resolved = mq.matches ? "dark" : "light";
-      setResolved(rr);
-      applyClass(rr);
-    };
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
-  }, [theme]);
+    applyClass(resolved);
+  }, [resolved]);
 
   const setTheme = useCallback((t: ThemePref) => {
+    memoryPref = t;
     safeStorage.set(THEME_KEY, t);
-    setThemeState(t);
+    window.dispatchEvent(new Event(THEME_EVENT));
   }, []);
 
   const toggle = useCallback(() => {

@@ -17,10 +17,10 @@ from PIL import Image, ImageDraw, ImageFont
 from store.models import Book
 
 BODY = (
-    "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod "
-    "tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim "
-    "veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea "
-    "commodo consequat."
+    "This is a demo edition, made so you can try the Vaasi reader before you buy. "
+    "Turn the page with the arrows or a swipe, highlight a line you like, and add a "
+    "note to come back to later. Switch to the audiobook or the video edition at any "
+    "time: your place follows you from one format to the next, on every device."
 )
 
 
@@ -46,7 +46,7 @@ def make_pdf(title, pages=8):
         d = ImageDraw.Draw(im)
         if i == 1:
             d.text((60, 120), title, fill=(20, 20, 20), font=title_font)
-            d.text((60, 200), "A demo book", fill=(120, 120, 120), font=body_font)
+            d.text((60, 200), "Demo edition", fill=(120, 120, 120), font=body_font)
         else:
             d.text((60, 70), f"{title}", fill=(150, 150, 150), font=body_font)
         y = 300 if i == 1 else 140
@@ -79,16 +79,37 @@ def make_wav(seconds=30, freq=210, framerate=8000):
     return ContentFile(buf.getvalue(), name="book.wav"), seconds
 
 
+def needs_demo_media(field) -> bool:
+    """Only replace a file that is missing or is one of the tiny placeholders the
+    seed scripts write (a ~50-byte PDF stub, a ~4 KB silent "MP3"). Real uploads,
+    e.g. a publisher's book, must never be overwritten by a deploy."""
+    try:
+        return field.size < 10_000
+    except (FileNotFoundError, OSError, ValueError):
+        return True  # the file is gone (ephemeral disk wiped on deploy)
+
+
+def is_generated_pdf(field) -> bool:
+    """True for a PDF this script made earlier (Pillow stamps its header), so its
+    text can be refreshed, e.g. the old Lorem ipsum filler. Uploaded PDFs never
+    carry this marker."""
+    try:
+        with field.open("rb") as fh:
+            return b"created by Pillow PDF driver" in fh.read(128)
+    except (FileNotFoundError, OSError, ValueError):
+        return False
+
+
 pdf_fixed = audio_fixed = 0
 for book in Book.objects.all():
     changed = False
-    if book.pdf_file:
+    if book.pdf_file and (needs_demo_media(book.pdf_file) or is_generated_pdf(book.pdf_file)):
         content, pages = make_pdf(book.title)
         book.pdf_file.save("book.pdf", content, save=False)
         book.page_count = pages
         pdf_fixed += 1
         changed = True
-    if book.audio_file:
+    if book.audio_file and needs_demo_media(book.audio_file):
         content, secs = make_wav()
         book.audio_file.save("book.wav", content, save=False)
         book.audio_duration = secs

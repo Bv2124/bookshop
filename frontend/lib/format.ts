@@ -14,23 +14,31 @@ export const CURRENCY = "INR";
  *  grouping (1,00,000 rather than 100,000). */
 const LOCALE = "en-IN";
 
-const inrFormatter = new Intl.NumberFormat(LOCALE, {
+const inrWhole = new Intl.NumberFormat(LOCALE, {
   style: "currency",
   currency: CURRENCY,
-  // Most book prices are whole rupees; show paise only when present.
   minimumFractionDigits: 0,
+  maximumFractionDigits: 0,
+});
+const inrPaise = new Intl.NumberFormat(LOCALE, {
+  style: "currency",
+  currency: CURRENCY,
+  minimumFractionDigits: 2,
   maximumFractionDigits: 2,
 });
 
 /**
- * Format a rupee amount for display, e.g. formatPrice("199.00") -> "₹199".
+ * Format a rupee amount for display, e.g. formatPrice("199.00") -> "₹199",
+ * formatPrice("16.5") -> "₹16.50". Whole rupees drop the decimals; anything with
+ * paise always shows two places, so "₹16.5" never sits next to "₹4.99".
  * Accepts the DRF decimal string or a number. Falls back gracefully to a plain
  * "₹value" if the input isn't a finite number.
  */
 export function formatPrice(value: string | number | null | undefined): string {
   const n = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(n)) return `₹${value ?? 0}`;
-  return inrFormatter.format(n);
+  const whole = Math.abs(n - Math.round(n)) < 0.005;
+  return whole ? inrWhole.format(n) : inrPaise.format(n);
 }
 
 /** Same as formatPrice but always shows two decimal places — handy for totals

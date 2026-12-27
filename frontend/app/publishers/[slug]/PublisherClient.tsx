@@ -6,11 +6,11 @@ import { getPublisher, isNotFound, paths } from "@/lib/api";
 import { useApiData } from "@/lib/useApiData";
 import { friendlyError } from "@/lib/errors";
 import Container from "@/components/Container";
-import ShelfCard from "@/components/ShelfCard";
+import BookCard from "@/components/BookCard";
 import PublisherLogo from "@/components/publisher/PublisherLogo";
 import { BookGridSkeleton } from "@/components/Skeletons";
 import type { PublisherPublic } from "@/lib/types";
-import { btnSecondary, card, LoadError, muted, Skeleton } from "@/components/ui";
+import { btnLink, btnSecondary, card, LoadError, muted, Skeleton } from "@/components/ui";
 
 export default function PublisherClient({
   slug,
@@ -54,7 +54,7 @@ export default function PublisherClient({
 
   return (
     <Container className="space-y-6">
-      <Link href="/publishers" className={`group inline-flex items-center gap-1 text-sm ${muted} hover:underline`}>
+      <Link href="/publishers" className={`${btnLink} group -ml-2 !text-zinc-500 dark:!text-zinc-400`}>
         <span className="inline-block transition-transform duration-200 group-hover:-translate-x-1">←</span> All publishers
       </Link>
 
@@ -98,14 +98,15 @@ export default function PublisherClient({
         {publisher.books.length === 0 ? (
           <p className={`${card} anim-fade-up py-12 text-center text-sm ${muted}`} style={{ animationDelay: "120ms" }}>No books are live right now.</p>
         ) : (
-          <div className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 md:grid-cols-4">
+          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 md:grid-cols-4">
             {publisher.books.map((b, n) => (
               <div
                 key={b.id}
-                className="anim-fade-up flex [&>a]:w-full"
-                style={{ animationDelay: `${Math.min(140 + n * 40, 600)}ms` }}
+                className={`flex ${n < 12 ? "anim-fade-up" : ""}`}
+                style={n < 12 ? { animationDelay: `${n * 12}ms` } : undefined}
               >
-                <ShelfCard book={b} />
+                {/* The shared card at fluid width, so every column is the same size. */}
+                <BookCard book={b} priority={n < 4} />
               </div>
             ))}
           </div>

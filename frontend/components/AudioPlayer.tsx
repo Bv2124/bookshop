@@ -260,6 +260,12 @@ export default function AudioPlayer({ bookId }: { bookId: number }) {
                   </p>
                 )}
 
+                {mine && audio.notSynced && (
+                  <p role="status" className="mt-4 inline-flex rounded-full bg-amber-400/15 px-3 py-1 text-xs font-medium text-amber-200 ring-1 ring-amber-400/30">
+                    Not synced, retrying…
+                  </p>
+                )}
+
                 {showResume && (
                   <div className="anim-fade-up mt-4 inline-flex items-center gap-3 rounded-full bg-white/10 py-1.5 pl-4 pr-1.5 text-sm ring-1 ring-white/15 backdrop-blur">
                     <span>
@@ -475,6 +481,7 @@ export default function AudioPlayer({ bookId }: { bookId: number }) {
                       audio.seek(c.start);
                       audio.play();
                     }}
+                    quickChecks={!!book?.has_quiz}
                   />
                 ) : (
                   <MomentsPanel

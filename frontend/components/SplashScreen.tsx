@@ -6,9 +6,10 @@ import { useConstrainedNetwork } from "@/lib/network";
 import { safeStorage } from "@/lib/storage";
 
 /**
- * Intro splash: plays public/vaasi-initial-load.webp (a ~3s logo draw-on) ONCE per
- * device — the first ever visit. Every later visit skips it entirely, so public
- * pages are never held back by branding.
+ * Intro splash: shows the still Vaasi logo ONCE per
+ * device — the first ever visit — for at most INTRO_MS (~0.9 s), and any tap, key,
+ * scroll or wheel dismisses it at once. Every later visit skips it entirely, so
+ * public pages are never held back by branding (Doherty threshold, peak-end).
  *
  * "Seen" lives in localStorage under INTRO_SEEN_KEY. The inline script in
  * app/layout.tsx puts `splash-seen` on <html> before first paint and globals.css
@@ -19,16 +20,22 @@ import { safeStorage } from "@/lib/storage";
  * straight away, and auth resolves in the background (ProtectedRoute and the
  * navbar handle the "still checking" state themselves).
  *
- * On data-saver or a 2G-class connection the animation (150 KB) would compete with the
- * app's own data: the intro is skipped, a still logo + spinner show for a moment,
- * and the device is NOT marked as having seen the intro, so it plays later on a
- * good connection.
+ * The still logo (public/icon_transparent.webp) is the same file the navbar loads
+ * with high priority, so it costs nothing extra. The ~3 s draw-on animation
+ * (public/vaasi-initial-load.webp) is no longer used here: cut at 0.9 s it would
+ * only ever show a half-drawn mark.
+ *
+ * On data-saver or a 2G-class connection the logo gets a spinner for a moment, and
+ * the device is NOT marked as having seen the intro.
  */
 
 export const INTRO_SEEN_KEY = "vaasi_intro_seen_v1";
-// The intro animation is 3.04s long; hold until it has finished drawing.
-export const INTRO_MS = 3100;
-const FADE_MS = 350;
+// A first impression should not be a wait: cap the overlay just under a second
+// (it fades out over FADE_MS on top of that).
+export const INTRO_MS = 900;
+const FADE_MS = 200;
+// Any of these from the visitor means "let me in": dismiss without waiting.
+const DISMISS_EVENTS = ["pointerdown", "keydown", "wheel", "scroll", "touchstart"] as const;
 
 const subscribe = () => () => {};
 
@@ -47,8 +54,13 @@ export default function SplashScreen() {
     }
     // First visit: let the intro play out (or, when constrained, just a beat).
     if (!constrained) safeStorage.set(INTRO_SEEN_KEY, "1");
-    const t = setTimeout(() => setPhase("fade"), constrained ? 0 : INTRO_MS);
-    return () => clearTimeout(t);
+    const dismiss = () => setPhase((p) => (p === "show" ? "fade" : p));
+    const t = setTimeout(dismiss, constrained ? 0 : INTRO_MS);
+    for (const ev of DISMISS_EVENTS) window.addEventListener(ev, dismiss, { passive: true, capture: true });
+    return () => {
+      clearTimeout(t);
+      for (const ev of DISMISS_EVENTS) window.removeEventListener(ev, dismiss, { capture: true });
+    };
   }, [constrained]);
 
   useEffect(() => {
@@ -72,30 +84,19 @@ export default function SplashScreen() {
       {/* Before hydration (a slow first compile in dev, a slow network in prod) show
           a CSS-only spinner so the overlay is never a blank page. */}
       {!mounted && <Spinner />}
-      {mounted && constrained && (
+      {mounted && (
         <div className="flex flex-col items-center gap-4">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src="/icon_transparent.webp"
             alt=""
-            width={96}
-            height={44}
+            width={435}
+            height={200}
             draggable={false}
-            className="h-20 w-auto select-none"
+            className="anim-fade-up h-20 w-auto select-none"
           />
-          <Spinner />
+          {constrained && <Spinner />}
         </div>
-      )}
-      {mounted && !constrained && (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src="/vaasi-initial-load.webp"
-          alt=""
-          width={640}
-          height={360}
-          draggable={false}
-          className="h-auto w-[min(92vw,34rem)] select-none mix-blend-multiply dark:mix-blend-screen dark:hue-rotate-180 dark:invert"
-        />
       )}
     </div>
   );

@@ -13,9 +13,10 @@ Examples:
     python manage.py seed_covers --online         # try Open Library first (DEV
                                                    # ONLY: unlicensed cover art)
 
-Real works with a bundled published cover (store/real_covers/, see
-covers.real_cover) always get that cover: it fills a missing cover and replaces
-a generated one, but never a cover someone uploaded. Every other book gets a
+Titles with a bundled cover (store/real_covers/, see covers.real_cover: the
+published covers of real works, and fitting public-domain art for the invented
+demo titles) always get that cover: it fills a missing cover and replaces a
+generated one, but never a cover someone uploaded. Every other book gets a
 PIL-generated cover. `--online` pulls demo art from Open Library (publisher
 copyright remains — not for production).
 """

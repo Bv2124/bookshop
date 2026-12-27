@@ -25,10 +25,10 @@ from store.covers import render_book_cover
 from store.models import Author, Book
 
 _BODY = (
-    "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod "
-    "tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim "
-    "veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea "
-    "commodo consequat."
+    "This is a demo edition, made so you can try the Vaasi reader before you buy. "
+    "Turn the page with the arrows or a swipe, highlight a line you like, and add a "
+    "note to come back to later. Switch to the audiobook or the video edition at any "
+    "time: your place follows you from one format to the next, on every device."
 )
 
 
@@ -54,7 +54,7 @@ def _make_pdf(title, pages=10):
         d = ImageDraw.Draw(im)
         if i == 1:
             d.text((60, 120), title, fill=(20, 20, 20), font=title_font)
-            d.text((60, 200), "A demo book", fill=(120, 120, 120), font=body_font)
+            d.text((60, 200), "Demo edition", fill=(120, 120, 120), font=body_font)
         else:
             d.text((60, 70), title, fill=(150, 150, 150), font=body_font)
         y = 300 if i == 1 else 140
@@ -136,6 +136,13 @@ for spec in BOOKS:
         book.audio_file.save("book.wav", content, save=False)
         book.audio_duration = secs
     book.save()
+
+# "QA Streaming Book" exists to exercise the reader/player locally. It must never
+# show on the public storefront (it read as test data on the live site), so it is
+# kept unpublished, including rows created by older versions of this script.
+hidden = Book.objects.filter(title="QA Streaming Book", is_published=True).update(is_published=False)
+if hidden:
+    print("Unpublished the internal QA Streaming Book.")
 
 print(
     f"Extras seeded: created {created} new "

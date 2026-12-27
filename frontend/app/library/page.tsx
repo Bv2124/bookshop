@@ -3,17 +3,20 @@
 import { Suspense, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ApiError, getLibrary, getMyCollections, paths } from "@/lib/api";
+import { ApiError, getLibrary, getMyCertificates, getMyCollections, paths } from "@/lib/api";
 import {
   filterOfflineItems,
   FORMATS,
   libraryApiOpts,
   libraryQuery,
   LIBRARY_ORDERINGS,
+  LIBRARY_STATUSES,
   parseLibraryFilters,
   type LibraryFilters,
 } from "@/lib/filters";
-import { hasProgress, MEDIA, mediaOf, type Medium } from "@/lib/resume";
+import { hasProgress, MEDIA, mediaOf, resumeMedium, type Medium } from "@/lib/resume";
+import { libraryStatus, progressDetail, type LibraryStatus } from "@/lib/progressDetail";
+import type { LibraryEntry, MyCertificate } from "@/lib/types";
 import { ticketPrefetchProps } from "@/lib/mediaTicket";
 import { useOnline } from "@/lib/network";
 import { useOfflineState } from "@/lib/useOffline";
@@ -33,6 +36,102 @@ import Container from "@/components/Container";
 import { Badge, btnPrimary, btnSecondary, card, LoadError, muted } from "@/components/ui";
 
 type Tab = "books" | "collections";
+
+/** Row entrance stagger, capped so a long page doesn't keep animating in. */
+const STAGGER_ROWS = 5;
+const stagger = (i: number, base = 60) =>
+  i < STAGGER_ROWS
+    ? { className: "anim-fade-up", style: { animationDelay: `${base + i * 40}ms` } }
+    : { className: "", style: undefined };
+
+const STATUS_LABEL: Record<LibraryStatus, string> = {
+  in_progress: "In progress",
+  not_started: "Not started",
+  finished: "Finished",
+};
+
+/** Empty state per reading state, when that state is the only filter. */
+const STATUS_EMPTY: Record<LibraryStatus, { title: string; hint: string }> = {
+  in_progress: { title: "Nothing in progress right now.", hint: "Open any book to pick it up here." },
+  not_started: { title: "You've started every book you own.", hint: "Find something new in the store." },
+  finished: { title: "No finished books yet.", hint: "Books you complete will show up here." },
+};
+
+/** The 3 most recently opened unfinished books, as one-tap resume cards. */
+function ContinueStrip({ entries }: { entries: LibraryEntry[] }) {
+  const items = entries
+    .filter((e) => libraryStatus(e) === "in_progress" && e.last_opened_at)
+    .sort((a, b) => (b.last_opened_at ?? "").localeCompare(a.last_opened_at ?? ""))
+    .slice(0, 3);
+  if (items.length === 0) return null;
+  return (
+    <section aria-labelledby="continue-heading" className="anim-fade-up space-y-2">
+      <h2 id="continue-heading" className="text-sm font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+        Continue
+      </h2>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {items.map((e) => {
+          const m = resumeMedium(e);
+          if (!m) return null;
+          return (
+            <Link
+              key={e.book.id}
+              href={`${MEDIA[m].href}/${e.book.id}`}
+              {...ticketPrefetchProps(e.book.id, MEDIA[m].kind)}
+              className={`${card} group flex items-center gap-3 p-3 transition hover:-translate-y-0.5 hover:shadow-md`}
+            >
+              <BookCover src={thumbOf(e.book)} title={e.book.title} className="h-16 w-12 shrink-0 rounded" />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">{e.book.title}</span>
+                <span className={`block truncate text-xs ${muted}`}>
+                  {MEDIA[m].resume} · {progressDetail(m, e.book, e.progress)}
+                </span>
+                <span className="mt-1.5 block">
+                  <ProgressBar percent={e.progress?.percent ?? 0} label={`Progress in ${e.book.title}`} />
+                </span>
+              </span>
+              <span className="text-zinc-400 transition-transform group-hover:translate-x-0.5" aria-hidden="true">→</span>
+            </Link>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+/** Certificates earned, so they can be found again after the quiz. */
+function CertificatesStrip() {
+  const [certs, setCerts] = useState<MyCertificate[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    getMyCertificates()
+      .then((c) => !cancelled && setCerts(c))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  if (certs.length === 0) return null;
+  return (
+    <details className={`${card} anim-fade-up p-4`}>
+      <summary className="cursor-pointer text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+        <span aria-hidden="true">🎓</span> Your certificates ({certs.length})
+      </summary>
+      <ul className="mt-3 flex flex-wrap gap-2">
+        {certs.map((c) => (
+          <li key={c.code}>
+            <Link
+              href={`/certificates/${encodeURIComponent(c.code)}`}
+              className="inline-flex min-h-10 items-center gap-2 rounded-full border border-amber-300 bg-amber-50 px-3.5 py-1.5 text-sm font-medium text-amber-900 hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-900/40"
+            >
+              {c.book_title} · {Math.round(c.score)}%
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
 
 /**
  * No connection and nothing cached: list what the offline manifest says the user
@@ -76,8 +175,8 @@ function OfflineLibrary({ filters }: { filters: LibraryFilters }) {
         return (
           <div
             key={item.book_id}
-            className={`${card} flex gap-4 p-4 ${i < 12 ? "anim-fade-up" : ""}`}
-            style={i < 12 ? { animationDelay: `${60 + i * 40}ms` } : undefined}
+            className={`${card} flex gap-4 p-4 ${stagger(i).className}`}
+            style={stagger(i).style}
           >
             <BookCover src={item.cover_thumb ?? null} title={item.title} className="h-32 w-24 shrink-0 rounded-md" />
             <div className="flex min-w-0 flex-1 flex-col">
@@ -116,7 +215,9 @@ function BooksTab() {
   );
   const entries = data?.results ?? [];
   const offlineMode = !online || (error instanceof ApiError && error.status === 0);
-  const filtered = Boolean(filters.q || filters.kind);
+  const filtered = Boolean(filters.q || filters.kind || filters.status);
+  // The device-only list (no connection, nothing cached) has no progress to filter on.
+  const showOffline = !online || (offlineMode && entries.length === 0);
 
   const navigate = useCallback(
     (next: Partial<LibraryFilters>, mode: "push" | "replace" = "push") => {
@@ -160,6 +261,19 @@ function BooksTab() {
         ]}
         onChange={(v) => navigate({ kind: v })}
       />
+      {/* Reading state is filtered on the server, so counts and pages are exact. The
+          offline manifest has no progress, so the row is hidden there. */}
+      {!showOffline && (
+        <ChipGroup
+          label="Progress"
+          value={filters.status}
+          options={[
+            { value: "", label: "All" },
+            ...LIBRARY_STATUSES.map((k) => ({ value: k, label: STATUS_LABEL[k] })),
+          ]}
+          onChange={(v) => navigate({ status: v })}
+        />
+      )}
     </div>
   );
 
@@ -171,7 +285,7 @@ function BooksTab() {
     </div>
   );
 
-  if (!online || (offlineMode && entries.length === 0))
+  if (showOffline)
     return withControls(<OfflineLibrary filters={filters} />);
   if (loading) return withControls(<RowsSkeleton count={3} rowClassName="h-40" />);
   if (error)
@@ -181,12 +295,27 @@ function BooksTab() {
         onRetry={reload}
       />
     );
+  const onlyStatus = Boolean(filters.status && !filters.q && !filters.kind);
   if (entries.length === 0)
     return withControls(
-      filtered ? (
+      onlyStatus && filters.status ? (
+        <div className={`${card} anim-fade-up p-10 text-center`}>
+          <p className="text-zinc-700 dark:text-zinc-300">{STATUS_EMPTY[filters.status].title}</p>
+          <p className={`mt-1 text-sm ${muted}`}>{STATUS_EMPTY[filters.status].hint}</p>
+          <div className="mt-4 flex flex-wrap justify-center gap-2">
+            <button type="button" className={btnSecondary} onClick={() => navigate({ status: "" })}>
+              Show all books
+            </button>
+            {filters.status === "not_started" && (
+              <Link href="/books" className={btnPrimary}>Browse the store</Link>
+            )}
+          </div>
+        </div>
+      ) : filtered ? (
         <div className={`${card} anim-fade-up p-10 text-center`}>
           <p className="text-zinc-700 dark:text-zinc-300">
-            No books match{filters.q ? <> “{filters.q}”</> : null}
+            No{filters.status ? ` ${STATUS_LABEL[filters.status].toLowerCase()}` : ""} books match
+            {filters.q ? <> “{filters.q}”</> : null}
             {filters.kind ? ` in ${filters.kind === "pdf" ? "PDF" : filters.kind}` : ""}.
           </p>
           <button
@@ -194,7 +323,7 @@ function BooksTab() {
             className={`${btnSecondary} mt-4`}
             onClick={() => {
               setSearchKey((k) => k + 1);
-              navigate({ q: "", kind: "" });
+              navigate({ q: "", kind: "", status: "" });
             }}
           >
             Clear filters
@@ -208,20 +337,35 @@ function BooksTab() {
       )
     );
 
+  const showContinue = filters.page === 1 && !filtered;
+  const total = data?.count ?? entries.length;
+
   return (
     <div className="space-y-4">
+      {showContinue && <ContinueStrip entries={entries} />}
       {controls}
       <div className={`space-y-4 transition-opacity ${stale ? "opacity-60" : ""}`} aria-busy={stale}>
-      {entries.map(({ book, progress, source }, i) => {
+      {filtered && (
+        <p className={`text-sm ${muted}`} aria-live="polite">
+          {total} {filters.status ? `${STATUS_LABEL[filters.status].toLowerCase()} ` : ""}
+          {total === 1 ? "book" : "books"}
+        </p>
+      )}
+      {entries.map((entry, i) => {
+        const { book, progress, source } = entry;
         const pct = progress?.percent ?? 0;
         const media = mediaOf(book);
-        // The medium with progress gets the primary button; otherwise the first one.
-        const primary = media.find((m) => hasProgress(m, progress)) ?? media[0] ?? null;
+        // The format they were last in gets the primary button (last_medium),
+        // so someone who was listening isn't told to "Continue reading".
+        const primary = resumeMedium(entry);
+        const rowStatus = libraryStatus(entry);
+        // One line of where they are in each started format.
+        const positions = media.filter((m) => hasProgress(m, progress)).map((m) => progressDetail(m, book, progress));
         return (
           <div
             key={book.id}
-            className={`${card} flex gap-4 p-4 transition-shadow duration-300 hover:shadow-md ${i < 12 ? "anim-fade-up" : ""}`}
-            style={i < 12 ? { animationDelay: `${60 + i * 40}ms` } : undefined}
+            className={`${card} flex gap-4 p-4 transition-shadow duration-300 hover:shadow-md ${stagger(i).className}`}
+            style={stagger(i).style}
           >
             <Link href={`/books/${book.id}`} className="shrink-0">
               <BookCover
@@ -236,8 +380,9 @@ function BooksTab() {
                 <Link href={`/books/${book.id}`} className="font-semibold text-zinc-900 dark:text-zinc-100 hover:underline">
                   {book.title}
                 </Link>
+                {rowStatus === "finished" && <Badge tone="violet">Finished ✓</Badge>}
                 {source === "free" && <Badge tone="green">Free</Badge>}
-                {records.some((r) => r.bookId === book.id) && <Badge tone="green">Available offline</Badge>}
+                {records.some((r) => r.bookId === book.id) && <Badge tone="blue">Available offline</Badge>}
               </div>
               <p className={`text-sm ${muted}`}>{book.author_name}</p>
               {source === "collection" && (
@@ -245,8 +390,10 @@ function BooksTab() {
               )}
               <div className="mt-3 max-w-sm">
                 <ProgressBar percent={pct} label={`Progress in ${book.title}`} />
-                {book.has_pdf && progress && progress.last_page > 1 ? (
-                  <p className={`mt-1 text-xs ${muted}`}>Last on page {progress.last_page}</p>
+                {positions.length > 0 ? (
+                  <p className={`mt-1 text-xs ${muted}`}>{positions.join(" · ")}</p>
+                ) : rowStatus === "not_started" ? (
+                  <p className={`mt-1 text-xs ${muted}`}>Not started</p>
                 ) : null}
               </div>
               <div className="mt-auto flex flex-wrap gap-2 pt-3">
@@ -309,8 +456,8 @@ function CollectionsTab() {
       {collections.map((c, i) => (
         <div
           key={c.id}
-          className={i < 12 ? "anim-fade-up" : undefined}
-          style={i < 12 ? { animationDelay: `${i * 40}ms` } : undefined}
+          className={stagger(i, 0).className || undefined}
+          style={stagger(i, 0).style}
         >
           <CollectionCard collection={c} />
         </div>
@@ -373,6 +520,7 @@ export default function LibraryPage() {
             Offline library
           </Link>
         </div>
+        <CertificatesStrip />
         {/* useSearchParams (the list filters live in the URL) needs a Suspense boundary. */}
         <Suspense fallback={<RowsSkeleton count={3} rowClassName="h-40" />}>
           <LibraryTabs />

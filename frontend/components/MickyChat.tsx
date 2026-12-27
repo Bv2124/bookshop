@@ -129,7 +129,7 @@ export default function MickyChat({ audience }: { audience: Audience }) {
             <button
               type="button"
               onClick={reset}
-              className="rounded-md px-2 py-1 text-xs font-medium text-white/90 hover:bg-white/15"
+              className="inline-flex min-h-11 items-center rounded-md px-2.5 text-xs font-medium text-white/90 hover:bg-white/15 sm:min-h-8"
               title="Start a new conversation"
             >
               Clear
@@ -138,7 +138,7 @@ export default function MickyChat({ audience }: { audience: Audience }) {
               type="button"
               onClick={close}
               aria-label="Close chat"
-              className="rounded-md px-2 py-1 text-lg leading-none text-white/90 hover:bg-white/15"
+              className="inline-flex h-11 w-11 items-center justify-center rounded-md text-xl leading-none text-white/90 hover:bg-white/15 sm:h-8 sm:w-8"
             >
               ×
             </button>
@@ -171,7 +171,7 @@ export default function MickyChat({ audience }: { audience: Audience }) {
                         <Link
                           key={l.href}
                           href={l.href}
-                          className="rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-500/40 dark:bg-indigo-500/10 dark:text-indigo-300 dark:hover:bg-indigo-500/20"
+                          className="inline-flex min-h-9 items-center rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-500/40 dark:bg-indigo-500/10 dark:text-indigo-300 dark:hover:bg-indigo-500/20"
                         >
                           {l.label} →
                         </Link>
@@ -186,7 +186,7 @@ export default function MickyChat({ audience }: { audience: Audience }) {
                           key={s}
                           type="button"
                           onClick={() => send(s)}
-                          className="rounded-full border border-zinc-300 bg-white px-2.5 py-1 text-left text-xs text-zinc-700 hover:bg-zinc-100 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                          className="min-h-9 rounded-full border border-zinc-300 bg-white px-3 py-1 text-left text-xs text-zinc-700 hover:bg-zinc-100 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
                         >
                           {s}
                         </button>
@@ -236,7 +236,7 @@ export default function MickyChat({ audience }: { audience: Audience }) {
             <button
               type="submit"
               disabled={!draft.trim() || typing}
-              className="rounded-full bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
+              className="min-h-11 rounded-full bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-50"
             >
               Send
             </button>

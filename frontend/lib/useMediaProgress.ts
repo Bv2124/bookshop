@@ -63,6 +63,11 @@ export function useMediaProgress<T extends HTMLMediaElement = HTMLMediaElement>(
   const dirty = useRef(false);
   // Last known position, for the final save after the element is detached.
   const latest = useRef({ position: 0, duration: 0 });
+  // Consecutive failed saves (the UI shows "Not synced, retrying" from 2).
+  const [syncFails, setSyncFails] = useState(0);
+  const [retryTick, setRetryTick] = useState(0);
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(retryTimer.current), []);
 
   useEffect(() => {
     let cancelled = false;
@@ -112,11 +117,27 @@ export function useMediaProgress<T extends HTMLMediaElement = HTMLMediaElement>(
       if (!data) return;
       dirty.current = false;
       lastSavedPosition.current = position;
-      if (mode === "keepalive") saveProgressKeepalive(bookId, data);
-      else saveProgress(bookId, data).catch(() => {});
+      if (mode === "keepalive") {
+        saveProgressKeepalive(bookId, data);
+        return;
+      }
+      saveProgress(bookId, data)
+        .then(() => setSyncFails(0))
+        .catch(() => {
+          // Not silent: count it, keep the position dirty, and try again soon
+          // (playback also retries on its next 10-second save).
+          dirty.current = true;
+          setSyncFails((n) => n + 1);
+          clearTimeout(retryTimer.current);
+          retryTimer.current = setTimeout(() => setRetryTick((n) => n + 1), 10_000);
+        });
     },
     [bookId, field]
   );
+  // A failed save tries again after a pause, even while playback is paused.
+  useEffect(() => {
+    if (retryTick > 0) flush("request");
+  }, [retryTick, flush]);
 
   // Last-chance saves: tab hidden/closed, and leaving the page in-app.
   useEffect(() => {
@@ -166,6 +187,8 @@ export function useMediaProgress<T extends HTMLMediaElement = HTMLMediaElement>(
     progressLoaded,
     /** Where the listener left off last time (seconds; 0 = from the start). */
     savedPosition: resumeAt,
+    /** Consecutive failed position saves (0 once one succeeds). */
+    syncFails,
     mediaProps: {
       onLoadedMetadata,
       onDurationChange: onLoadedMetadata,

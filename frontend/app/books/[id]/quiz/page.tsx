@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ApiError, getBook, getQuiz, isNotFound, submitQuiz } from "@/lib/api";
+import { ApiError, getBook, getQuiz, isNotFound, submitQuiz, updateMe } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { friendlyError, serverMessage } from "@/lib/errors";
 import { track } from "@/lib/analytics";
 import type { Book, Quiz, QuizResult } from "@/lib/types";
@@ -13,15 +14,47 @@ import BookShelf from "@/components/BookShelf";
 import FurtherLinks from "@/components/FurtherLinks";
 import ShelfCard from "@/components/ShelfCard";
 import Reveal from "@/components/Reveal";
+import Confetti from "@/components/Confetti";
 import {
   Alert,
   Badge,
+  btnCta,
   btnPrimary,
   btnSecondary,
   card,
+  input,
   muted,
   PageLoader,
 } from "@/components/ui";
+
+/** In-progress answers survive a refresh (sessionStorage, per book). */
+const answersKey = (bookId: number) => `vaasi_quiz_answers_${bookId}`;
+
+function loadAnswers(bookId: number): Record<number, number> {
+  try {
+    const raw = window.sessionStorage.getItem(answersKey(bookId));
+    const parsed = raw ? (JSON.parse(raw) as Record<string, number>) : {};
+    const out: Record<number, number> = {};
+    for (const [k, v] of Object.entries(parsed)) if (typeof v === "number") out[Number(k)] = v;
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function saveAnswers(bookId: number, answers: Record<number, number>) {
+  try {
+    if (Object.keys(answers).length === 0) window.sessionStorage.removeItem(answersKey(bookId));
+    else window.sessionStorage.setItem(answersKey(bookId), JSON.stringify(answers));
+  } catch {
+    /* private mode / storage full: answers just won't survive a refresh */
+  }
+}
+
+/** Correct answers needed to reach the pass mark. */
+function neededToPass(total: number, passPercent: number): number {
+  return Math.ceil((passPercent / 100) * total - 1e-9);
+}
 
 export default function QuizPage() {
   return (
@@ -58,7 +91,18 @@ function QuizContent() {
     // still works if it fails, so its error is swallowed.
     getBook(bookId).then(setBook).catch(() => {});
     getQuiz(bookId)
-      .then(setQuiz)
+      .then((q) => {
+        setQuiz(q);
+        // Restore answers from an interrupted attempt (only for questions that
+        // still exist with that choice).
+        const saved = loadAnswers(bookId);
+        const valid: Record<number, number> = {};
+        for (const question of q.questions) {
+          const cid = saved[question.id];
+          if (cid != null && question.choices.some((c) => c.id === cid)) valid[question.id] = cid;
+        }
+        if (Object.keys(valid).length) setAnswers(valid);
+      })
       .catch((err) => {
         if (err instanceof ApiError && err.status === 403) setForbidden(true);
         else if (isNotFound(err)) setNoQuiz(true);
@@ -75,6 +119,18 @@ function QuizContent() {
   const answeredCount = quiz
     ? quiz.questions.filter((q) => answers[q.id] != null).length
     : 0;
+  // 1-based numbers of the questions still open, for "Submit anyway?".
+  const unanswered = quiz
+    ? quiz.questions.flatMap((q, i) => (answers[q.id] == null ? [i + 1] : []))
+    : [];
+
+  function choose(questionId: number, choiceId: number) {
+    setAnswers((a) => {
+      const next = { ...a, [questionId]: choiceId };
+      saveAnswers(bookId, next);
+      return next;
+    });
+  }
 
   const submit = useCallback(async () => {
     if (!quiz) return;
@@ -85,6 +141,7 @@ function QuizContent() {
     for (const [qid, cid] of Object.entries(answers)) payload[qid] = cid;
     try {
       const res = await submitQuiz(bookId, payload);
+      saveAnswers(bookId, {});
       setResult(res);
       track("quiz_complete", { book: bookId, score: res.score, total: res.total });
       // Keep the header in step with the attempt we just made.
@@ -108,12 +165,21 @@ function QuizContent() {
   function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!quiz || answeredCount === 0 || submitting) return;
-    if (answeredCount < quiz.questions.length) setConfirming(true);
-    else void submit();
+    if (answeredCount < quiz.questions.length) {
+      setConfirming(true);
+      // Take them to the first gap so "Keep answering" is one tap away.
+      const first = quiz.questions.find((q) => answers[q.id] == null);
+      if (first) {
+        const el = document.getElementById(`question-${first.id}`);
+        el?.scrollIntoView({ behavior: "smooth", block: "center" });
+        el?.querySelector<HTMLInputElement>("input")?.focus({ preventScroll: true });
+      }
+    } else void submit();
   }
 
   async function tryAgain() {
     setAnswers({});
+    saveAnswers(bookId, {});
     setResult(null);
     setConfirming(false);
     setSubmitError(null);
@@ -183,7 +249,11 @@ function QuizContent() {
           <Badge>
             {quiz.question_count} question{quiz.question_count === 1 ? "" : "s"}
           </Badge>
-          <Badge>Pass mark {quiz.pass_percent}%</Badge>
+          <Badge tone={quiz.passed ? "green" : "violet"}>
+            {quiz.passed
+              ? "🎓 Certificate earned"
+              : `Score ${quiz.pass_percent}% to earn a certificate`}
+          </Badge>
           {quiz.best_percent != null && (
             <Badge tone={quiz.passed ? "green" : "amber"}>
               Best score {Math.round(quiz.best_percent)}%{quiz.passed ? " · passed" : ""}
@@ -235,7 +305,8 @@ function QuizContent() {
           {quiz.questions.map((q, qi) => (
             <fieldset
               key={q.id}
-              className={`${card} p-5 ${qi < 12 ? "anim-fade-up" : ""}`}
+              id={`question-${q.id}`}
+              className={`${card} scroll-mt-32 p-5 ${qi < 12 ? "anim-fade-up" : ""}`}
               style={qi < 12 ? { animationDelay: `${80 + qi * 40}ms` } : undefined}
             >
               <legend className="px-1 text-base font-semibold text-zinc-900 dark:text-zinc-100">
@@ -261,7 +332,7 @@ function QuizContent() {
                         name={`q-${q.id}`}
                         value={c.id}
                         checked={checked}
-                        onChange={() => setAnswers((a) => ({ ...a, [q.id]: c.id }))}
+                        onChange={() => choose(q.id, c.id)}
                         className="mt-0.5 h-4 w-4 shrink-0 accent-zinc-900 dark:accent-zinc-100"
                       />
                       <span>{c.text}</span>
@@ -278,6 +349,32 @@ function QuizContent() {
             <Alert kind="info">
               <p>
                 You&apos;ve answered {answeredCount} of {quiz.questions.length} questions.
+                {unanswered.length > 0 && (
+                  <>
+                    {" "}Still open: question{unanswered.length === 1 ? "" : "s"}{" "}
+                    {unanswered.map((n, i) => {
+                      const q = quiz.questions[n - 1];
+                      return (
+                        <span key={n}>
+                          {i > 0 && ", "}
+                          <a
+                            href={`#question-${q.id}`}
+                            onClick={(e) => {
+                              e.preventDefault();
+                              const el = document.getElementById(`question-${q.id}`);
+                              el?.scrollIntoView({ behavior: "smooth", block: "center" });
+                              el?.querySelector<HTMLInputElement>("input")?.focus({ preventScroll: true });
+                            }}
+                            className="font-semibold underline"
+                          >
+                            {n}
+                          </a>
+                        </span>
+                      );
+                    })}
+                    .
+                  </>
+                )}{" "}
                 Unanswered questions count as wrong. Submit anyway?
               </p>
               <div className="mt-3 flex gap-2">
@@ -327,6 +424,7 @@ function ResultsView({
   links: NonNullable<Book["links"]>;
 }) {
   const byQuestion = new Map(result.results.map((r) => [r.question_id, r]));
+  const moreToPass = Math.max(0, neededToPass(result.total, result.pass_percent) - result.score);
 
   return (
     <div className="space-y-6">
@@ -334,8 +432,9 @@ function ResultsView({
         ref={containerRef}
         tabIndex={-1}
         aria-live="polite"
-        className={`${card} anim-fade-up p-6 text-center outline-none`}
+        className={`${card} anim-fade-up relative overflow-hidden p-6 text-center outline-none`}
       >
+        {result.passed && <Confetti />}
         <p className={`text-sm ${muted}`}>Your score</p>
         <p className="mt-1 text-4xl font-bold tabular-nums text-zinc-900 dark:text-zinc-100">
           {result.score} / {result.total}{" "}
@@ -353,15 +452,14 @@ function ResultsView({
         <p className={`mt-2 text-sm ${muted}`}>
           Pass mark {result.pass_percent}% · Best score {Math.round(result.best_percent)}%
         </p>
+        {!result.passed && moreToPass > 0 && (
+          <p className="mt-2 text-sm font-medium text-zinc-800 dark:text-zinc-200">
+            {moreToPass} more correct answer{moreToPass === 1 ? "" : "s"} to pass and earn your
+            certificate.
+          </p>
+        )}
         {result.passed && result.certificate_code && (
-          <div className="mt-4">
-            <Link
-              href={`/certificates/${encodeURIComponent(result.certificate_code)}`}
-              className={btnPrimary}
-            >
-              <span aria-hidden="true">🎓</span> Get your certificate
-            </Link>
-          </div>
+          <CertificateStep code={result.certificate_code} />
         )}
         <div className="mt-4 flex flex-wrap justify-center gap-2">
           <button type="button" onClick={onRetry} className={result.passed ? btnSecondary : btnPrimary}>
@@ -465,6 +563,92 @@ function ResultsView({
           </section>
         </Reveal>
       )}
+    </div>
+  );
+}
+
+/** After passing: ask for the name to print (if none is set), then link to the
+ * certificate. Certificates read the name live, so saving it later still works. */
+function CertificateStep({ code }: { code: string }) {
+  const { user, refreshUser } = useAuth();
+  const [first, setFirst] = useState(user?.first_name ?? "");
+  const [last, setLast] = useState(user?.last_name ?? "");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [skipped, setSkipped] = useState(false);
+  const href = `/certificates/${encodeURIComponent(code)}`;
+  const [saved, setSaved] = useState(false);
+  const needsName = !(user?.first_name ?? "").trim() && !skipped && !saved;
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    if (!first.trim()) {
+      setError("Enter the first name to print on your certificate.");
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      await updateMe({ first_name: first.trim(), last_name: last.trim() });
+      setSaved(true);
+      await refreshUser();
+    } catch (err) {
+      setError(serverMessage(err, "Couldn't save your name. Please try again."));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (needsName)
+    return (
+      <form onSubmit={save} className="mx-auto mt-5 max-w-sm space-y-3 text-left" noValidate>
+        <p className="text-center text-sm font-medium text-zinc-900 dark:text-zinc-100">
+          🎓 You earned a certificate! What name should we print on it?
+        </p>
+        <div className="grid grid-cols-2 gap-2">
+          <label className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
+            First name
+            <input
+              value={first}
+              onChange={(e) => setFirst(e.target.value)}
+              autoComplete="given-name"
+              maxLength={150}
+              className={`${input} mt-1`}
+            />
+          </label>
+          <label className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
+            Last name
+            <input
+              value={last}
+              onChange={(e) => setLast(e.target.value)}
+              autoComplete="family-name"
+              maxLength={150}
+              className={`${input} mt-1`}
+            />
+          </label>
+        </div>
+        {error && <Alert>{error}</Alert>}
+        <div className="flex flex-wrap items-center justify-center gap-3">
+          <button type="submit" disabled={saving} className={btnCta}>
+            {saving ? "Saving…" : "Save name and view certificate"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSkipped(true)}
+            className={`text-sm underline ${muted}`}
+          >
+            Use my username
+          </button>
+        </div>
+        <p className={`text-center text-xs ${muted}`}>You can change it later in Account.</p>
+      </form>
+    );
+
+  return (
+    <div className="mt-4">
+      <Link href={href} className={btnCta}>
+        <span aria-hidden="true">🎓</span> View your certificate
+      </Link>
     </div>
   );
 }

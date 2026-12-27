@@ -404,11 +404,19 @@ class BookSubmissionSerializer(serializers.ModelSerializer):
     has_audio = serializers.BooleanField(read_only=True)
     has_video = serializers.BooleanField(read_only=True)
     publisher = _SubmissionPublisherSerializer(read_only=True)
+    # null = never approved (a new submission); else [{field, label, before,
+    # after}] against the snapshot taken at the last approval.
+    changes_since_approval = serializers.SerializerMethodField()
 
     class Meta:
         model = Book
         fields = [
             "id", "title", "author_name", "price", "description", "cover_image",
             "has_pdf", "has_audio", "has_video", "video_url", "review_status",
-            "review_note", "created_at", "publisher",
+            "review_note", "created_at", "publisher", "changes_since_approval",
         ]
+
+    def get_changes_since_approval(self, obj) -> list | None:
+        from .publishing import changes_since_approval
+
+        return changes_since_approval(obj)

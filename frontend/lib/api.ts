@@ -13,6 +13,7 @@ import type {
   BulkResult,
   Category,
   Certificate,
+  MyCertificate,
   Checkpoint,
   CheckpointResult,
   CheckoutSession,
@@ -439,7 +440,13 @@ export function getMe(): Promise<User> {
 }
 
 /** Change account preferences (currently the email-updates opt-in). */
-export function updateMe(data: { marketing_opt_in?: boolean; daily_goal_minutes?: number }): Promise<User> {
+export function updateMe(data: {
+  marketing_opt_in?: boolean;
+  daily_goal_minutes?: number;
+  /** "Name on certificate". */
+  first_name?: string;
+  last_name?: string;
+}): Promise<User> {
   return request("/auth/me/", { method: "PATCH", body: JSON.stringify(data) });
 }
 
@@ -496,7 +503,7 @@ export function confirmPasswordReset(data: {
   email: string;
   code: string;
   new_password: string;
-}): Promise<{ detail: string }> {
+}): Promise<{ detail: string; username?: string }> {
   return request("/auth/password/reset/confirm/", {
     method: "POST",
     body: JSON.stringify(data),
@@ -545,7 +552,7 @@ export interface ListBooksOpts {
   page_size?: number;
   /** Category slug. */
   category?: string;
-  /** Books that include this medium. */
+  /** Books that include this medium; a comma-separated list ("audio,video") = any of them. */
   format?: "pdf" | "audio" | "video" | string;
   /** "free" = ₹0 only, "paid" = priced only. */
   price?: "free" | "paid" | string;
@@ -553,6 +560,8 @@ export interface ListBooksOpts {
   max_price?: number | string;
   /** Publisher slug. */
   publisher?: string;
+  /** Staff only: "published" or "draft" (ignored for everyone else). */
+  status?: "published" | "draft" | string;
 }
 
 export type LibraryOrdering = "added" | "recent" | "title";
@@ -561,6 +570,8 @@ export interface LibraryOpts {
   page_size?: number;
   q?: string;
   kind?: "pdf" | "audio" | "video" | string;
+  /** Reading state, filtered on the server. */
+  status?: "in_progress" | "not_started" | "finished" | string;
   ordering?: LibraryOrdering | string;
 }
 
@@ -586,6 +597,7 @@ export const paths = {
       min_price: opts.min_price,
       max_price: opts.max_price,
       publisher: opts.publisher,
+      status: opts.status || undefined,
     })}`;
   },
   book: (id: number) => `/books/${id}/`,
@@ -610,6 +622,7 @@ export const paths = {
       page_size: opts.page_size,
       q: opts.q,
       kind: opts.kind,
+      status: opts.status || undefined,
       ordering: opts.ordering,
     })}`,
   payments: (opts: { page?: number } = {}) => `/payments/${buildQuery({ page: opts.page })}`,
@@ -645,6 +658,11 @@ export function removeFromWishlist(bookId: number): Promise<void> {
 }
 
 // ---- Certificates, streak, analytics ----------------------------------------
+
+/** Every certificate the signed-in reader holds, newest first. */
+export function getMyCertificates(): Promise<MyCertificate[]> {
+  return request("/me/certificates/");
+}
 
 /** The signed-in reader's certificate for a book (404 until the quiz is passed). */
 export function getCertificate(bookId: number): Promise<Certificate> {
@@ -767,6 +785,11 @@ export function getPaymentConfig(): Promise<PaymentConfig> {
 /** The current user's order history (paginated, 20 a page). */
 export function getPayments(opts: { page?: number } = {}): Promise<Paginated<Payment>> {
   return request(paths.payments(opts));
+}
+
+/** One of the signed-in user's own payments (the printable receipt). */
+export function getPayment(id: number): Promise<Payment> {
+  return request(`/payments/${id}/`);
 }
 
 /** The current user's owned books (paginated, 20 a page). */
@@ -1162,13 +1185,16 @@ export function importYouTube(
 // ---- User management ------------------------------------------------------
 
 export function listAdminUsers(
-  opts: { page?: number; search?: string; ordering?: string } = {}
+  opts: { page?: number; search?: string; ordering?: string; is_staff?: boolean; is_active?: boolean } = {}
 ): Promise<Paginated<AdminUser>> {
+  const flag = (v?: boolean) => (v === undefined ? undefined : String(v));
   return request(
     `/admin/users/${buildQuery({
       page: opts.page,
       search: opts.search,
       ordering: opts.ordering,
+      is_staff: flag(opts.is_staff),
+      is_active: flag(opts.is_active),
     })}`
   );
 }
@@ -1231,8 +1257,10 @@ export interface PublisherApplication {
   display_name: string;
   bio: string;
   website: string;
-  payout_method: "upi" | "bank" | "";
-  payout_details: string;
+  /** Optional: asked for after approval. Omit (don't send "") so a rejected
+   *  applicant re-applying keeps the payout details already on file. */
+  payout_method?: "upi" | "bank" | "";
+  payout_details?: string;
   accept_terms: boolean;
 }
 
@@ -1316,10 +1344,15 @@ export function getMySalesReport(): Promise<SalesReport> {
 const ADMIN_PUBLISHERS = ["/admin/publishers/", "/publishers/"];
 
 export function listAdminPublishers(
-  opts: { page?: number; status?: string; search?: string } = {}
+  opts: { page?: number; status?: string; search?: string; ordering?: string } = {}
 ): Promise<Paginated<AdminPublisherRow>> {
   return request(
-    `/admin/publishers/${buildQuery({ page: opts.page, status: opts.status || undefined, search: opts.search })}`
+    `/admin/publishers/${buildQuery({
+      page: opts.page,
+      status: opts.status || undefined,
+      search: opts.search,
+      ordering: opts.ordering,
+    })}`
   );
 }
 
@@ -1369,9 +1402,11 @@ export function recordPublisherPayout(
 }
 
 export function listBookSubmissions(
-  opts: { page?: number; status?: ReviewStatus } = {}
+  opts: { page?: number; status?: ReviewStatus; ordering?: string } = {}
 ): Promise<Paginated<BookSubmission>> {
-  return request(`/admin/book-submissions/${buildQuery({ page: opts.page, status: opts.status })}`);
+  return request(
+    `/admin/book-submissions/${buildQuery({ page: opts.page, status: opts.status, ordering: opts.ordering })}`
+  );
 }
 
 const SUBMISSIONS = ["/admin/book-submissions/", "/books/", "/publisher/"];

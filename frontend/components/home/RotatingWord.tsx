@@ -23,7 +23,7 @@ export default function RotatingWord() {
       <span
         key={i}
         aria-hidden
-        className="anim-fade-up inline-block bg-gradient-to-r from-violet-600 to-indigo-500 bg-clip-text text-transparent dark:from-emerald-300 dark:to-sky-400"
+        className="anim-fade-up inline-block bg-gradient-to-r from-violet-600 to-indigo-500 bg-clip-text text-transparent dark:from-violet-300 dark:to-indigo-300"
       >
         {PHRASES[i]}
       </span>

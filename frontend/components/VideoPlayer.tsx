@@ -17,6 +17,7 @@ import { chapterIndexAt, chaptersIn } from "@/lib/chapters";
 import FormatSwitcher from "./media/FormatSwitcher";
 import FinishCard from "./media/FinishCard";
 import { useAudio } from "./media/AudioProvider";
+import { quickChecksEnabled } from "@/lib/quickChecks";
 import { ChapterList, ChapterMarks, CheckpointCard, GoalChip, MomentsPanel } from "./media/LearningKit";
 import { Spinner } from "./ui";
 
@@ -49,6 +50,7 @@ export default function VideoPlayer({ bookId }: { bookId: number }) {
     duration,
     savedPosition,
     progressLoaded,
+    syncFails,
     mediaProps,
   } = useMediaProgress<HTMLVideoElement>({ bookId, field: "video_position" });
   // Cached by the book page, so this is usually instant and costs no request.
@@ -67,6 +69,10 @@ export default function VideoPlayer({ bookId }: { bookId: number }) {
   const [volume, setVolume] = useState(1);
   const [fullscreen, setFullscreen] = useState(false);
   const [menu, setMenu] = useState<"speed" | null>(null);
+  // Phones: double-tap the left / right half to skip 10 s (YouTube-style).
+  const [seekFlash, setSeekFlash] = useState<{ side: "back" | "forward"; id: number } | null>(null);
+  const lastPointer = useRef<string>("mouse");
+  const tapTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [chromeShown, setChromeShown] = useState(true);
   const [hover, setHover] = useState<{ pct: number; t: number } | null>(null);
   const [captionsOn, setCaptionsOn] = useState(readCaptionsPref);
@@ -163,6 +169,36 @@ export default function VideoPlayer({ bookId }: { bookId: number }) {
     hideTimer.current = setTimeout(() => setChromeShown(false), 2600);
   }
 
+  useEffect(() => {
+    if (!seekFlash) return;
+    const t = setTimeout(() => setSeekFlash(null), 650);
+    return () => clearTimeout(t);
+  }, [seekFlash]);
+  useEffect(() => () => clearTimeout(tapTimer.current), []);
+
+  /** Clicks on the picture. Mouse: play/pause. Touch: a single tap plays or
+   *  pauses (after a short wait), a double tap skips 10 s on that side. */
+  function onVideoClick(e: React.MouseEvent<HTMLVideoElement>) {
+    if (lastPointer.current !== "touch") {
+      togglePlay();
+      return;
+    }
+    wake();
+    if (tapTimer.current !== undefined) {
+      clearTimeout(tapTimer.current);
+      tapTimer.current = undefined;
+      const box = e.currentTarget.getBoundingClientRect();
+      const forward = e.clientX - box.left > box.width / 2;
+      seekBy(forward ? 10 : -10);
+      setSeekFlash({ side: forward ? "forward" : "back", id: Date.now() });
+      return;
+    }
+    tapTimer.current = setTimeout(() => {
+      tapTimer.current = undefined;
+      togglePlay();
+    }, 260);
+  }
+
   function togglePlay() {
     const el = videoRef.current;
     if (!el) return;
@@ -248,7 +284,7 @@ export default function VideoPlayer({ bookId }: { bookId: number }) {
     const c = chapters[index];
     if (!c) return;
     track("chapter_complete", { book: bookId, chapter: c.id, format: "watch" });
-    if (book?.has_quiz) setCheckpointChapter(c.id);
+    if (book?.has_quiz && quickChecksEnabled()) setCheckpointChapter(c.id);
   }
 
   // Page-wide shortcuts (Space/K, J/L ±10 s, ←/→ ±5 s, F, M, C, [ ]).
@@ -366,8 +402,14 @@ export default function VideoPlayer({ bookId }: { bookId: number }) {
                 preload="metadata"
                 poster={poster ?? undefined}
                 className={`w-full bg-black ${fullscreen ? "h-full max-h-screen" : "aspect-video"}`}
-                onClick={togglePlay}
-                onDoubleClick={toggleFullscreen}
+                onPointerDown={(e) => {
+                  lastPointer.current = e.pointerType;
+                }}
+                onClick={onVideoClick}
+                onDoubleClick={() => {
+                  // On touch a double tap skips instead (see onVideoClick).
+                  if (lastPointer.current !== "touch") toggleFullscreen();
+                }}
                 {...mediaProps}
                 onLoadedMetadata={(e) => {
                   setError(null); // metadata loaded fine — clear any earlier transient error
@@ -454,6 +496,18 @@ export default function VideoPlayer({ bookId }: { bookId: number }) {
               >
                 {captionsUrl && <track kind="captions" src={captionsUrl} srcLang="en" label="English" default={captionsOn} />}
               </video>
+
+              {seekFlash && (
+                <div
+                  key={seekFlash.id}
+                  className={`anim-pop pointer-events-none absolute top-1/2 z-10 flex h-20 w-20 -translate-y-1/2 items-center justify-center rounded-full bg-black/55 text-sm font-bold text-white backdrop-blur ${
+                    seekFlash.side === "forward" ? "right-[12%]" : "left-[12%]"
+                  }`}
+                  aria-hidden="true"
+                >
+                  {seekFlash.side === "forward" ? "+10s" : "−10s"}
+                </div>
+              )}
 
               {/* Big centre play button before the first play / while paused */}
               {!playing && !finished && (
@@ -602,7 +656,7 @@ export default function VideoPlayer({ bookId }: { bookId: number }) {
                   seekTo(0);
                   setResumeDismissed(true);
                 }}
-                className="rounded-full bg-white/15 px-2.5 py-0.5 text-xs font-medium transition hover:bg-white/25"
+                className="min-h-8 rounded-full bg-white/15 px-3 text-xs font-medium transition hover:bg-white/25"
               >
                 Start over
               </button>
@@ -621,6 +675,11 @@ export default function VideoPlayer({ bookId }: { bookId: number }) {
             <span className="tabular-nums">
               {percent}% watched{left && ` · ${left}`}
             </span>
+            {syncFails >= 2 && (
+              <span role="status" className="rounded-full bg-amber-400/15 px-2 py-0.5 font-medium text-amber-200 ring-1 ring-amber-400/30">
+                Not synced, retrying…
+              </span>
+            )}
           </div>
         )}
 
@@ -688,6 +747,7 @@ export default function VideoPlayer({ bookId }: { bookId: number }) {
                         seekTo(c.start);
                         videoRef.current?.play().catch(() => {});
                       }}
+                      quickChecks={!!book?.has_quiz}
                     />
                   ) : (
                     <MomentsPanel bookId={bookId} medium="video" position={current} format={clock} onSeek={seekTo} suggestLabel={chapter?.title} />
@@ -769,7 +829,7 @@ function CtrlButton({
       title={label}
       aria-pressed={pressed}
       aria-expanded={expanded}
-      className="inline-flex h-9 min-w-9 items-center justify-center rounded-full px-1.5 text-white/90 transition hover:bg-white/15 hover:text-white active:scale-90"
+      className="inline-flex h-11 min-w-11 items-center justify-center rounded-full px-1.5 sm:h-9 sm:min-w-9 text-white/90 transition hover:bg-white/15 hover:text-white active:scale-90"
     >
       {children}
     </button>

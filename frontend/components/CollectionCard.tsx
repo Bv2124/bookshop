@@ -4,6 +4,7 @@ import Link from "next/link";
 import type { Collection } from "@/lib/types";
 import { priceLabel } from "@/lib/format";
 import ProgressBar from "./ProgressBar";
+import { FORMAT_ICON, Icon } from "./FormatIcon";
 import { muted } from "./ui";
 
 /* eslint-disable @next/next/no-img-element */
@@ -12,8 +13,8 @@ function CoverStack({ collection }: { collection: Collection }) {
   const covers = collection.preview_covers.slice(0, 3);
   if (covers.length === 0) {
     return (
-      <div className="flex aspect-[16/10] items-center justify-center bg-gradient-to-br from-zinc-100 to-zinc-200 text-3xl dark:from-zinc-800 dark:to-zinc-900" aria-hidden="true">
-        📚
+      <div className="flex aspect-[16/10] items-center justify-center bg-gradient-to-br from-zinc-100 to-zinc-200 text-zinc-400 dark:from-zinc-800 dark:to-zinc-900 dark:text-zinc-500" aria-hidden="true">
+        <Icon d={FORMAT_ICON.read} className="h-10 w-10" />
       </div>
     );
   }
@@ -28,7 +29,10 @@ function CoverStack({ collection }: { collection: Collection }) {
           decoding="async"
           width={150}
           height={200}
-          className="h-[88%] w-1/4 rounded-t-md object-cover shadow-md ring-1 ring-black/5 dark:ring-white/10"
+          // Keep each mini cover at its real 3:4 shape (height-driven) so nothing is
+          // cropped: a fixed width with object-cover cut the printed titles off
+          // ("lephant Dream").
+          className="aspect-[3/4] h-[82%] w-auto max-w-[30%] rounded-t-md object-contain shadow-md ring-1 ring-black/5 dark:ring-white/10"
           style={{ transform: `translateY(${i === 1 ? "-8px" : "0"})` }}
         />
       ))}
@@ -44,7 +48,7 @@ export default function CollectionCard({ collection }: { collection: Collection 
   const access = collection.is_open
     ? { label: "Free", cls: GREEN_BADGE }
     : collection.is_owned
-      ? { label: "Owned", cls: GREEN_BADGE }
+      ? { label: "Owned", cls: "bg-violet-100 text-violet-700 dark:bg-violet-950/60 dark:text-violet-300" }
       : Number(collection.price) > 0
         ? {
             label: priceLabel(collection.price),

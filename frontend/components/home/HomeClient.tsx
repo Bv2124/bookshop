@@ -19,14 +19,11 @@ import StartHereStrip from "@/components/home/StartHereStrip";
 import BrowseLanes from "@/components/home/BrowseLanes";
 import JoinBand from "@/components/home/JoinBand";
 import StickyJoinBar from "@/components/home/StickyJoinBar";
-import QuizNudge from "@/components/home/QuizNudge";
 import PeekButton from "@/components/sample/PeekButton";
-import { formatPrice } from "@/lib/format";
-import { distributeShelves, isFree, isVideoOnly, SHELF_QUERIES, underPrice, uniqueBooks } from "@/lib/homeShelves";
+import { distributeShelves, fullShelf, isFree, SHELF_QUERIES, uniqueBooks } from "@/lib/homeShelves";
 import type { HomeShelves, ShelfName } from "@/lib/homeShelves";
-import { MATCH_QUIZ_ID, openMatchQuiz } from "@/lib/bookMatch";
 import { hasPreview } from "@/lib/previews";
-import { Skeleton } from "@/components/ui";
+import { btnCta, btnLink, btnPrimary, Skeleton } from "@/components/ui";
 import type { Book } from "@/lib/types";
 
 // Below-the-fold, interaction-heavy blocks load as separate chunks so the first
@@ -85,32 +82,32 @@ export default function HomeClient({ initial }: { initial: HomeShelves }) {
   // Books a visitor can add at no cost (and, once signed in, has not already).
   const freeBooks = useMemo(() => allBooks.filter((b) => isFree(b) && !b.is_owned), [allBooks]);
 
-  // What each row actually shows. With a small catalogue the raw queries overlap
-  // heavily (every PDF is also a "new arrival"), so the books are shared out: the
-  // narrow rows (free, video, audio) claim their titles first and the broad ones
-  // take what is left, topping up with repeats only when a row would look empty.
-  // Video-only titles stay on the video row, away from the reading/listening rows.
-  const rows = useMemo(
-    () =>
-      distributeShelves(
-        [
-          { key: "free", books: freeBooks, noVideoOnly: true },
-          { key: "newArrivals", books: newArrivals.data?.results ?? [], noVideoOnly: true },
-          // -avg_rating still lists unrated books (null) at the end; drop them.
-          {
-            key: "topRated",
-            books: (topRatedQ.data?.results ?? []).filter((b) => b.average_rating != null),
-            noVideoOnly: true,
-          },
-          { key: "cheap", books: underPrice(allBooks, 10), noVideoOnly: true },
-          { key: "audiobooks", books: audio.data?.results ?? [] },
-          { key: "videos", books: video.data?.results ?? [] },
-          { key: "ebooks", books: pdf.data?.results ?? [], noVideoOnly: true },
-        ],
-        ["free", "videos", "audiobooks", "topRated", "newArrivals", "cheap", "ebooks"]
-      ),
-    [freeBooks, allBooks, newArrivals.data, topRatedQ.data, audio.data, video.data, pdf.data]
-  );
+  // What each row actually shows. The home page keeps three shelves (free, new,
+  // top rated); the per-format lists are one tap away in the store and BrowseLanes.
+  // With a small catalogue the raw queries overlap heavily, so the books are shared
+  // out (the narrow rows claim their titles first, a book appears on at most two
+  // rows), and a row with fewer than MIN_SHELF_BOOKS distinct books is not shown.
+  // Video-only titles stay off these reading/listening rows.
+  const rows = useMemo(() => {
+    const shared = distributeShelves(
+      [
+        { key: "free", books: freeBooks, noVideoOnly: true },
+        { key: "newArrivals", books: newArrivals.data?.results ?? [], noVideoOnly: true },
+        // -avg_rating still lists unrated books (null) at the end; drop them.
+        {
+          key: "topRated",
+          books: (topRatedQ.data?.results ?? []).filter((b) => b.average_rating != null),
+          noVideoOnly: true,
+        },
+      ],
+      ["free", "topRated", "newArrivals"]
+    );
+    return {
+      free: fullShelf(shared.free),
+      newArrivals: fullShelf(shared.newArrivals),
+      topRated: fullShelf(shared.topRated),
+    };
+  }, [freeBooks, newArrivals.data, topRatedQ.data]);
   const wallBooks = useMemo(() => allBooks.filter((b) => b.cover_image).slice(0, 6), [allBooks]);
   const totalBooks = newArrivals.data?.count ?? allBooks.length;
   // Signing up should land people in front of something to read, not on a blank dashboard.
@@ -155,6 +152,14 @@ export default function HomeClient({ initial }: { initial: HomeShelves }) {
     listen: audio.data?.count ?? 0,
     watch: video.data?.count ?? 0,
   };
+  // The hero's facts line: plain links into the matching store view, not pills.
+  const facts = [
+    { show: totalBooks > 0, href: "/books", text: `${totalBooks} ${totalBooks === 1 ? "book" : "books"}` },
+    { show: freeBooks.length > 0, href: "/books?price=free", text: `${freeBooks.length} free to start` },
+    { show: formatCounts.read > 0, href: "/books?format=pdf", text: `${formatCounts.read} to read` },
+    { show: formatCounts.listen > 0, href: "/books?format=audio", text: `${formatCounts.listen} to hear` },
+    { show: formatCounts.watch > 0, href: "/books?format=video", text: `${formatCounts.watch} to watch` },
+  ].filter((f) => f.show);
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-violet-50 via-white to-zinc-50 text-zinc-900 dark:from-[#1c1430] dark:via-zinc-950 dark:to-black dark:text-white">
@@ -179,110 +184,82 @@ export default function HomeClient({ initial }: { initial: HomeShelves }) {
             />
           )}
           <div className="absolute inset-0 bg-gradient-to-t from-white via-white/60 to-transparent dark:from-zinc-950 dark:via-zinc-950/60 dark:to-transparent" />
-          {/* Slow-drifting colour blobs behind the headline */}
+          {/* Soft colour wash behind the headline (static: one moving thing per screen is plenty) */}
           <div aria-hidden className="pointer-events-none absolute inset-0">
-            <div className="anim-blob absolute -left-24 top-10 h-72 w-72 rounded-full bg-violet-400/25 blur-3xl dark:bg-violet-600/25" />
-            <div className="anim-blob absolute -right-20 bottom-0 h-80 w-80 rounded-full bg-sky-300/25 blur-3xl [animation-delay:-7s] dark:bg-emerald-500/15" />
+            <div className="absolute -left-24 top-10 h-72 w-72 rounded-full bg-violet-400/25 blur-3xl dark:bg-violet-600/25" />
+            <div className="absolute -right-20 bottom-0 h-80 w-80 rounded-full bg-sky-300/25 blur-3xl dark:bg-indigo-500/15" />
           </div>
         </div>
 
         <div className="relative mx-auto max-w-6xl px-4 py-10 sm:py-14">
           <div className="grid items-center gap-10 sm:grid-cols-[1fr_auto]">
             <div>
-              <span className="inline-flex items-center rounded-full bg-violet-600/10 px-3 py-1 text-xs font-semibold uppercase tracking-wide text-violet-700 ring-1 ring-violet-600/20 dark:bg-white/10 dark:text-emerald-300 dark:ring-white/15">
-                ✨ One book · read, listen or watch
-              </span>
-              <h1 className="mt-4 text-4xl font-extrabold leading-tight sm:text-6xl">
+              <h1 className="text-4xl font-extrabold leading-tight sm:text-6xl">
                 Your books.
                 <br />
                 {/* The gradient lives on RotatingWord's own span: bg-clip-text does not
                     reach through an animated inline-block child. */}
                 <RotatingWord />
               </h1>
-              <p className="mt-4 max-w-lg text-lg leading-relaxed text-zinc-700 dark:text-zinc-300">
-                Read a chapter on your laptop, <strong className="font-semibold text-zinc-900 dark:text-white">listen</strong> to
-                the next in the car, <strong className="font-semibold text-zinc-900 dark:text-white">watch</strong> the
-                video edition on your phone. Buy once, switch formats any time, and your place follows you.
+              <p className="mt-4 max-w-md text-lg leading-relaxed text-zinc-700 dark:text-zinc-300">
+                Buy once, then read, listen or watch. Your place follows you to every device.
               </p>
-              <div className="mt-7 flex flex-wrap items-center gap-3">
-                {!user && peekBook && (
-                  <PeekButton
-                    book={peekBook}
-                    className="rounded-full bg-zinc-900 px-6 py-3 font-semibold text-white transition-transform hover:scale-105 dark:bg-white dark:text-zinc-900"
-                  >
-                    👀 Peek inside — no sign-up
-                  </PeekButton>
-                )}
-                {/* Secondary CTA: the 30-second quiz, further down the page */}
-                <a
-                  href={`#${MATCH_QUIZ_ID}`}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    openMatchQuiz();
-                  }}
-                  className="group relative inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-violet-600 to-fuchsia-600 px-6 py-3 font-semibold text-white shadow-lg shadow-violet-600/25 transition-transform hover:scale-105 motion-reduce:hover:scale-100"
-                >
-                  <span aria-hidden>🎯</span> Take the 30-Sec Book Match Quiz
-                </a>
-                {!user && (
-                  <Link
-                    href={startHref}
-                    className="px-3 py-3 font-semibold text-zinc-800 underline-offset-4 hover:underline dark:text-white"
-                  >
-                    {freeBooks.length > 0 ? "Start reading free" : "Create free account"}
-                  </Link>
-                )}
-                <Link
-                  href="/books"
-                  className={
-                    user
-                      ? "rounded-full bg-zinc-900 px-6 py-3 font-semibold text-white transition-transform hover:scale-105 dark:bg-white dark:text-zinc-900"
-                      : "px-3 py-3 font-semibold text-zinc-700 underline-offset-4 hover:underline dark:text-zinc-300"
-                  }
-                >
-                  {user ? "Browse the store" : "Browse the store →"}
-                </Link>
-                {user && (
-                  <Link
-                    href="/library"
-                    className="rounded-full border border-zinc-300 px-6 py-3 font-semibold text-zinc-800 hover:bg-zinc-900/5 dark:border-white/30 dark:text-white dark:hover:bg-white/10"
-                  >
-                    My Library
-                  </Link>
+
+              {/* ONE primary action (the violet CTA) and one quiet text link. */}
+              <div className="mt-7 flex flex-wrap items-center gap-x-4 gap-y-3">
+                {user ? (
+                  <>
+                    <Link href="/books" className={btnCta}>
+                      Browse the store
+                    </Link>
+                    <Link href="/library" className={`${btnLink}`}>
+                      My Library →
+                    </Link>
+                  </>
+                ) : (
+                  <>
+                    {peekBook ? (
+                      // Opens the free opening pages right here: no account, no payment.
+                      <PeekButton book={peekBook} className={btnCta}>
+                        Start reading free
+                      </PeekButton>
+                    ) : (
+                      <Link href={freeBooks.length > 0 ? "/books?price=free" : startHref} className={btnCta}>
+                        {freeBooks.length > 0 ? "Start reading free" : "Create free account"}
+                      </Link>
+                    )}
+                    <Link href="/books" className={`${btnLink}`}>
+                      Browse the store →
+                    </Link>
+                  </>
                 )}
               </div>
+              {!user && peekBook && (
+                <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
+                  Opens the first pages of “{peekBook.title}” — no sign-up.
+                </p>
+              )}
 
               {/* Live facts about the shelf, so the first screen says what is actually here */}
-              {totalBooks > 0 && (
-                <ul className="mt-6 flex flex-wrap gap-2 text-xs font-medium text-zinc-700 dark:text-zinc-300">
-                  <li className="rounded-full bg-white/70 px-3 py-1 ring-1 ring-zinc-900/10 dark:bg-white/10 dark:ring-white/15">
-                    📚 {totalBooks} {totalBooks === 1 ? "book" : "books"}
-                  </li>
-                  {freeBooks.length > 0 && (
-                    <li className="rounded-full bg-amber-400/20 px-3 py-1 ring-1 ring-amber-500/30">
-                      🎁 {freeBooks.length} free to start
-                    </li>
-                  )}
-                  {formatCounts.read > 0 && (
-                    <li className="rounded-full bg-white/70 px-3 py-1 ring-1 ring-zinc-900/10 dark:bg-white/10 dark:ring-white/15">
-                      📖 {formatCounts.read} to read
-                    </li>
-                  )}
-                  {formatCounts.listen > 0 && (
-                    <li className="rounded-full bg-white/70 px-3 py-1 ring-1 ring-zinc-900/10 dark:bg-white/10 dark:ring-white/15">
-                      🎧 {formatCounts.listen} to hear
-                    </li>
-                  )}
-                  {formatCounts.watch > 0 && (
-                    <li className="rounded-full bg-white/70 px-3 py-1 ring-1 ring-zinc-900/10 dark:bg-white/10 dark:ring-white/15">
-                      🎬 {formatCounts.watch} to watch
-                    </li>
-                  )}
-                </ul>
+              {facts.length > 0 && (
+                <p className="mt-6 flex flex-wrap items-center gap-x-1 text-sm text-zinc-600 dark:text-zinc-400">
+                  {facts.map((f, i) => (
+                    <span key={f.href} className="inline-flex items-center">
+                      {i > 0 && (
+                        <span aria-hidden className="mx-1.5 text-zinc-400">
+                          ·
+                        </span>
+                      )}
+                      <Link href={f.href} className="underline-offset-4 hover:text-zinc-900 hover:underline dark:hover:text-white">
+                        {f.text}
+                      </Link>
+                    </span>
+                  ))}
+                </p>
               )}
             </div>
 
-            {/* Real covers, floating — books on screen before the first scroll */}
+            {/* Real covers — books on screen before the first scroll */}
             <CoverWall books={wallBooks} />
           </div>
         </div>
@@ -333,7 +310,7 @@ export default function HomeClient({ initial }: { initial: HomeShelves }) {
                 video.reload();
                 pdf.reload();
               }}
-              className="mt-5 inline-block rounded-full bg-zinc-900 px-5 py-2.5 font-semibold text-white dark:bg-white dark:text-zinc-900"
+              className={`${btnPrimary} mt-5`}
             >
               Try again
             </button>
@@ -346,10 +323,7 @@ export default function HomeClient({ initial }: { initial: HomeShelves }) {
                 <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
                   Add a book and it will show up on these shelves.
                 </p>
-                <Link
-                  href="/admin/books/new"
-                  className="mt-5 inline-block rounded-full bg-zinc-900 px-5 py-2.5 font-semibold text-white dark:bg-white dark:text-zinc-900"
-                >
+                <Link href="/admin/books/new" className={`${btnPrimary} mt-5`}>
                   Add your first book in the admin console
                 </Link>
               </>
@@ -358,10 +332,7 @@ export default function HomeClient({ initial }: { initial: HomeShelves }) {
                 <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
                   Check back soon — new books are on the way.
                 </p>
-                <Link
-                  href="/books"
-                  className="mt-5 inline-block rounded-full bg-zinc-900 px-5 py-2.5 font-semibold text-white dark:bg-white dark:text-zinc-900"
-                >
+                <Link href="/books" className={`${btnPrimary} mt-5`}>
                   Go to store
                 </Link>
               </>
@@ -369,90 +340,56 @@ export default function HomeClient({ initial }: { initial: HomeShelves }) {
           </div>
         ) : (
           <>
-            {/* Order = what a first-time visitor should meet: something free to read, then
-                what is new, a banner, the invitation to join, and only then the long tail.
-                Returning readers get "Continue reading" first. Each shelf fades up as it
-                scrolls into view, and a shelf that merely repeats another is skipped. */}
+            {/* Order = what a first-time visitor should meet: something free to read, what
+                is new, then the aisles to browse (early, so wayfinding is not buried),
+                the best-rated, a featured collection and the quiz. Each shelf fades up as
+                it scrolls into view; a shelf too short to fill a row is skipped. */}
             {rows.free.length > 0 && (
               <div id="free" className="scroll-mt-28">
                 <Reveal>
                   <BookShelf
-                    title="Start reading free 🎁"
+                    title="Start reading free"
                     subtitle="No payment needed — just a free account"
                     books={rows.free}
+                    href="/books?price=free"
                   />
                 </Reveal>
               </div>
             )}
             {rows.newArrivals.length > 0 && (
               <Reveal>
-                <BookShelf title="New arrivals" subtitle="Fresh on the shelves" books={rows.newArrivals} />
-              </Reveal>
-            )}
-
-            {/* Featured-collection brochure (auto-rotating, renders nothing if none) */}
-            <CollectionBrochure />
-
-            {visitor && (
-              <Reveal>
-                <JoinBand startHref={startHref} freeCount={freeBooks.length} />
-              </Reveal>
-            )}
-
-            {/* Mid-page: the 30-second book match (the hero button scrolls here) */}
-            <Reveal>
-              <BookMatchQuiz books={allBooks} />
-            </Reveal>
-
-            {rows.topRated.length > 0 && (
-              <Reveal>
-                <BookShelf title="Top rated" subtitle="Loved by readers" books={rows.topRated} />
-              </Reveal>
-            )}
-            {rows.audiobooks.length > 0 && (
-              <Reveal>
-                <BookShelf title="Audiobooks 🎧" subtitle="Listen anywhere" books={rows.audiobooks} />
-              </Reveal>
-            )}
-            {rows.videos.length > 0 && (
-              <Reveal>
                 <BookShelf
-                  title="Video 🎬"
-                  subtitle={
-                    rows.videos.some(isVideoOnly) ? "Films, shorts and video editions" : "Watch in your browser"
-                  }
-                  books={rows.videos}
+                  title="New arrivals"
+                  subtitle="Fresh on the shelves"
+                  books={rows.newArrivals}
+                  href="/books?ordering=-published"
                 />
-              </Reveal>
-            )}
-            {rows.cheap.length >= 3 && (
-              <Reveal>
-                <BookShelf
-                  title={`Quick reads under ${formatPrice(10)}`}
-                  subtitle="Small price, big ideas"
-                  books={rows.cheap}
-                />
-              </Reveal>
-            )}
-            {rows.ebooks.length > 0 && (
-              <Reveal>
-                <BookShelf title="Read online 📖" subtitle="In-browser PDF reader" books={rows.ebooks} />
               </Reveal>
             )}
           </>
         )}
 
-        {/* No shelves (server asleep or store empty): the quiz still works from cache. */}
-        {!shelvesLoading && (newArrivals.error || newBooks.length === 0) && <BookMatchQuiz books={allBooks} />}
-
-        {/* Browse the aisles */}
+        {/* Browse the aisles: the best wayfinding block, high on the page */}
         <BrowseLanes />
 
-
-        {/* End-of-page nudge back up to the quiz */}
-        {!shelvesLoading && !newArrivals.error && newBooks.length > 0 && (
+        {!shelvesLoading && !newArrivals.error && rows.topRated.length > 0 && (
           <Reveal>
-            <QuizNudge />
+            <BookShelf title="Top rated" subtitle="Loved by readers" books={rows.topRated} href="/books" />
+          </Reveal>
+        )}
+
+        {/* Featured-collection brochure (renders nothing if none) */}
+        {!shelvesLoading && !newArrivals.error && newBooks.length > 0 && <CollectionBrochure />}
+
+        {/* The 30-second book match. Also works from cache when the shelves could not load. */}
+        <Reveal>
+          <BookMatchQuiz books={allBooks} />
+        </Reveal>
+
+        {/* The ending for guests: one clear invitation, not a nag. */}
+        {visitor && (
+          <Reveal>
+            <JoinBand startHref={startHref} freeCount={freeBooks.length} />
           </Reveal>
         )}
       </div>

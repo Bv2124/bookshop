@@ -16,6 +16,7 @@ import {
 import { useAuth } from "@/lib/auth";
 import { friendlyError, serverMessage } from "@/lib/errors";
 import { formatPriceExact } from "@/lib/format";
+import { toast } from "@/lib/toast";
 import type { AdminPublisher, EarningEntry, Payout } from "@/lib/types";
 import EarningsTable from "@/components/publisher/EarningsTable";
 import Pagination from "@/components/Pagination";
@@ -59,7 +60,6 @@ export default function AdminPublisherDetailPage() {
   const [payouts, setPayouts] = useState<Payout[]>([]);
 
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   // Reject / suspend need a written reason; the form appears inline.
@@ -99,11 +99,10 @@ export default function AdminPublisherDetailPage() {
 
   async function run(fn: () => Promise<AdminPublisher>, done: string, fallback: string) {
     setError(null);
-    setNotice(null);
     setBusy(true);
     try {
       sync(await fn());
-      setNotice(done);
+      toast(done, { tone: "success" });
       return true;
     } catch (err) {
       setError(serverMessage(err, fallback));
@@ -121,6 +120,16 @@ export default function AdminPublisherDetailPage() {
       }
     }
     const needsReason = action === "reject" || action === "suspend";
+    if (
+      (action === "approve" || action === "reinstate") &&
+      !window.confirm(
+        action === "approve"
+          ? `Approve “${pub!.display_name}” as a publisher?\n\nThey can start listing books (each book is still reviewed) and are emailed the decision.`
+          : `Reinstate “${pub!.display_name}”? Their approved books go back on sale.`
+      )
+    ) {
+      return;
+    }
     const ok = await run(
       () => publisherAction(id, action, needsReason ? reason.trim() : undefined),
       {
@@ -150,13 +159,12 @@ export default function AdminPublisherDetailPage() {
     if (!pub) return;
     if (!window.confirm(`Record a payout of ${formatPriceExact(pub.balance)} to ${pub.display_name}? This marks every unpaid sale as paid.`)) return;
     setError(null);
-    setNotice(null);
     setBusy(true);
     try {
       await recordPublisherPayout(id, { reference: reference.trim(), note: payNote.trim() });
       setReference("");
       setPayNote("");
-      setNotice("Payout recorded.");
+      toast(`Payout of ${formatPriceExact(pub.balance)} recorded.`, { tone: "success" });
       sync(await getAdminPublisher(id));
       loadMoney();
     } catch (err) {
@@ -221,7 +229,6 @@ export default function AdminPublisherDetailPage() {
       />
 
       {error && <Alert>{error}</Alert>}
-      {notice && <p role="status" className="anim-fade-up text-sm font-medium text-green-700 dark:text-green-400">{notice}</p>}
 
       {pending && (
         <form

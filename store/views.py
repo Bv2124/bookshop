@@ -460,6 +460,29 @@ def resend_signup_code(request):
     )
 
 
+def resolve_login_username(identifier: str) -> str:
+    """Map what the user typed in the login box to the stored username.
+
+    Exact username first, then a case-insensitive username (usernames are
+    unique ignoring case, see RegisterSerializer), then an email address
+    (also unique ignoring case). Anything unknown is returned as typed, so the
+    normal "wrong credentials" path answers it — nothing here reveals whether an
+    account exists."""
+    value = (identifier or "").strip()
+    if not value:
+        return value
+    if User.objects.filter(username=value).exists():
+        return value
+    match = User.objects.filter(username__iexact=value).values_list("username", flat=True)[:2]
+    if len(match) == 1:
+        return match[0]
+    if "@" in value:
+        match = User.objects.filter(email__iexact=value).values_list("username", flat=True)[:2]
+        if len(match) == 1:
+            return match[0]
+    return value
+
+
 class LoginView(ObtainAuthToken):
     """Username + password -> {token, user}. Built on DRF's ObtainAuthToken.
 
@@ -474,7 +497,10 @@ class LoginView(ObtainAuthToken):
     throttle_classes = [AuthRateThrottle, LoginUsernameThrottle]
 
     def post(self, request, *args, **kwargs):
-        username = str(request.data.get("username") or "")
+        # Accept the email address or the username in any letter case (Postel):
+        # phone keyboards type "Alice" for "alice". Resolved to the stored
+        # username before the lockout check, so every spelling shares one bucket.
+        username = resolve_login_username(str(request.data.get("username") or ""))
         if lockout.is_locked(username):
             logger_auth.warning("Login blocked: account %r is locked out.", username)
             return Response(
@@ -489,7 +515,11 @@ class LoginView(ObtainAuthToken):
             )
 
         serializer = self.serializer_class(
-            data=request.data, context={"request": request}
+            data={
+                "username": username,
+                **({"password": request.data["password"]} if "password" in request.data else {}),
+            },
+            context={"request": request},
         )
         try:
             serializer.is_valid(raise_exception=True)
@@ -538,6 +568,16 @@ def me(request):
             for k in ("marketing_opt_in", "daily_goal_minutes")
             if k in body.validated_data
         }
+        # The name printed on certificates lives on the User row itself.
+        names = {
+            k: body.validated_data[k].strip()
+            for k in ("first_name", "last_name")
+            if k in body.validated_data
+        }
+        if names:
+            for k, v in names.items():
+                setattr(request.user, k, v)
+            request.user.save(update_fields=list(names))
         if changes:
             profile = profile_for(request.user)
             for k, v in changes.items():
@@ -656,8 +696,13 @@ def confirm_password_reset(request):
         user=user, defaults={"email": user.email}
     )
     logger_auth.info("Password reset completed for user=%s.", user.pk)
+    # The code proved control of the address, so it's safe to remind them of
+    # the username they sign in with (recognition over recall).
     return Response(
-        {"detail": "Password updated. Please sign in with your new password."}
+        {
+            "detail": "Password updated. Please sign in with your new password.",
+            "username": user.username,
+        }
     )
 
 
@@ -777,12 +822,42 @@ class AuthorViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
 _TRUTHY = {"1", "true"}
 
 
+class BookOrderingFilter(filters.OrderingFilter):
+    """OrderingFilter that keeps unrated books LAST for ?ordering=±avg_rating.
+
+    Postgres sorts NULL first on DESC, so "Top rated" would open with books
+    nobody has reviewed (SQLite does the opposite). Rating ties break on review
+    count (more first), then title, so pages are stable across databases."""
+
+    def filter_queryset(self, request, queryset, view):
+        ordering = self.get_ordering(request, queryset, view)
+        if not ordering:
+            return queryset
+        terms = []
+        for term in ordering:
+            name = term.lstrip("-")
+            if name == "avg_rating":
+                expr = F("avg_rating")
+                terms.append(
+                    expr.desc(nulls_last=True) if term.startswith("-") else expr.asc(nulls_last=True)
+                )
+            else:
+                terms.append(term)
+        if any(t.lstrip("-") == "avg_rating" for t in ordering if isinstance(t, str)):
+            terms += [F("review_n").desc(), "title", "id"]
+        return queryset.order_by(*terms)
+
+
 class BookViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
     permission_classes = [IsAdminOrReadOnly]
     # Honour ?page_size= (home shelves ask for 10 covers, not the default 20).
     pagination_class = StandardPagination
-    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
-    search_fields = ["title", "author__name"]
+    filter_backends = [filters.SearchFilter, BookOrderingFilter]
+    # Category, publisher and blurb too, so "productivity" or a publisher's
+    # name finds books (recognition over recall). All forward FKs: no duplicates.
+    search_fields = [
+        "title", "author__name", "category__name", "publisher__display_name", "description",
+    ]
     ordering_fields = ["title", "price", "published", "created_at", "id", "avg_rating"]
     ordering = ["title"]
 
@@ -818,6 +893,11 @@ class BookViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
             qs = qs.exclude(Q(video_file="") & Q(video_url=""))
         if self.action == "list":
             qs = self._apply_browse_filters(qs, params)
+        # Admin book table: ?status=published|draft (staff only; others only
+        # ever see published books plus what they own, so it is ignored).
+        wanted = (params.get("status") or "").strip().lower()
+        if user and user.is_staff and wanted in ("published", "draft"):
+            qs = qs.filter(is_published=(wanted == "published"))
 
         # avg_rating: sortable (?ordering=-avg_rating) and read by the
         # serializer, so no per-book rating query.
@@ -847,8 +927,8 @@ class BookViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
         return value
 
     def _apply_browse_filters(self, qs, params):
-        """Catalogue browse filters: ?category=<slug> ?format=pdf|audio|video
-        ?price=free|paid ?min_price= ?max_price= ?publisher=<slug>.
+        """Catalogue browse filters: ?category=<slug> ?format=pdf|audio|video (or a
+        comma-separated list, OR) ?price=free|paid ?min_price= ?max_price= ?publisher=<slug>.
         (``format`` needs REST_FRAMEWORK URL_FORMAT_OVERRIDE = None.)"""
         category = (params.get("category") or "").strip()
         if category:
@@ -859,16 +939,23 @@ class BookViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
             qs = qs.filter(
                 publisher__slug=publisher, publisher__status=Publisher.Status.APPROVED
             )
-        fmt = (params.get("format") or "").strip().lower()
-        if fmt:
-            if fmt == "pdf":
-                qs = qs.exclude(pdf_file="")
-            elif fmt == "audio":
-                qs = qs.exclude(audio_file="")
-            elif fmt == "video":
-                qs = qs.exclude(Q(video_file="") & Q(video_url=""))
-            else:
+        # ``format`` takes one medium or a comma-separated list (``audio,video``),
+        # meaning books that have ANY of them. Unknown entries in a list are
+        # ignored; a value with no known medium at all is still a 400.
+        raw_fmt = (params.get("format") or "").strip().lower()
+        if raw_fmt:
+            has_medium = {
+                "pdf": ~Q(pdf_file=""),
+                "audio": ~Q(audio_file=""),
+                "video": ~(Q(video_file="") & Q(video_url="")),
+            }
+            wanted = [f for f in has_medium if f in {p.strip() for p in raw_fmt.split(",")}]
+            if not wanted:
                 raise serializers.ValidationError({"format": "Use pdf, audio or video."})
+            cond = Q()
+            for f in wanted:
+                cond |= has_medium[f]
+            qs = qs.filter(cond)
         price = (params.get("price") or "").strip().lower()
         if price:
             if price == "free":
@@ -923,8 +1010,58 @@ class BookViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
 
         serializer = BookListSerializer(objects, many=True, context=ctx)
         if page is not None:
-            return self.get_paginated_response(serializer.data)
+            response = self.get_paginated_response(serializer.data)
+            # Typo tolerance (Postel): a search that finds nothing gets a
+            # "Did you mean …?" suggestion. Only added when ?search= is used, so
+            # every other caller sees the same shape as before.
+            term = (request.query_params.get("search") or "").strip()
+            if term:
+                response.data["did_you_mean"] = (
+                    self._did_you_mean(term) if not objects and self.paginator.page.number == 1 else None
+                )
+            return response
         return Response(serializer.data)
+
+    def _did_you_mean(self, term: str) -> str | None:
+        """Closest title/author to a search that matched nothing (difflib, so it
+        works the same on SQLite and Postgres). Whole-phrase match first, then a
+        word-by-word correction against the catalogue's vocabulary."""
+        import difflib
+        import re
+
+        rows = list(
+            self.get_queryset().order_by().values_list("title", "author__name")[:3000]
+        )
+        phrases: dict[str, str] = {}
+        for title, author in rows:
+            for text in (title, author):
+                if text:
+                    phrases.setdefault(text.lower(), text)
+        needle = term.lower()
+        best = difflib.get_close_matches(needle, list(phrases), n=1, cutoff=0.6)
+        if best and best[0] != needle:
+            return phrases[best[0]]
+
+        vocab = sorted({w for p in phrases for w in re.findall(r"[\w']+", p) if len(w) >= 3})
+        words = needle.split()
+        fixed, changed = [], False
+        for word in words:
+            if len(word) < 3 or word in vocab:
+                fixed.append(word)
+                continue
+            close = difflib.get_close_matches(word, vocab, n=1, cutoff=0.75)
+            if close:
+                fixed.append(close[0])
+                changed = True
+            else:
+                fixed.append(word)
+        if not changed:
+            return None
+        suggestion = " ".join(fixed)
+        # Only offer it if every word now appears in some title/author.
+        if all(any(w in p for p in phrases) for w in fixed):
+            return suggestion
+        return None
 
     def protected_delete_message(self, instance) -> str:
         n = instance.purchases.count()
@@ -1230,13 +1367,18 @@ class LibraryView(APIView):
     serialized, so a 5,000-book library costs the same as a 5-book one.
 
     Query params: ``?q=`` (title/author contains), ``?kind=pdf|audio|video`` (books
-    that have that medium) and ``?ordering=added|recent|title``. ``added`` (default)
+    that have that medium), ``?status=in_progress|not_started|finished`` (reading
+    state, as the frontend's libraryStatus() defines it) and
+    ``?ordering=added|recent|title``. ``added`` (default)
     is newest acquisition first; ``recent`` is last opened first (never-opened last,
     then by acquisition); ``title`` is A-Z. Each entry carries ``last_opened_at``.
     """
 
     permission_classes = [permissions.IsAuthenticated]
     ORDERINGS = ("added", "recent", "title")
+    STATUSES = ("in_progress", "not_started", "finished")
+    # Progress percent from which a book counts as finished (lib/progressDetail.ts).
+    FINISHED_PERCENT = 99
 
     def get(self, request):
         user = request.user
@@ -1249,9 +1391,17 @@ class LibraryView(APIView):
         kind = (params.get("kind") or "").strip().lower()
         if kind and kind not in ("pdf", "audio", "video"):
             raise serializers.ValidationError({"kind": "Use pdf, audio or video."})
+        status = (params.get("status") or "").strip().lower()
+        if status and status not in self.STATUSES:
+            raise serializers.ValidationError(
+                {"status": f"Use one of: {', '.join(self.STATUSES)}."}
+            )
         search = (params.get("q") or "").strip()
         last_opened = Subquery(
             ReadingProgress.objects.filter(user=user, book=OuterRef("pk")).values("updated_at")[:1]
+        )
+        progress_percent = Subquery(
+            ReadingProgress.objects.filter(user=user, book=OuterRef("pk")).values("percent")[:1]
         )
         purchase_at = Subquery(
             Purchase.objects.filter(user=user, book=OuterRef("pk")).values("purchased_at")[:1]
@@ -1278,7 +1428,7 @@ class LibraryView(APIView):
             .select_related("author", "publisher")
             .annotate(
                 _purchase_at=purchase_at, _collection_at=collection_at, _free_at=free_at,
-                last_opened_at=last_opened,
+                last_opened_at=last_opened, _percent=progress_percent,
             )
             .annotate(
                 acquired_at=Coalesce(
@@ -1301,6 +1451,17 @@ class LibraryView(APIView):
             books = books.exclude(audio_file="")
         elif kind == "video":
             books = books.exclude(Q(video_file="") & Q(video_url=""))
+        # Same states as the frontend's libraryStatus() (lib/progressDetail.ts):
+        # finished at >= 99%; in progress once there is a progress row (it was
+        # opened, so last_opened_at is set) below that; otherwise not started.
+        if status == "finished":
+            books = books.filter(_percent__gte=self.FINISHED_PERCENT)
+        elif status == "in_progress":
+            books = books.filter(
+                last_opened_at__isnull=False, _percent__lt=self.FINISHED_PERCENT
+            )
+        elif status == "not_started":
+            books = books.filter(last_opened_at__isnull=True)
         if ordering == "recent":
             books = books.order_by(
                 F("last_opened_at").desc(nulls_last=True), "-acquired_at", "-id"
@@ -1950,6 +2111,18 @@ class PaymentHistoryView(APIView):
         return paginator.get_paginated_response(PaymentSerializer(page, many=True).data)
 
 
+class PaymentDetailView(APIView):
+    """One of the current user's own payments — backs the printable receipt."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request, pk):
+        payment = get_object_or_404(
+            Payment.objects.select_related("book", "collection"), pk=pk, user=request.user
+        )
+        return Response(PaymentSerializer(payment).data)
+
+
 @api_view(["GET"])
 @permission_classes([permissions.AllowAny])
 def payment_config(request):
@@ -1993,7 +2166,7 @@ class AdminUserViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
     permission_classes = [IsSuperUserOrStaffReadOnly]
     filter_backends = [filters.SearchFilter, filters.OrderingFilter]
     search_fields = ["username", "email"]
-    ordering_fields = ["username", "date_joined", "id"]
+    ordering_fields = ["username", "date_joined", "id", "purchase_count"]
     ordering = ["-date_joined"]
     # No create: AdminUserSerializer has no password field, so POST could only
     # ever mint a login-less account with an unusable password (audit L2).
@@ -2001,9 +2174,17 @@ class AdminUserViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
     http_method_names = ["get", "patch", "put", "delete", "head", "options"]
 
     def get_queryset(self):
-        return User.objects.select_related("email_verification").annotate(
+        qs = User.objects.select_related("email_verification").annotate(
             purchase_count=Count("purchases")
         )
+        # ?is_staff=true|false and ?is_active=true|false (anything else: ignored).
+        for flag in ("is_staff", "is_active"):
+            raw = (self.request.query_params.get(flag) or "").strip().lower()
+            if raw in ("true", "1"):
+                qs = qs.filter(**{flag: True})
+            elif raw in ("false", "0"):
+                qs = qs.filter(**{flag: False})
+        return qs
 
     def _guard_superuser(self, target):
         # Plain staff can't demote, deactivate or delete a superuser (SEC-5).
@@ -2057,9 +2238,19 @@ class AdminStatsView(APIView):
         # real gateway (exclude the no-charge developer checkout and ₹0 free
         # grants). Reading it from Payment (not Purchase.price_paid) keeps
         # them out of the figure and drops refunded payments. (Audit L2.)
-        revenue = (
-            Payment.objects.filter(status=Payment.Status.PAID)
-            .exclude(gateway__in=[Payment.Gateway.DEV, Payment.Gateway.FREE])
+        real_paid = Payment.objects.filter(status=Payment.Status.PAID).exclude(
+            gateway__in=[Payment.Gateway.DEV, Payment.Gateway.FREE]
+        )
+        revenue = real_paid.aggregate(s=Sum("amount"))["s"] or 0
+        # Last 7 days vs the 7 before, by order time, for a trend on the
+        # dashboard's headline number.
+        now = timezone.now()
+        week = timedelta(days=7)
+        revenue_7d = (
+            real_paid.filter(created_at__gte=now - week).aggregate(s=Sum("amount"))["s"] or 0
+        )
+        revenue_prev_7d = (
+            real_paid.filter(created_at__gte=now - 2 * week, created_at__lt=now - week)
             .aggregate(s=Sum("amount"))["s"]
             or 0
         )
@@ -2098,6 +2289,8 @@ class AdminStatsView(APIView):
                 "purchases": Purchase.objects.count()
                 + CollectionPurchase.objects.count(),
                 "revenue": revenue,
+                "revenue_7d": revenue_7d,
+                "revenue_prev_7d": revenue_prev_7d,
                 "with_pdf": books["with_pdf"],
                 "with_audio": books["with_audio"],
                 "with_video": books["with_video"],

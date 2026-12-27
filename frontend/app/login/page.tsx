@@ -8,7 +8,7 @@ import { ApiError } from "@/lib/api";
 import { safeNext } from "@/lib/navigation";
 import GoogleSignIn from "@/components/GoogleSignIn";
 import { AuthCard, proseLink } from "@/components/PageShell";
-import { Alert, btnPrimary, input, label, muted, Spinner } from "@/components/ui";
+import { Alert, btnCta, input, label, Spinner } from "@/components/ui";
 import PasswordInput from "@/components/PasswordInput";
 
 type Field = "username" | "password";
@@ -30,8 +30,20 @@ function splitErrors(err: unknown): {
     (Object.keys(fields).length
       ? null
       : Object.values(fe).find((m) => m?.[0])?.[0] ??
-        (err.status === 400 ? "Invalid username or password." : err.message));
+        (err.status === 400 ? "That email/username and password don't match." : err.message));
   return { fields, form };
+}
+
+/** One line explaining the redirect, from where ``next`` points. */
+function whyLogin(next: string): string | null {
+  if (next.startsWith("/checkout")) return "Log in to finish buying — you'll come straight back to checkout.";
+  if (next.startsWith("/read/")) return "Log in to open the reader and pick up where you left off.";
+  if (next.startsWith("/listen/")) return "Log in to listen and keep your place.";
+  if (next.startsWith("/watch/")) return "Log in to watch and keep your place.";
+  if (next.includes("/quiz")) return "Log in to take the quiz and earn your certificate.";
+  if (next.startsWith("/wishlist")) return "Log in to see your saved books.";
+  if (next.startsWith("/orders")) return "Log in to see your orders and receipts.";
+  return null;
 }
 
 function LoginForm() {
@@ -41,9 +53,15 @@ function LoginForm() {
   // Only same-origin paths — /login?next=https://evil.example must not
   // bounce a freshly signed-in user off-site (FE-6).
   const next = safeNext(params.get("next"));
-  const expired = params.get("reason") === "expired";
+  const reason = params.get("reason");
+  const expired = reason === "expired";
+  const passwordChanged = reason === "password_changed";
+  const passwordReset = reason === "password_reset";
+  // Say why the user is here when they were sent from a purchase or a reader
+  // (Tesler: the system knows, so the user shouldn't have to guess).
+  const why = whyLogin(next);
 
-  const [username, setUsername] = useState("");
+  const [username, setUsername] = useState(() => params.get("username") ?? "");
   const [password, setPassword] = useState("");
   const [fieldErrors, setFieldErrors] = useState<Partial<Record<Field, string>>>({});
   const [error, setError] = useState<string | null>(null);
@@ -91,6 +109,7 @@ function LoginForm() {
     <AuthCard
       brand
       title="Log in"
+      intro={why ?? undefined}
       footer={
         <>
           No account?{" "}
@@ -106,6 +125,15 @@ function LoginForm() {
             <Alert kind="info">Your session expired — please log in again.</Alert>
           </div>
         )}
+        {(passwordChanged || passwordReset) && !error && (
+          <div className="anim-fade-up">
+            <Alert kind="info">
+              {passwordChanged
+                ? "Password changed. You've been signed out everywhere — log in with your new password."
+                : "Password updated — log in with your new password."}
+            </Alert>
+          </div>
+        )}
         {error && (
           <div role="alert" className="anim-fade-up">
             <Alert>{error}</Alert>
@@ -114,7 +142,7 @@ function LoginForm() {
         <GoogleSignIn onCredential={onGoogle} onError={setError} disabled={busy} />
         <div>
           <label className={label} htmlFor="username">
-            Username
+            Email or username
           </label>
           <input
             id="username"
@@ -122,6 +150,10 @@ function LoginForm() {
             value={username}
             onChange={(e) => setUsername(e.target.value)}
             autoComplete="username"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            inputMode="email"
             required
             aria-invalid={fieldErrors.username ? true : undefined}
             aria-describedby={fieldErrors.username ? "username-error" : undefined}
@@ -133,9 +165,17 @@ function LoginForm() {
           )}
         </div>
         <div>
-          <label className={label} htmlFor="password">
-            Password
-          </label>
+          <div className="flex items-baseline justify-between gap-3">
+            <label className={label} htmlFor="password">
+              Password
+            </label>
+            <Link
+              href="/forgot-password"
+              className="-my-2 py-2 text-xs font-medium text-violet-700 underline-offset-2 hover:underline dark:text-violet-300"
+            >
+              Forgot password?
+            </Link>
+          </div>
           <PasswordInput
             id="password"
             className={input}
@@ -152,17 +192,9 @@ function LoginForm() {
             </p>
           )}
         </div>
-        <button type="submit" className={`${btnPrimary} w-full`} disabled={busy}>
+        <button type="submit" className={`${btnCta} w-full`} disabled={busy}>
           {busy ? <Spinner /> : "Log in"}
         </button>
-        <p className={`text-center text-xs ${muted}`}>
-          <Link
-            href="/forgot-password"
-            className="font-medium underline underline-offset-2 transition-colors hover:text-zinc-900 dark:hover:text-zinc-100"
-          >
-            Forgot your password?
-          </Link>
-        </p>
       </form>
     </AuthCard>
   );

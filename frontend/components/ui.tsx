@@ -4,9 +4,19 @@ import LoaderArt from "./LoaderArt";
 // Each primitive carries its own dark: variants so theming the whole app is
 // centralized here (plus the CSS variables in globals.css).
 
+// One button system for the whole site: rounded-lg everywhere, 44px tall on touch
+// screens (Fitts's law) and 36px from `sm` up where a mouse is likely.
 export const btn =
-  "inline-flex items-center justify-center gap-1.5 rounded-md px-3.5 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60";
+  "inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60 sm:min-h-9";
 export const btnPrimary = `${btn} bg-zinc-900 text-white hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white`;
+/** The ONE conversion action on a screen (Buy, Pay, Start reading free): larger and
+ *  in the brand violet, reserved so it stands out (Von Restorff). Use sparingly:
+ *  at most one per view. */
+export const btnCta =
+  "inline-flex min-h-12 items-center justify-center gap-2 rounded-lg bg-violet-600 px-6 py-3 text-base font-semibold text-white shadow-md shadow-violet-600/25 transition-colors hover:bg-violet-500 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-violet-500 dark:hover:bg-violet-400 dark:focus-visible:ring-offset-zinc-900";
+/** Text-style secondary action that still has a full touch target. */
+export const btnLink =
+  "inline-flex min-h-11 items-center gap-1 rounded-md px-2 text-sm font-medium text-zinc-700 underline-offset-4 hover:underline dark:text-zinc-300 sm:min-h-9";
 export const btnSecondary = `${btn} border border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800`;
 // Destructive actions (admin deletes). Slightly deeper red in dark mode so
 // white text keeps its contrast on a dark page.
@@ -84,13 +94,19 @@ export function Badge({
   tone = "zinc",
 }: {
   children: React.ReactNode;
-  tone?: "green" | "red" | "zinc" | "amber";
+  tone?: "green" | "red" | "zinc" | "amber" | "blue" | "violet" | "outline";
 }) {
+  // Meaning is fixed site-wide (Law of similarity): green = live/OK, amber = needs
+  // attention / pending, red = error/blocked only, zinc = neutral (e.g. Draft),
+  // blue = informational (e.g. offline), violet = owned/brand, outline = roles/labels.
   const tones = {
     green: "bg-green-100 text-green-700 dark:bg-green-950/50 dark:text-green-300",
     red: "bg-red-100 text-red-600 dark:bg-red-950/50 dark:text-red-300",
     zinc: "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300",
     amber: "bg-amber-100 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300",
+    blue: "bg-sky-100 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300",
+    violet: "bg-violet-100 text-violet-700 dark:bg-violet-950/50 dark:text-violet-300",
+    outline: "border border-zinc-300 text-zinc-600 dark:border-zinc-600 dark:text-zinc-300",
   };
   return (
     <span

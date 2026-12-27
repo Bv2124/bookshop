@@ -6,7 +6,9 @@ import { useParams, useRouter } from "next/navigation";
 import { getBook, isNotFound } from "@/lib/api";
 import type { Book } from "@/lib/types";
 import BookForm from "@/components/admin/BookForm";
+import { BookStatusBadge } from "@/components/publisher/StatusBadge";
 import { PageHeader } from "@/components/PageKit";
+import { toast } from "@/lib/toast";
 import { Alert, card, PageLoader } from "@/components/ui";
 
 export default function EditBookPage() {
@@ -16,7 +18,6 @@ export default function EditBookPage() {
 
   const [book, setBook] = useState<Book | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
   // Bumped after each save so BookForm remounts from the fresh book: the file
   // inputs clear (no re-upload on the next save) and "uploaded ✓" updates.
   const [version, setVersion] = useState(0);
@@ -43,23 +44,24 @@ export default function EditBookPage() {
       >
         ← Back to books
       </Link>
-      <PageHeader title={<>Edit “{book.title}”</>} className="mt-1 !mb-4" />
-
-      {saved && (
-        <div className="anim-pop mb-4">
-          <Alert kind="info">Saved. Changes are live.</Alert>
-        </div>
-      )}
+      <PageHeader
+        title={<>Edit “{book.title}”</>}
+        className="mt-1 !mb-4"
+        actions={<BookStatusBadge published={book.is_published} />}
+      />
 
       <div
         style={{ animationDelay: "60ms" }}
-        className={`${card} anim-fade-up p-6 transition-shadow duration-300 hover:shadow-md`}
+        className={`${card} anim-fade-up p-6`}
       >
         <BookForm
           key={version}
           book={book}
-          onSaved={() => {
-            setSaved(true);
+          onSaved={(saved) => {
+            toast(saved.is_published ? "Saved. Changes are live." : "Saved. The book is a draft (not in the store).", {
+              tone: "success",
+              action: { label: "View", href: `/books/${saved.id}` },
+            });
             getBook(id)
               .then((fresh) => {
                 setBook(fresh);
@@ -67,7 +69,6 @@ export default function EditBookPage() {
               })
               .catch(() => {}); // the save itself succeeded; keep the form as is
             router.refresh();
-            window.scrollTo({ top: 0, behavior: "smooth" });
           }}
         />
       </div>

@@ -1,7 +1,8 @@
 // Two-page "book" layout for the PDF reader, laid out like a printed book: the
-// first page stands alone on the right (a cover), the last page alone on the
-// left (the back), and every other page faces its neighbour: an even page on the
-// left, the odd page after it on the right.
+// first page stands alone on the right (a cover) and every other page faces its
+// neighbour: an even page on the left, the odd page after it on the right. The
+// last page pairs up like any other; it is alone only when it falls on the left
+// (an even page count), with nothing to face it.
 
 export type Slot = "left" | "right";
 
@@ -10,9 +11,8 @@ export function spreadOf(page: number, total: number): number[] {
   if (total <= 1) return [1];
   const p = Math.min(Math.max(1, Math.round(page)), total);
   if (p === 1) return [1];
-  if (p === total) return [total];
   const left = p % 2 === 0 ? p : p - 1;
-  return left + 1 <= total - 1 ? [left, left + 1] : [left];
+  return left + 1 <= total ? [left, left + 1] : [left];
 }
 
 /** First page of the spread holding ``page``: the spread's identity. */
@@ -22,8 +22,7 @@ export function spreadStart(page: number, total: number): number {
 
 /** Which side of the book a page sits on. */
 export function pageSlot(page: number, total: number): Slot {
-  if (page === 1) return "right";
-  if (page === total) return "left";
+  if (page === 1 || total <= 1) return "right";
   return page % 2 === 0 ? "left" : "right";
 }
 

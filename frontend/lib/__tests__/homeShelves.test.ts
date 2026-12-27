@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   distributeShelves,
+  fullShelf,
   isFree,
+  MIN_SHELF_BOOKS,
   isSameSet,
   isVideoOnly,
   pickStarters,
@@ -18,6 +20,18 @@ describe("isFree", () => {
     expect(isFree(book(1, "0.00"))).toBe(true);
     expect(isFree(book(1, "0"))).toBe(true);
     expect(isFree(book(1, "0.01"))).toBe(false);
+  });
+});
+
+describe("fullShelf", () => {
+  it("hides a shelf with fewer than MIN_SHELF_BOOKS distinct books", () => {
+    expect(MIN_SHELF_BOOKS).toBe(4);
+    expect(fullShelf([book(1), book(2), book(3)])).toEqual([]);
+    // Duplicates don't count towards the minimum.
+    expect(fullShelf([book(1), book(2), book(3), book(3)])).toEqual([]);
+    const four = [book(1), book(2), book(3), book(4)];
+    expect(fullShelf(four)).toBe(four);
+    expect(fullShelf([book(1), book(2)], 2)).toHaveLength(2);
   });
 });
 
@@ -84,6 +98,24 @@ describe("distributeShelves", () => {
     );
     expect(rows.a).toHaveLength(6);
     expect(rows.b.map((x) => x.id)).toEqual([1, 2, 3]);
+  });
+
+  it("never puts one book on more than two rows, even to top a row up", () => {
+    const rows = distributeShelves(
+      [
+        { key: "a", books: range(1, 4) },
+        { key: "b", books: range(1, 4) },
+        { key: "c", books: [...range(1, 4), ...range(10, 11)] },
+      ],
+      ["a", "b", "c"],
+      { minSize: 4 },
+    );
+    expect(rows.b.map((x) => x.id)).toEqual([1, 2, 3, 4]);
+    // 1–4 are already on two rows: c keeps only its own books, short as that is.
+    expect(rows.c.map((x) => x.id)).toEqual([10, 11]);
+    const count = new Map<number, number>();
+    for (const r of Object.values(rows)) for (const x of r) count.set(x.id, (count.get(x.id) ?? 0) + 1);
+    expect(Math.max(...count.values())).toBe(2);
   });
 
   it("keeps video-only titles off rows that ask for it, and caps row length", () => {

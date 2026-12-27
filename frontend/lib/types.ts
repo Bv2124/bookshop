@@ -153,6 +153,11 @@ export interface Certificate {
   verify_url_path: string;
 }
 
+/** GET /me/certificates/: the reader's own certificates, newest first. */
+export interface MyCertificate extends Certificate {
+  book_id: number;
+}
+
 /** GET /me/streak/. */
 export interface Streak {
   current_streak: number;
@@ -258,6 +263,12 @@ export interface Collection {
   created_at: string;
   /** Only present on the detail endpoint — the ordered books. */
   books?: Book[];
+  /** Detail endpoint only: what checkout will charge this user — the bundle price
+   *  prorated by the books they don't own yet ("complete the collection"). Same
+   *  format as `price`; equals it for anonymous users / owners of nothing. */
+  price_for_you?: string;
+  /** Detail endpoint only: books in the bundle this user can already read. */
+  owned_count?: number;
 }
 
 export interface User {
@@ -275,6 +286,9 @@ export interface User {
   marketing_opt_in?: boolean;
   /** Minutes a day the reader is aiming for (0 = no goal). */
   daily_goal_minutes?: number;
+  /** "Name on certificate" (PATCH /auth/me/); "" when not set. */
+  first_name?: string;
+  last_name?: string;
 }
 
 export interface Progress {
@@ -342,9 +356,11 @@ export interface Paginated<T> {
   next: string | null;
   previous: string | null;
   results: T[];
+  /** Book search only: a spelling suggestion when a search found nothing. */
+  did_you_mean?: string | null;
 }
 
-// ---- Payments (Razorpay) --------------------------------------------------
+// ---- Payments (Razorpay)--------------------------------------------------
 
 /** A record of a payment attempt, mirroring store.serializers.PaymentSerializer. */
 export interface Payment {
@@ -497,6 +513,9 @@ export interface AdminStats {
   staff: number;
   purchases: number;
   revenue: number;
+  /** Verified revenue in the last 7 days and the 7 days before (string decimals). */
+  revenue_7d?: string | number;
+  revenue_prev_7d?: string | number;
   with_pdf: number;
   with_audio: number;
   with_video: number;
@@ -687,6 +706,19 @@ export interface BookSubmission {
   review_note: string;
   created_at: string;
   publisher: { id: number; display_name: string; slug: string };
+  /** null = never approved (a new submission); else what differs from the
+   *  version an admin last approved (empty list = nothing review-relevant). */
+  changes_since_approval: SubmissionChange[] | null;
+}
+
+/** One review-relevant field that changed since the last approval. Files (PDF,
+ *  audio, video, cover, video link) report `before: null` and an `after` of
+ *  "replaced" / "added" / "removed". */
+export interface SubmissionChange {
+  field: string;
+  label: string;
+  before: string | null;
+  after: string;
 }
 
 export interface PublisherReportRow {

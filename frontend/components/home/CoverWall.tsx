@@ -3,14 +3,13 @@ import type { Book } from "@/lib/types";
 import { isFree } from "@/lib/homeShelves";
 import BookCover, { thumbOf } from "@/components/BookCover";
 
-// Vertical offsets / float timings per tile, so the wall reads as a loose stack of
-// covers rather than a rigid grid. Cycles if there are more tiles than entries.
+// Vertical offsets per tile, so the wall reads as a loose stack of covers rather
+// than a rigid grid. Cycles if there are more tiles than entries. (The covers used
+// to float up and down too; one moving thing per screen is enough.)
 const OFFSETS = ["mt-8", "-mt-1", "mt-14", "mt-2", "mt-10", "mt-0"];
-const DURATIONS = [6.5, 8, 7, 9, 7.5, 8.5];
 
 /**
- * The hero's right-hand side: real covers from the catalogue, floating gently,
- * each one a link. A first-time visitor sees actual books (and which are free)
+ * The hero's right-hand side: real covers from the catalogue, each one a link. A first-time visitor sees actual books (and which are free)
  * before they scroll or sign in. Renders nothing for an empty catalogue.
  */
 export default function CoverWall({ books }: { books: Book[] }) {
@@ -25,13 +24,7 @@ export default function CoverWall({ books }: { books: Book[] }) {
           aria-label={`${b.title}${isFree(b) ? " (free)" : ""}`}
           className={`group relative ${OFFSETS[i % OFFSETS.length]}`}
         >
-          <div
-            className="anim-float"
-            style={{
-              animationDuration: `${DURATIONS[i % DURATIONS.length]}s`,
-              animationDelay: `${-i * 1.3}s`,
-            }}
-          >
+          <div>
             <div className="relative overflow-hidden rounded-xl shadow-xl ring-1 ring-zinc-900/10 transition duration-300 group-hover:-translate-y-2 group-hover:scale-105 group-hover:shadow-2xl motion-reduce:transition-none dark:ring-white/10">
               <BookCover
                 src={thumbOf(b)}

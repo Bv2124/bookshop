@@ -32,7 +32,12 @@ export default function ForgotPasswordPage() {
   return (
     <AuthCard
       title="Forgot your password?"
-      intro={<>Enter the email you signed up with and we&apos;ll send you a 6-digit reset code.</>}
+      intro={
+        <>
+          Enter the email you signed up with and we&apos;ll send you a 6-digit reset code. The email
+          also reminds you of your username.
+        </>
+      }
       footer={
         <>
           Remembered it?{" "}

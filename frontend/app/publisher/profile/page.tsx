@@ -5,11 +5,18 @@ import Link from "next/link";
 import { ApiError, getMyPublisher, listMyPayouts, updateMyPublisher } from "@/lib/api";
 import { friendlyError, serverMessage } from "@/lib/errors";
 import { formatPriceExact } from "@/lib/format";
+import { toast } from "@/lib/toast";
+import { normaliseUrl } from "@/lib/upload";
+import { FieldError, StickySaveBar } from "@/components/admin/FormKit";
+import { useUnsavedChanges } from "@/components/admin/useUnsavedChanges";
 import type { Payout, PublisherProfile } from "@/lib/types";
 import { PublisherStatusBadge } from "@/components/publisher/StatusBadge";
 import { tbodyCls, theadCls } from "@/components/publisher/ReportTable";
 import { DashCard, PageHeader } from "@/components/PageKit";
 import { Alert, btnPrimary, card, input, label, muted, PageLoader, Spinner } from "@/components/ui";
+
+const fields = (p: { display_name: string; bio: string; website: string; payout_method: string; payout_details: string }) =>
+  JSON.stringify([p.display_name, p.bio, p.website, p.payout_method || "upi", p.payout_details]);
 
 export default function PublisherProfilePage() {
   const [profile, setProfile] = useState<PublisherProfile | null>(null);
@@ -25,8 +32,13 @@ export default function PublisherProfilePage() {
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
+  const [logoChosen, setLogoChosen] = useState(false);
+
+  // Unsaved-changes guard against the last saved profile.
+  const current = fields({ display_name: displayName, bio, website, payout_method: method, payout_details: details });
+  const dirty = profile !== null && !busy && (current !== fields(profile) || logoChosen);
+  useUnsavedChanges(dirty);
 
   function fill(p: PublisherProfile) {
     setProfile(p);
@@ -49,13 +61,14 @@ export default function PublisherProfilePage() {
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    setNotice(null);
     setFieldErrors({});
+    const site = normaliseUrl(website);
+    setWebsite(site);
     setBusy(true);
     const form = new FormData();
     form.append("display_name", displayName.trim());
     form.append("bio", bio.trim());
-    form.append("website", website.trim());
+    form.append("website", site);
     form.append("payout_method", method);
     form.append("payout_details", details.trim());
     const logo = logoRef.current?.files?.[0];
@@ -63,7 +76,8 @@ export default function PublisherProfilePage() {
     try {
       fill(await updateMyPublisher(form));
       if (logoRef.current) logoRef.current.value = "";
-      setNotice("Profile saved.");
+      setLogoChosen(false);
+      toast("Profile saved.", { tone: "success" });
     } catch (err) {
       if (err instanceof ApiError) setFieldErrors(err.fieldErrors);
       setError(serverMessage(err, "Couldn't save your profile. Please try again."));
@@ -72,8 +86,7 @@ export default function PublisherProfilePage() {
     }
   }
 
-  const fe = (k: string) =>
-    fieldErrors[k] ? <p className="mt-1 text-xs text-red-600 dark:text-red-400">{fieldErrors[k].join(" ")}</p> : null;
+  const fe = (k: string) => <FieldError messages={fieldErrors[k]} />;
 
   if (loadError) return <Alert>{loadError}</Alert>;
   if (!profile) return <PageLoader />;
@@ -98,10 +111,9 @@ export default function PublisherProfilePage() {
       <form
         onSubmit={onSubmit}
         style={{ animationDelay: "60ms" }}
-        className={`${card} anim-fade-up space-y-4 p-6 transition-shadow duration-300 hover:shadow-md`}
+        className={`${card} anim-fade-up space-y-4 p-6`}
       >
         {error && <Alert>{error}</Alert>}
-        {notice && <p role="status" className="text-sm font-medium text-green-700 dark:text-green-400">{notice}</p>}
 
         <div>
           <label className={label} htmlFor="pf-name">Publisher name *</label>
@@ -116,8 +128,9 @@ export default function PublisherProfilePage() {
         </div>
         <div>
           <label className={label} htmlFor="pf-web">Website</label>
-          <input id="pf-web" type="url" className={input} value={website} placeholder="https://"
-            onChange={(e) => setWebsite(e.target.value)} />
+          <input id="pf-web" type="text" inputMode="url" autoCapitalize="none" className={input} value={website}
+            placeholder="example.com" onChange={(e) => setWebsite(e.target.value)}
+            onBlur={() => setWebsite(normaliseUrl(website))} />
           {fe("website")}
         </div>
         <div>
@@ -129,12 +142,25 @@ export default function PublisherProfilePage() {
             <img src={profile.logo} alt="Current logo" width={64} height={64} decoding="async" className="mb-2 h-16 w-16 rounded-md border border-zinc-200 object-cover dark:border-zinc-700" />
           )}
           <input id="pf-logo" ref={logoRef} type="file" accept="image/*"
+            onChange={(e) => setLogoChosen(Boolean(e.target.files?.[0]))}
             className="block w-full text-sm text-zinc-600 file:mr-3 file:rounded-md file:border-0 file:bg-zinc-900 file:px-3 file:py-2 file:text-sm file:font-medium file:text-white hover:file:bg-zinc-700 dark:text-zinc-400" />
           {fe("logo")}
         </div>
 
-        <fieldset className="space-y-3 rounded-lg border border-zinc-200 p-4 dark:border-zinc-800">
-          <legend className="px-1 text-sm font-semibold text-zinc-700 dark:text-zinc-300">Payouts</legend>
+        <fieldset
+          id="payouts"
+          className={`space-y-3 rounded-lg border p-4 ${
+            profile.payout_details
+              ? "border-zinc-200 dark:border-zinc-800"
+              : "border-amber-300 bg-amber-50/50 dark:border-amber-800/70 dark:bg-amber-950/20"
+          }`}
+        >
+          <legend className="px-1 text-sm font-semibold text-zinc-700 dark:text-zinc-300">How we pay you</legend>
+          {!profile.payout_details && (
+            <p className="text-sm text-amber-800 dark:text-amber-300">
+              Add your UPI ID or bank details so we can send your earnings.
+            </p>
+          )}
           <div>
             <label className={label} htmlFor="pf-method">Payout method</label>
             <select id="pf-method" className={input} value={method}
@@ -153,9 +179,11 @@ export default function PublisherProfilePage() {
           </div>
         </fieldset>
 
-        <button type="submit" className={btnPrimary} disabled={busy}>
-          {busy ? <Spinner /> : "Save profile"}
-        </button>
+        <StickySaveBar dirty={dirty} uploading={false}>
+          <button type="submit" className={btnPrimary} disabled={busy}>
+            {busy ? <Spinner /> : "Save profile"}
+          </button>
+        </StickySaveBar>
       </form>
 
       <DashCard title="Payout history" index={2} id="pf-payouts">

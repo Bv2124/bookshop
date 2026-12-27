@@ -47,7 +47,8 @@ const SCRIPT_SRC = "https://checkout.razorpay.com/v1/checkout.js";
 
 /**
  * Ensure the Razorpay Checkout script is loaded; resolve with the constructor.
- * Rejects if the script can't be fetched (offline / blocked).
+ * Rejects if the script can't be fetched (offline / blocked). Safe to call
+ * early (the checkout page preloads it on mount) and again at Pay.
  */
 export function loadRazorpay(): Promise<RazorpayConstructor> {
   return new Promise((resolve, reject) => {
@@ -64,7 +65,12 @@ export function loadRazorpay(): Promise<RazorpayConstructor> {
       window.Razorpay
         ? resolve(window.Razorpay)
         : reject(new Error("Razorpay failed to initialise."));
-    const onError = () => reject(new Error("Couldn't load the Razorpay checkout."));
+    const onError = () => {
+      // Drop the failed tag so the next call (e.g. Pay after a failed preload)
+      // injects a fresh one instead of waiting on a dead element forever.
+      document.querySelector(`script[src="${SCRIPT_SRC}"]`)?.remove();
+      reject(new Error("Couldn't load the secure payment window. Check your connection and try again."));
+    };
 
     const existing = document.querySelector<HTMLScriptElement>(
       `script[src="${SCRIPT_SRC}"]`

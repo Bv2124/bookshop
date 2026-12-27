@@ -8,16 +8,14 @@ import { formatPercent } from "@/lib/bookProgress";
 import { ticketPrefetchProps } from "@/lib/mediaTicket";
 import { mediaOf, type Medium } from "@/lib/resume";
 import type { Book, Progress } from "@/lib/types";
+import { FORMAT_ICON } from "@/components/FormatIcon";
 
 const LABEL: Record<Medium, string> = { read: "Read", listen: "Listen", watch: "Watch" };
 const HREF: Record<Medium, string> = { read: "/read", listen: "/listen", watch: "/watch" };
 const KIND = { read: "pdf", listen: "audio", watch: "video" } as const;
 
-export const FORMAT_ICON: Record<Medium, string> = {
-  read: "M4 5a2 2 0 012-2h5v18H6a2 2 0 01-2-2zM13 3h5a2 2 0 012 2v14a2 2 0 01-2 2h-5z",
-  listen: "M4 15v-3a8 8 0 0116 0v3M4 15a2 2 0 012-2h1v7H6a2 2 0 01-2-2zM20 15a2 2 0 00-2-2h-1v7h1a2 2 0 002-2z",
-  watch: "M4 5h16a1 1 0 011 1v12a1 1 0 01-1 1H4a1 1 0 01-1-1V6a1 1 0 011-1zM10 9l5 3-5 3z",
-};
+// The shared format icon paths (also used by the book cards and the book page).
+export { FORMAT_ICON };
 
 /** Small progress ring with the format icon inside. */
 function Ring({ value, medium, active }: { value: number | null; medium: Medium; active: boolean }) {

@@ -16,7 +16,11 @@ export default function AdminGuard({ children }: { children: React.ReactNode }) 
 
   useEffect(() => {
     if (loading) return;
-    if (!user) router.replace("/login?next=/admin");
+    if (!user) {
+      // Keep the deep link (page + filters) so login returns the admin to it.
+      const here = `${window.location.pathname}${window.location.search}`;
+      router.replace(`/login?next=${encodeURIComponent(here)}`);
+    }
     else if (!user.is_staff) router.replace("/books");
   }, [loading, user, router]);
 

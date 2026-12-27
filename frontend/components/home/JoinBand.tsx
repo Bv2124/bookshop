@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { btnCta } from "@/components/ui";
 
 const PERKS = [
   { icon: "📖", title: "Start free", text: "Verify your email, add a free book in one tap, and start reading." },
@@ -17,26 +18,23 @@ export default function JoinBand({ startHref, freeCount }: { startHref: string; 
       aria-labelledby="join-heading"
       className="relative overflow-hidden rounded-3xl bg-zinc-900 p-6 text-white shadow-xl sm:p-10 dark:bg-white/10 dark:ring-1 dark:ring-white/10"
     >
-      <div aria-hidden className="anim-blob pointer-events-none absolute -right-10 -top-16 h-60 w-60 rounded-full bg-violet-500/30 blur-3xl" />
-      <div aria-hidden className="anim-blob pointer-events-none absolute -bottom-16 left-10 h-52 w-52 rounded-full bg-emerald-400/20 blur-3xl [animation-delay:-5s]" />
+      <div aria-hidden className="pointer-events-none absolute -right-10 -top-16 h-60 w-60 rounded-full bg-violet-500/30 blur-3xl" />
+      <div aria-hidden className="pointer-events-none absolute -bottom-16 left-10 h-52 w-52 rounded-full bg-indigo-400/20 blur-3xl" />
 
       <div className="relative grid gap-8 lg:grid-cols-[1fr_1.4fr] lg:items-center">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-widest text-emerald-300">Free to join</p>
-          <h2 id="join-heading" className="mt-2 text-3xl font-extrabold leading-tight">
+          <p className="text-xs font-semibold uppercase tracking-widest text-violet-300">Free to join</p>
+          <h2 id="join-heading" className="mt-2 text-2xl font-extrabold leading-tight sm:text-3xl">
             {freeCount > 0 ? `${freeCount} free ${freeCount === 1 ? "book is" : "books are"} waiting for you` : "Your library is waiting"}
           </h2>
           <p className="mt-2 text-white/80">Create an account in a minute and keep everything in one place.</p>
           <div className="mt-5 flex flex-wrap gap-3">
-            <Link
-              href={startHref}
-              className="rounded-full bg-white px-6 py-3 font-semibold text-zinc-900 transition-transform hover:scale-105"
-            >
+            <Link href={startHref} className={btnCta}>
               Create free account
             </Link>
             <Link
               href="/login"
-              className="rounded-full border border-white/30 px-6 py-3 font-semibold text-white hover:bg-white/10"
+              className="inline-flex min-h-12 items-center rounded-lg border border-white/30 px-6 font-semibold text-white hover:bg-white/10"
             >
               Log in
             </Link>

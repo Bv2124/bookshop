@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { serverGet } from "@/lib/server/api";
 import { SITE_URL } from "@/lib/site";
 import PrintButton from "@/components/PrintButton";
+import CertificateShare from "@/components/CertificateShare";
 import Container from "@/components/Container";
 import { btnSecondary, card } from "@/components/ui";
 import type { Certificate } from "@/lib/types";
@@ -95,6 +96,10 @@ export default async function CertificatePage({ params }: Props) {
           Verify this certificate at <span className="break-all font-medium text-zinc-800">{verifyUrl}</span>
         </p>
       </article>
+
+      <div className="no-print anim-fade-up" style={{ animationDelay: "120ms" }}>
+        <CertificateShare url={verifyUrl} code={c.code} bookTitle={c.book_title} issuedAt={c.issued_at} />
+      </div>
 
       <div className="no-print anim-fade-up flex flex-wrap justify-center gap-3" style={{ animationDelay: "150ms" }}>
         <PrintButton />

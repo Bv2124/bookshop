@@ -23,13 +23,13 @@ export default function BrowseLanes() {
           </h2>
           <p className="text-sm text-zinc-500 dark:text-zinc-400">Pick an aisle and start browsing</p>
         </div>
-        <Link href="/books" className="text-sm font-semibold text-violet-700 hover:underline dark:text-emerald-300">
+        <Link href="/books" className="inline-flex min-h-11 items-center text-sm font-semibold text-violet-700 underline-offset-4 hover:underline sm:min-h-9 dark:text-violet-300">
           All books →
         </Link>
       </div>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         {LANES.map((l, i) => (
-          <Reveal key={l.q} delay={i * 70}>
+          <Reveal key={l.q} delay={i * 40}>
             <Link
               href={`/books?q=${encodeURIComponent(l.q)}`}
               className={`group relative flex h-full min-h-36 flex-col justify-between overflow-hidden rounded-2xl bg-gradient-to-br ${l.tint} p-4 text-white shadow-md transition duration-300 hover:-translate-y-1 hover:shadow-xl motion-reduce:transition-none motion-reduce:hover:translate-y-0`}

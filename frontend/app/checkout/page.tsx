@@ -15,14 +15,14 @@ import {
 } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { track } from "@/lib/analytics";
-import { priceLabel } from "@/lib/format";
+import { formatPrice, priceLabel } from "@/lib/format";
 import { normalizePromoCode, percentOff, promoMessage, promoReason } from "@/lib/promo";
 import { loadRazorpay, type RazorpaySuccessResponse } from "@/lib/razorpay";
 import { MEDIA, mediaOf, type Medium } from "@/lib/resume";
 import type { Book, Collection, PaymentConfig, PromoValidation } from "@/lib/types";
 import BookCover from "@/components/BookCover";
 import Container from "@/components/Container";
-import { Alert, btnPrimary, btnSecondary, card, input, muted, PageLoader, Spinner } from "@/components/ui";
+import { Alert, btnCta, btnPrimary, btnSecondary, card, input, muted, PageLoader, Spinner } from "@/components/ui";
 
 /* eslint-disable @next/next/no-img-element */
 
@@ -56,6 +56,10 @@ interface Summary {
   media?: Medium[];
   hasQuiz?: boolean;
   bookId?: number;
+  /** Collections only, when the reader already owns some of the books: the full
+   *  bundle price (``price`` is then the server's prorated price_for_you). */
+  fullPrice?: string;
+  ownedCount?: number;
 }
 
 function CheckoutInner() {
@@ -68,6 +72,10 @@ function CheckoutInner() {
   const [fetchError, setFetchError] = useState<string | null>(null);
   // A node, not a string: confirmation failures carry a "contact us" link.
   const [payError, setPayError] = useState<React.ReactNode>(null);
+  // Not an error: the buyer closed the payment window themselves.
+  const [payNotice, setPayNotice] = useState<string | null>(null);
+  // Our order reference, shown on the success screen (and needed for support).
+  const [orderRef, setOrderRef] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // True from the moment Razorpay reports success until the server confirms it.
   const [confirming, setConfirming] = useState(false);
@@ -86,7 +94,12 @@ function CheckoutInner() {
   // Which flow is live (real / test / off) — shown before the user clicks Pay.
   useEffect(() => {
     getPaymentConfig()
-      .then(setConfig)
+      .then((c) => {
+        setConfig(c);
+        // Warm up the Razorpay widget now, so Pay doesn't wait for two network
+        // round trips in a row (Doherty). Idempotent; failures retry at Pay.
+        if (c?.mode !== "dev" && c?.mode !== "unavailable") loadRazorpay().catch(() => {});
+      })
       .catch(() => setConfig(null)); // unknown: let the server decide at checkout
   }, []);
 
@@ -131,12 +144,24 @@ function CheckoutInner() {
             router.replace(`/collections/${c.slug}`);
             return;
           }
+          // "Complete the collection": the server's price for this reader, which
+          // is exactly what the order will be created for.
+          const priceForYou = c.price_for_you ?? c.price;
+          const owned = c.owned_count ?? 0;
+          const completing = owned > 0 && Number(priceForYou) < Number(c.price);
+          if (owned > 0 && Number(priceForYou) <= 0) {
+            router.replace(`/collections/${c.slug}`);
+            return;
+          }
           setSummary({
             title: c.title,
-            subtitle: `${c.book_count} book${c.book_count === 1 ? "" : "s"} · whole collection`,
-            price: c.price,
+            subtitle: completing
+              ? `Complete the collection · you already own ${owned} of ${c.book_count}`
+              : `${c.book_count} book${c.book_count === 1 ? "" : "s"} · whole collection`,
+            price: priceForYou,
             cover: c.cover_image,
             itemUrl: `/collections/${c.slug}`,
+            ...(completing ? { fullPrice: c.price, ownedCount: owned } : {}),
           });
         }
       } catch (err) {
@@ -206,6 +231,11 @@ function CheckoutInner() {
     track("begin_checkout", { type: target.kind });
     setBusy(true);
     setPayError(null);
+    setPayNotice(null);
+    // Fetch the widget in parallel with creating the order (usually already
+    // cached from the preload on mount).
+    const widget = loadRazorpay();
+    widget.catch(() => {}); // free/dev flows never await it
     try {
       const session = await startCheckout(
         target.kind === "book"
@@ -213,6 +243,7 @@ function CheckoutInner() {
           : { item_type: "collection", collection_slug: target.slug },
         promo?.code
       );
+      setOrderRef(session.order_id || null);
 
       if (session.provider === "free") {
         // A ₹0 item: the server has already granted it — nothing to confirm.
@@ -229,7 +260,8 @@ function CheckoutInner() {
       }
 
       // Live Razorpay flow.
-      const Razorpay = await loadRazorpay();
+      // One retry: the preload may have failed on a flaky connection.
+      const Razorpay = await widget.catch(() => loadRazorpay());
       const rzp = new Razorpay({
         key: session.key_id!,
         amount: session.amount,
@@ -292,7 +324,8 @@ function CheckoutInner() {
             // owns the state from then on.
             if (confirmingRef.current) return;
             setBusy(false);
-            setPayError("Payment cancelled.");
+            // Neutral, not red: closing the window is a choice, not a failure.
+            setPayNotice("Payment not completed — you haven't been charged. You can try again whenever you're ready.");
           },
         },
       });
@@ -311,7 +344,9 @@ function CheckoutInner() {
         setPromoError(promoMessage(reason, err.message));
         setPayError(null);
       } else {
-        setPayError(err instanceof ApiError ? err.message : "Couldn't start checkout.");
+        setPayError(
+          err instanceof ApiError ? err.message : err instanceof Error ? err.message : "Couldn't start checkout."
+        );
       }
       setBusy(false);
     }
@@ -362,6 +397,21 @@ function CheckoutInner() {
             {promo && !originalFree && `Code ${promo.code} saved you ${priceLabel(promo.discount)}. `}
             “{summary.title}” is now in your library.
           </p>
+          {(orderRef && !free) || (user.email && !free) ? (
+            <div className="mt-4 rounded-lg bg-zinc-50 px-4 py-3 text-left text-sm dark:bg-zinc-800/60">
+              {orderRef && !free && (
+                <p className="flex flex-wrap items-center justify-between gap-2 text-zinc-700 dark:text-zinc-300">
+                  <span>Order reference</span>
+                  <code className="break-all font-mono text-xs text-zinc-900 dark:text-zinc-100">{orderRef}</code>
+                </p>
+              )}
+              {user.email && !free && !wasTest && (
+                <p className={`mt-1 text-xs ${muted}`}>
+                  Receipt sent to <span className="font-medium">{user.email}</span>.
+                </p>
+              )}
+            </div>
+          ) : null}
           <div className="mt-6 flex flex-col gap-2">
             {start && summary.bookId ? (
               <Link href={`${start.href}/${summary.bookId}`} className={btnPrimary}>
@@ -377,9 +427,14 @@ function CheckoutInner() {
                 <span aria-hidden="true">🧠</span> Take the quiz
               </Link>
             )}
-            <Link href="/library" className={btnSecondary}>
-              Go to library
-            </Link>
+            <div className="grid grid-cols-2 gap-2">
+              <Link href="/library" className={btnSecondary}>
+                Go to library
+              </Link>
+              <Link href="/orders" className={btnSecondary}>
+                View orders
+              </Link>
+            </div>
           </div>
         </div>
       </Container>
@@ -416,6 +471,20 @@ function CheckoutInner() {
           </div>
 
           <dl className="mt-5 space-y-2 border-t border-zinc-100 dark:border-zinc-800 pt-4 text-sm">
+            {summary.fullPrice && (
+              <div className="flex justify-between text-zinc-600 dark:text-zinc-400">
+                <dt>Full bundle price</dt>
+                <dd className="line-through">{formatPrice(summary.fullPrice)}</dd>
+              </div>
+            )}
+            {summary.fullPrice && (
+              <div className="flex justify-between text-emerald-700 dark:text-emerald-400">
+                <dt>
+                  {summary.ownedCount} book{summary.ownedCount === 1 ? "" : "s"} you already own
+                </dt>
+                <dd>−{formatPrice(Number(summary.fullPrice) - Number(summary.price))}</dd>
+              </div>
+            )}
             <div className="flex justify-between text-zinc-600 dark:text-zinc-400">
               <dt>{promo ? "Original price" : "Subtotal"}</dt>
               <dd className={promo ? "line-through" : undefined}>{priceLabel(summary.price)}</dd>
@@ -516,6 +585,11 @@ function CheckoutInner() {
             <Alert>{payError}</Alert>
           </div>
         )}
+        {payNotice && !payError && (
+          <div className="mt-4" role="status">
+            <Alert kind="info">{payNotice}</Alert>
+          </div>
+        )}
 
         {confirming && (
           <div className="mt-4" role="status">
@@ -530,11 +604,14 @@ function CheckoutInner() {
         <button
           type="button"
           onClick={pay}
-          className={`${btnPrimary} mt-5 w-full`}
+          className={`${btnCta} mt-5 w-full`}
           disabled={busy || confirming || unavailable}
         >
           {busy || confirming ? (
-            <Spinner />
+            <span className="inline-flex items-center gap-2">
+              <Spinner />
+              {confirming ? "Confirming payment…" : free || testMode ? "Processing…" : "Opening secure payment…"}
+            </span>
           ) : free ? (
             "Get it free"
           ) : testMode ? (

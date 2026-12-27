@@ -2,6 +2,9 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useBottomNoticeShowing } from "@/components/OfflineBanner";
+import { useAudio } from "@/components/media/AudioProvider";
+import { btnCta } from "@/components/ui";
 
 const KEY = "vaasi_join_dismissed";
 const SHOW_AFTER_PX = 700;
@@ -10,9 +13,16 @@ const SHOW_AFTER_PX = 700;
  * A slim, dismissible invitation that slides up once a signed-out visitor has
  * scrolled past the first screens (i.e. has actually looked at books). Closing it
  * keeps it away for the rest of the browser session.
+ *
+ * It steps aside whenever something else owns the bottom edge: the offline /
+ * server-waking notice, or the audiobook mini-player.
  */
 export default function StickyJoinBar({ href }: { href: string }) {
-  const [visible, setVisible] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
+  const notice = useBottomNoticeShowing();
+  const audio = useAudio();
+  const miniPlayer = audio.bookId !== null && audio.hasPlayed;
+  const visible = scrolled && !notice && !miniPlayer;
 
   useEffect(() => {
     function onScroll() {
@@ -22,7 +32,7 @@ export default function StickyJoinBar({ href }: { href: string }) {
       } catch {
         /* storage blocked: just show it */
       }
-      setVisible(!dismissed && window.scrollY > SHOW_AFTER_PX);
+      setScrolled(!dismissed && window.scrollY > SHOW_AFTER_PX);
     }
     onScroll();
     window.addEventListener("scroll", onScroll, { passive: true });
@@ -35,7 +45,7 @@ export default function StickyJoinBar({ href }: { href: string }) {
     } catch {
       /* ignore */
     }
-    setVisible(false);
+    setScrolled(false);
   }
 
   return (
@@ -48,18 +58,18 @@ export default function StickyJoinBar({ href }: { href: string }) {
       }`}
     >
       <div className="flex items-center gap-3 rounded-2xl bg-zinc-900 px-4 py-3 text-white shadow-2xl ring-1 ring-white/10 dark:bg-white dark:text-zinc-900">
-        <span aria-hidden className="text-2xl">
+        <span aria-hidden className="hidden text-2xl sm:inline">
           🎁
         </span>
         <p className="min-w-0 flex-1 text-sm">
           <span className="font-semibold">Free books are waiting.</span>{" "}
-          <span className="hidden text-white/75 sm:inline dark:text-zinc-600">Create a free account and start reading.</span>
+          <span className="hidden text-white/75 sm:inline dark:text-zinc-600">One minute to sign up, then start reading.</span>
         </p>
         <Link
           href={href}
-          className="shrink-0 rounded-full bg-white px-4 py-2 text-sm font-semibold text-zinc-900 hover:scale-105 dark:bg-zinc-900 dark:text-white"
+          className={`${btnCta} shrink-0`}
         >
-          Join free
+          Create free account
         </Link>
         <button
           type="button"

@@ -23,6 +23,8 @@ const css = `
 .nf-root p.nf-msg{margin:0 auto 32px;max-width:34ch;line-height:1.6;font-size:17px}
 .nf-btn{display:inline-block;background:var(--main);color:var(--btn-text);text-decoration:none;padding:14px 28px;border-radius:999px;font-weight:600;transition:background .2s,transform .2s}
 .nf-btn:hover,.nf-btn:focus-visible{background:var(--second);transform:translateY(-2px);outline:none}
+.nf-alt{display:inline-block;margin-left:12px;padding:14px 12px;color:var(--main);font-weight:600;text-underline-offset:4px}
+.nf-alt:hover,.nf-alt:focus-visible{text-decoration:underline}
 .nf-tag{margin-top:48px;font-size:14px;letter-spacing:.04em;opacity:.8}
 @keyframes nf-draw{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
 @keyframes nf-bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-8px)}}
@@ -55,6 +57,9 @@ export default function NotFound() {
         </p>
         <Link className="nf-btn anim-fade-up" href="/" style={{ animationDelay: "600ms" }}>
           Back to home
+        </Link>
+        <Link className="nf-alt anim-fade-up" href="/books" style={{ animationDelay: "640ms" }}>
+          Browse the store →
         </Link>
         <div className="nf-tag">Read. Listen. Watch. Repeat.</div>
       </div>

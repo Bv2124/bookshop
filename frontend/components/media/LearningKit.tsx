@@ -19,6 +19,8 @@ import { useAuth } from "@/lib/auth";
 import { track } from "@/lib/analytics";
 import { activeSecondsAdded } from "@/lib/activeTime";
 import { downloadBook } from "@/lib/offline";
+import { setQuickChecksEnabled, useQuickChecksEnabled } from "@/lib/quickChecks";
+import { toast, toast as appToast } from "@/lib/toast";
 import { useBookOffline } from "@/lib/useOffline";
 import type { LocatedChapter } from "@/lib/chapters";
 import type { Annotation, Bookmark, Checkpoint, CheckpointResult, MomentMedium, Streak } from "@/lib/types";
@@ -200,6 +202,7 @@ export function ChapterList({
   activeIndex,
   label,
   onPick,
+  quickChecks = false,
   tone = "dark",
 }: {
   chapters: LocatedChapter[];
@@ -207,12 +210,15 @@ export function ChapterList({
   /** Where a chapter starts, as shown ("12:30", "p. 14"). */
   label: (c: LocatedChapter) => string;
   onPick: (c: LocatedChapter) => void;
+  /** The book has end-of-chapter questions: show the on/off switch for them. */
+  quickChecks?: boolean;
   tone?: Tone;
 }) {
   if (chapters.length === 0) {
     return <p className={`px-1 py-3 text-sm ${MUTED[tone]}`}>This book has no chapter list yet.</p>;
   }
   return (
+    <>
     <ol className="space-y-0.5">
       {chapters.map((c) => {
         const active = c.index === activeIndex;
@@ -240,6 +246,36 @@ export function ChapterList({
         );
       })}
     </ol>
+    {quickChecks && <QuickChecksSwitch tone={tone} />}
+    </>
+  );
+}
+
+/** On/off switch for the end-of-chapter questions, under the chapter list. */
+function QuickChecksSwitch({ tone }: { tone: Tone }) {
+  const on = useQuickChecksEnabled();
+  return (
+    <div className={`mt-2 flex items-center justify-between gap-3 border-t px-3 pt-3 text-sm ${tone === "dark" ? "border-white/10" : "border-zinc-200 dark:border-zinc-800"}`}>
+      <span className="min-w-0">
+        Quick check after each chapter
+        <span className={`block text-xs ${MUTED[tone]}`}>Two short questions when you finish a chapter.</span>
+      </span>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={on}
+        aria-label="Quick check after each chapter"
+        onClick={() => setQuickChecksEnabled(!on)}
+        className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
+          on ? "bg-indigo-500" : tone === "dark" ? "bg-white/20" : "bg-zinc-300 dark:bg-zinc-700"
+        }`}
+      >
+        <span
+          aria-hidden="true"
+          className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-[left] ${on ? "left-[22px]" : "left-0.5"}`}
+        />
+      </button>
+    </div>
   );
 }
 
@@ -287,6 +323,17 @@ export function MomentsPanel({
   const [writing, setWriting] = useState<{ at: number; text: string } | null>(null);
   const [toast, setToast] = useState<{ text: string; id: number } | null>(null);
   const [busy, setBusy] = useState(false);
+  // Moments deleted but still inside their Undo window (key -> commit now).
+  const [hidden, setHidden] = useState<Set<string>>(() => new Set());
+  const pendingDeletes = useRef(new Map<string, () => void>());
+  useEffect(() => {
+    const pending = pendingDeletes.current;
+    // Leaving the player inside the Undo window: the delete still happens.
+    return () => {
+      pending.forEach((commit) => commit());
+      pending.clear();
+    };
+  }, []);
 
   useEffect(() => {
     if (!toast) return;
@@ -334,9 +381,46 @@ export function MomentsPanel({
     }
   }
 
+  /** Hide the moment at once; the real delete waits out the Undo toast. */
   function remove(m: Moment) {
-    void (m.kind === "bookmark" ? deleteBookmark(m.id) : deleteAnnotation(m.id)).catch(() => {});
+    const key = `${m.kind}-${m.id}`;
+    const unhide = () =>
+      setHidden((prev) => {
+        const next = new Set(prev);
+        next.delete(key);
+        return next;
+      });
+    setHidden((prev) => new Set(prev).add(key));
+    let done = false;
+    const commit = () => {
+      if (done) return;
+      done = true;
+      pendingDeletes.current.delete(key);
+      void (m.kind === "bookmark" ? deleteBookmark(m.id) : deleteAnnotation(m.id)).catch(() => {
+        unhide();
+        setToast({ text: "Couldn't delete that. Try again.", id: Date.now() });
+      });
+    };
+    const timer = setTimeout(commit, 7000);
+    pendingDeletes.current.set(key, () => {
+      clearTimeout(timer);
+      commit();
+    });
+    appToast(m.kind === "bookmark" ? "Bookmark deleted" : "Note deleted", {
+      duration: 7000,
+      action: {
+        label: "Undo",
+        onClick: () => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          pendingDeletes.current.delete(key);
+          unhide();
+        },
+      },
+    });
   }
+  const visibleMoments = moments.filter((m) => !hidden.has(`${m.kind}-${m.id}`));
 
   return (
     <div className="relative">
@@ -385,11 +469,11 @@ export function MomentsPanel({
         </div>
       )}
 
-      {moments.length === 0 ? (
+      {visibleMoments.length === 0 ? (
         <p className={`mt-4 text-sm ${MUTED[tone]}`}>Bookmark a moment or jot a note: they show up here, and one tap takes you back.</p>
       ) : (
         <ul className="mt-4 space-y-1">
-          {moments.map((m) => (
+          {visibleMoments.map((m) => (
             <li key={`${m.kind}-${m.id}`} className={`group flex items-start gap-3 rounded-xl px-2 py-2 transition ${HOVER[tone]}`}>
               <button onClick={() => onSeek(m.position)} className="shrink-0 rounded-md bg-indigo-500/20 px-2 py-0.5 text-xs font-semibold tabular-nums text-indigo-400 transition hover:bg-indigo-500 hover:text-white" aria-label={`Go to ${format(m.position)}`}>
                 {format(m.position)}
@@ -398,7 +482,7 @@ export function MomentsPanel({
                 <span aria-hidden="true">{m.kind === "bookmark" ? "🔖 " : "✎ "}</span>
                 {m.text || <span className={MUTED[tone]}>Bookmark</span>}
               </button>
-              <button onClick={() => remove(m)} className={`shrink-0 rounded-md px-1.5 text-xs opacity-60 transition hover:opacity-100 sm:opacity-0 sm:group-hover:opacity-100 ${MUTED[tone]}`} aria-label="Delete">
+              <button onClick={() => remove(m)} className={`-my-2 flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-xs opacity-70 transition hover:opacity-100 focus-visible:opacity-100 [@media(hover:hover)]:sm:opacity-0 [@media(hover:hover)]:sm:group-hover:opacity-100 ${MUTED[tone]}`} aria-label={m.kind === "bookmark" ? "Delete bookmark" : "Delete note"}>
                 ✕
               </button>
             </li>
@@ -420,7 +504,8 @@ export function MomentsPanel({
 /**
  * Two quick questions about the chapter just finished. Answers are marked at
  * once with the explanation; nothing is graded or recorded as a quiz attempt.
- * Renders nothing when the chapter has no questions.
+ * Renders nothing when the chapter has no questions, or when the reader has
+ * switched quick checks off (see lib/quickChecks.ts).
  */
 export function CheckpointCard({
   bookId,
@@ -441,8 +526,10 @@ export function CheckpointCard({
   const [step, setStep] = useState(0);
   const [result, setResult] = useState<(CheckpointResult & { chosen: number }) | null>(null);
   const [score, setScore] = useState(0);
+  const enabled = useQuickChecksEnabled();
 
   useEffect(() => {
+    if (!enabled) return;
     let cancelled = false;
     getCheckpoint(bookId, chapterId)
       .then((c) => !cancelled && setData({ chapter: chapterId, checkpoint: c }))
@@ -450,10 +537,10 @@ export function CheckpointCard({
     return () => {
       cancelled = true;
     };
-  }, [bookId, chapterId]);
+  }, [bookId, chapterId, enabled]);
 
   const questions = data?.chapter === chapterId ? (data.checkpoint?.questions ?? []) : [];
-  if (questions.length === 0) return null;
+  if (!enabled || questions.length === 0) return null;
 
   const q = questions[Math.min(step, questions.length - 1)];
   const done = step >= questions.length;
@@ -475,14 +562,44 @@ export function CheckpointCard({
     setStep((s) => s + 1);
   }
 
+  function turnOff() {
+    setQuickChecksEnabled(false);
+    track("checkpoint_disabled", { book: bookId, chapter: chapterId, format });
+    onClose();
+    toast(
+      format === "read"
+        ? "Quick checks are off. Turn them back on with the ? button in the toolbar (or press Q)."
+        : "Quick checks are off. Turn them back on at the bottom of the Chapters list.",
+      { duration: 6000 }
+    );
+  }
+
   return (
     <section className={`anim-pop relative rounded-2xl p-4 shadow-xl sm:p-5 ${SURFACE[tone]}`} aria-label="Chapter check">
-      <button onClick={onClose} className={`absolute right-3 top-3 rounded-full px-2 py-1 text-xs ${MUTED[tone]} ${HOVER[tone]}`} aria-label="Skip the questions">
-        Skip
-      </button>
-      <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-indigo-400">
-        Quick check{chapterTitle ? ` · ${chapterTitle}` : ""}
-      </p>
+      {/* Kicker and Skip share a row so a long chapter title wraps beside the
+          button instead of running underneath it. */}
+      <div className="flex items-start justify-between gap-3">
+        <p className="min-w-0 flex-1 pt-1 text-[10px] font-semibold uppercase leading-relaxed tracking-[0.2em] text-indigo-400">
+          Quick check{chapterTitle ? ` · ${chapterTitle}` : ""}
+        </p>
+        <div className="-mr-1 -mt-1 flex shrink-0 items-center gap-0.5">
+          <button
+            onClick={turnOff}
+            className={`rounded-full px-2 py-1 text-xs ${MUTED[tone]} ${HOVER[tone]}`}
+            title="Stop showing these questions after each chapter"
+          >
+            Turn off
+          </button>
+          <span className={`text-xs ${MUTED[tone]}`} aria-hidden="true">·</span>
+          <button
+            onClick={onClose}
+            className={`rounded-full px-2 py-1 text-xs ${MUTED[tone]} ${HOVER[tone]}`}
+            aria-label="Skip the questions"
+          >
+            Skip
+          </button>
+        </div>
+      </div>
       {done ? (
         <div className="mt-2">
           <p className="text-lg font-bold">
@@ -497,7 +614,7 @@ export function CheckpointCard({
         </div>
       ) : (
         <div key={q.id} className="reader-fade-in mt-2">
-          <p className="pr-10 font-semibold">{q.text}</p>
+          <p className="font-semibold">{q.text}</p>
           <div className="mt-3 grid gap-2">
             {q.choices.map((c) => {
               const isRight = result && c.id === result.correct_choice_id;

@@ -1,13 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import {
-  ApiError,
-  createCollection,
-  listBooks,
-  updateCollection,
-} from "@/lib/api";
+import { ApiError, listBooks } from "@/lib/api";
 import type { Book, Collection } from "@/lib/types";
+import { toast } from "@/lib/toast";
+import { hasFiles, normalisePrice, UploadCancelled, uploadCollection } from "@/lib/upload";
 import { isYouTube } from "@/lib/youtube";
 import BookCover from "@/components/BookCover";
 import {
@@ -17,6 +14,10 @@ import {
   label,
   Spinner,
 } from "@/components/ui";
+import { FieldError, FileField, fileProgress, RequiredNote, scrollToFirstError, StickySaveBar } from "./FormKit";
+import { IconDown, IconUp, IconX } from "./icons";
+import { useUnsavedChanges } from "./useUnsavedChanges";
+import { useUpload } from "./useUpload";
 
 /** ApiError only summarises a 400 as "Request failed (400)"; spell out the
  *  field errors (e.g. "book_ids: Unknown book id(s): 9") instead. */
@@ -60,6 +61,20 @@ export default function CollectionForm({
 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
+  const [filesChosen, setFilesChosen] = useState<Record<string, boolean>>({});
+  const [sending, setSending] = useState<{ key: string; size: number }[]>([]);
+  const upload = useUpload();
+  const formRef = useRef<HTMLFormElement>(null);
+
+  // Unsaved-changes guard: compare against what the form opened with.
+  const snapshot = JSON.stringify([
+    title, tagline, description, price, isOpen, isPublished, isFeatured, promoVideoUrl,
+    selected.map((b) => b.id),
+  ]);
+  const [initial] = useState(snapshot);
+  const dirty = (snapshot !== initial || Object.values(filesChosen).some(Boolean)) && !busy;
+  useUnsavedChanges(dirty || busy);
 
   const coverRef = useRef<HTMLInputElement>(null);
   const promoImageRef = useRef<HTMLInputElement>(null);
@@ -177,14 +192,26 @@ export default function CollectionForm({
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (busy) return;
     setError(null);
-    setBusy(true);
+    setFieldErrors({});
+    const cleanPrice = normalisePrice(price) || "0";
+    const errs: Record<string, string[]> = {};
+    if (!title.trim()) errs.title = ["Give the collection a title."];
+    if (!/^\d+(\.\d{1,2})?$/.test(cleanPrice)) errs.price = ["Write the price as a number, e.g. 499 (0 = not sold as a bundle)."];
+    if (Object.keys(errs).length) {
+      setFieldErrors(errs);
+      setError("Please fix the highlighted fields.");
+      scrollToFirstError(formRef.current);
+      return;
+    }
+    setPrice(cleanPrice);
 
     const form = new FormData();
-    form.append("title", title);
+    form.append("title", title.trim());
     form.append("tagline", tagline);
     form.append("description", description);
-    form.append("price", price || "0");
+    form.append("price", cleanPrice);
     form.append("is_open", String(isOpen));
     form.append("is_published", String(isPublished));
     form.append("is_featured", String(isFeatured));
@@ -193,21 +220,42 @@ export default function CollectionForm({
     // Multipart can't express an empty list: with no book_ids key the API
     // leaves the books unchanged. "" is the agreed "clear them all" sentinel.
     if (selected.length === 0) form.append("book_ids", "");
-    if (coverRef.current?.files?.[0]) form.append("cover_image", coverRef.current.files[0]);
-    if (promoImageRef.current?.files?.[0]) form.append("promo_image", promoImageRef.current.files[0]);
-    if (promoAudioRef.current?.files?.[0]) form.append("promo_audio", promoAudioRef.current.files[0]);
+    const list: { key: string; size: number }[] = [];
+    for (const [key, ref] of [
+      ["cover_image", coverRef],
+      ["promo_image", promoImageRef],
+      ["promo_audio", promoAudioRef],
+    ] as const) {
+      const file = ref.current?.files?.[0];
+      if (file) {
+        form.append(key, file);
+        list.push({ key, size: file.size });
+      }
+    }
+    setSending(list);
+    setBusy(true);
 
     try {
-      const saved = editing
-        ? await updateCollection(collection!.slug, form)
-        : await createCollection(form);
+      const saved = await upload.run((opts) =>
+        uploadCollection(form, editing ? collection!.slug : undefined, hasFiles(form) ? opts : { signal: opts.signal })
+      );
+      setFilesChosen({});
       onSaved(saved);
     } catch (err) {
-      setError(err instanceof ApiError ? describeApiError(err) : "Couldn't save the collection.");
+      if (err instanceof UploadCancelled) {
+        toast("Upload cancelled. Nothing was saved.");
+      } else {
+        if (err instanceof ApiError) setFieldErrors(err.fieldErrors);
+        setError(err instanceof ApiError ? describeApiError(err) : "Couldn't save the collection.");
+        scrollToFirstError(formRef.current);
+      }
     } finally {
       setBusy(false);
     }
   }
+
+  const perFile = fileProgress(sending, upload.progress);
+  const uploading = busy && upload.progress !== null && sending.length > 0;
 
   // Hide already-selected books from the search results (done here rather than
   // by refetching when `selected` changes).
@@ -215,14 +263,20 @@ export default function CollectionForm({
   const visibleResults = results.filter((b) => !chosenIds.has(b.id));
 
   return (
-    <form onSubmit={onSubmit} className="space-y-5">
-      {error && <Alert>{error}</Alert>}
+    <form ref={formRef} onSubmit={onSubmit} noValidate className="space-y-5">
+      {error && (
+        <div data-form-alert="" tabIndex={-1} className="outline-none">
+          <Alert>{error}</Alert>
+        </div>
+      )}
+      <RequiredNote />
 
       <div className="grid gap-4 sm:grid-cols-2">
-        <div className="sm:col-span-2">
+        <div className="sm:col-span-2" data-field="">
           <label className={label} htmlFor="c-title">Title *</label>
-          <input id="c-title" className={input} value={title} required
+          <input id="c-title" className={input} value={title} required aria-invalid={fieldErrors.title ? true : undefined}
             placeholder="e.g. 1 Year MBA" onChange={(e) => setTitle(e.target.value)} />
+          <FieldError messages={fieldErrors.title} />
         </div>
         <div className="sm:col-span-2">
           <label className={label} htmlFor="c-tag">Tagline</label>
@@ -234,23 +288,27 @@ export default function CollectionForm({
           <textarea id="c-desc" className={`${input} min-h-20`} value={description}
             onChange={(e) => setDescription(e.target.value)} />
         </div>
-        <div>
+        <div data-field="">
           <label className={label} htmlFor="c-price">Bundle price (₹ INR)</label>
-          <input id="c-price" className={input} value={price} inputMode="decimal"
-            placeholder="0 = not sold as a bundle" onChange={(e) => setPrice(e.target.value)} />
+          <input id="c-price" className={input} value={price} inputMode="decimal" aria-describedby="c-price-hint"
+            aria-invalid={fieldErrors.price ? true : undefined}
+            placeholder="0 = not sold as a bundle" onChange={(e) => setPrice(e.target.value)}
+            onBlur={() => setPrice(normalisePrice(price))} />
+          <p id="c-price-hint" className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">0 means readers buy the books one by one.</p>
+          <FieldError messages={fieldErrors.price} />
         </div>
       </div>
 
       <div className="flex flex-wrap gap-5">
-        <label className="flex items-center gap-2 text-sm text-zinc-700 dark:text-zinc-300">
+        <label className="flex min-h-11 items-center gap-2 text-sm text-zinc-700 dark:text-zinc-300 sm:min-h-0">
           <input type="checkbox" checked={isOpen} onChange={(e) => setIsOpen(e.target.checked)} />
           Open / free (all books readable without buying)
         </label>
-        <label className="flex items-center gap-2 text-sm text-zinc-700 dark:text-zinc-300">
+        <label className="flex min-h-11 items-center gap-2 text-sm text-zinc-700 dark:text-zinc-300 sm:min-h-0">
           <input type="checkbox" checked={isPublished} onChange={(e) => setIsPublished(e.target.checked)} />
           Published
         </label>
-        <label className="flex items-center gap-2 text-sm text-zinc-700 dark:text-zinc-300">
+        <label className="flex min-h-11 items-center gap-2 text-sm text-zinc-700 dark:text-zinc-300 sm:min-h-0">
           <input type="checkbox" checked={isFeatured} onChange={(e) => setIsFeatured(e.target.checked)} />
           Feature on home brochure
         </label>
@@ -264,32 +322,27 @@ export default function CollectionForm({
           video (YouTube/CDN), or a short promo audio clip.
         </p>
         <div className="grid gap-4 sm:grid-cols-2">
-          <div>
-            <label className={label} htmlFor="c-cover">
-              Cover {collection?.cover_image && <span className="font-normal text-emerald-600">· set ✓</span>}
-            </label>
-            <input id="c-cover" ref={coverRef} type="file" accept="image/*" className="block w-full text-sm" />
-          </div>
-          <div>
-            <label className={label} htmlFor="c-promo-img">
-              Banner image {collection?.promo_image && <span className="font-normal text-emerald-600">· set ✓</span>}
-            </label>
-            <input id="c-promo-img" ref={promoImageRef} type="file" accept="image/*" className="block w-full text-sm" />
-          </div>
-          <div className="sm:col-span-2">
+          <FileField id="c-cover" text="Cover" accept="image/*" inputRef={coverRef}
+            alreadyHas={Boolean(collection?.cover_image)} error={fieldErrors.cover_image}
+            progress={uploading ? perFile.cover_image : undefined}
+            onFile={(f) => setFilesChosen((x) => ({ ...x, cover: Boolean(f) }))} />
+          <FileField id="c-promo-img" text="Banner image" accept="image/*" inputRef={promoImageRef}
+            alreadyHas={Boolean(collection?.promo_image)} error={fieldErrors.promo_image}
+            progress={uploading ? perFile.promo_image : undefined}
+            onFile={(f) => setFilesChosen((x) => ({ ...x, banner: Boolean(f) }))} />
+          <div className="sm:col-span-2" data-field="">
             <label className={label} htmlFor="c-vid">Promo video URL (YouTube or CDN)</label>
             <input id="c-vid" className={input} value={promoVideoUrl}
               placeholder="https://youtu.be/…" onChange={(e) => setPromoVideoUrl(e.target.value)} />
             {promoVideoUrl.trim() && isYouTube(promoVideoUrl) && (
-              <p className="mt-1 text-xs text-emerald-600">✅ YouTube link recognised.</p>
+              <p className="mt-1 text-xs text-emerald-700 dark:text-emerald-400">YouTube link recognised.</p>
             )}
+            <FieldError messages={fieldErrors.promo_video_url} />
           </div>
-          <div>
-            <label className={label} htmlFor="c-audio">
-              Promo audio {collection?.promo_audio && <span className="font-normal text-emerald-600">· set ✓</span>}
-            </label>
-            <input id="c-audio" ref={promoAudioRef} type="file" accept="audio/*" className="block w-full text-sm" />
-          </div>
+          <FileField id="c-audio" text="Promo audio" accept="audio/*" inputRef={promoAudioRef}
+            alreadyHas={Boolean(collection?.promo_audio)} error={fieldErrors.promo_audio}
+            progress={uploading ? perFile.promo_audio : undefined}
+            onFile={(f) => setFilesChosen((x) => ({ ...x, audio: Boolean(f) }))} />
         </div>
       </fieldset>
 
@@ -374,11 +427,11 @@ export default function CollectionForm({
                     <span className="block truncate text-xs text-zinc-500 dark:text-zinc-400">{b.author_name}</span>
                   </span>
                   <button type="button" onClick={() => move(i, -1)} disabled={i === 0}
-                    className="px-1 text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 disabled:opacity-30" aria-label={`Move ${b.title} up`}>↑</button>
+                    className="inline-flex h-11 w-11 items-center justify-center rounded-md text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-30 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 sm:h-8 sm:w-8" aria-label={`Move ${b.title} up`}><IconUp /></button>
                   <button type="button" onClick={() => move(i, 1)} disabled={i === selected.length - 1}
-                    className="px-1 text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 disabled:opacity-30" aria-label={`Move ${b.title} down`}>↓</button>
+                    className="inline-flex h-11 w-11 items-center justify-center rounded-md text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-30 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 sm:h-8 sm:w-8" aria-label={`Move ${b.title} down`}><IconDown /></button>
                   <button type="button" onClick={() => removeAt(i)}
-                    className="px-1 text-zinc-500 dark:text-zinc-400 hover:text-red-600" aria-label={`Remove ${b.title}`}>✕</button>
+                    className="inline-flex h-11 w-11 items-center justify-center rounded-md text-zinc-500 hover:bg-red-50 hover:text-red-600 dark:text-zinc-400 dark:hover:bg-red-950/40 sm:h-8 sm:w-8" aria-label={`Remove ${b.title}`}><IconX /></button>
                 </li>
               ))}
             </ol>
@@ -410,9 +463,11 @@ export default function CollectionForm({
         )}
       </fieldset>
 
-      <button type="submit" className={btnPrimary} disabled={busy}>
-        {busy ? <Spinner /> : editing ? "Save collection" : "Create collection"}
-      </button>
+      <StickySaveBar dirty={dirty} uploading={uploading} progress={upload.pct} onCancel={upload.cancel}>
+        <button type="submit" className={btnPrimary} disabled={busy}>
+          {busy ? <><Spinner /> {uploading ? "Uploading…" : "Saving…"}</> : editing ? "Save collection" : "Create collection"}
+        </button>
+      </StickySaveBar>
     </form>
   );
 }

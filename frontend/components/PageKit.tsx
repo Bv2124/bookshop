@@ -28,7 +28,7 @@ export function DashCard({
     <section
       aria-labelledby={headingId}
       style={{ animationDelay: `${index * 60}ms` }}
-      className={`${card} anim-fade-up flex flex-col p-5 transition-shadow duration-300 hover:shadow-md ${className}`}
+      className={`${card} anim-fade-up flex flex-col p-5 ${className}`}
     >
       <header className="mb-4 flex items-baseline justify-between gap-3">
         <h2 id={headingId} className="text-sm font-semibold text-zinc-700 dark:text-zinc-300">
@@ -73,7 +73,7 @@ export function Meter({
 }
 
 /** Counts from 0 up to `target` over `ms` once mounted. Reduced-motion users get the value at once. */
-export function useCountUp(target: number, ms = 900): number {
+export function useCountUp(target: number, ms = 300): number {
   const [value, setValue] = useState(0);
   useEffect(() => {
     const instant =
@@ -132,7 +132,10 @@ export function StatCard({
       {hint && <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">{hint}</p>}
     </>
   );
-  const cls = `${card} group anim-fade-up block h-full overflow-hidden p-5 transition duration-300 hover:-translate-y-0.5 hover:shadow-md`;
+  // Only a linked tile lifts on hover; a static one must not look clickable.
+  const cls = `${card} group anim-fade-up block h-full overflow-hidden p-5 transition duration-300 ${
+    href ? "hover:-translate-y-0.5 hover:shadow-md" : ""
+  }`;
   const style = { animationDelay: `${index * 50}ms` };
   return href ? (
     <Link

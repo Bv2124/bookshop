@@ -8,7 +8,7 @@ import { ticketPrefetchProps } from "@/lib/mediaTicket";
 import { hasProgress, isInProgress, MEDIA, resumeMedium, streakLabel } from "@/lib/resume";
 import BookCover, { thumbOf } from "@/components/BookCover";
 import ProgressBar from "@/components/ProgressBar";
-import { Skeleton } from "@/components/ui";
+import { btnPrimary, Skeleton } from "@/components/ui";
 
 const RECENT = { ordering: "recent", page_size: 6 } as const;
 
@@ -62,7 +62,6 @@ export default function ContinueRow() {
         className="anim-fade-up flex flex-wrap items-center gap-4 rounded-2xl border border-zinc-200 bg-white/80 px-5 py-4 shadow-sm backdrop-blur dark:border-white/10 dark:bg-white/5"
       >
         <span className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-orange-100 text-xl dark:bg-orange-950/50" aria-hidden="true">
-          <span className="anim-ping absolute inset-0 rounded-full bg-orange-300/40" />
           <span className="relative">🔥</span>
         </span>
         <div className="min-w-0 flex-1" title={streakTitle}>
@@ -73,7 +72,7 @@ export default function ContinueRow() {
           {wishlistLink}
           <Link
             href="/library"
-            className="group inline-flex items-center gap-1 rounded-full bg-zinc-900 px-4 py-1.5 font-medium text-white transition-transform hover:scale-105 dark:bg-white dark:text-zinc-900"
+            className={`group ${btnPrimary}`}
           >
             My library
             <span aria-hidden="true" className="transition-transform duration-200 group-hover:translate-x-0.5">
@@ -126,15 +125,15 @@ export default function ContinueRow() {
                   {m && info ? (
                     <Link
                       href={`${info.href}/${book.id}`}
-                      className="mt-auto inline-flex items-center justify-center gap-1 rounded-md bg-zinc-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-zinc-700 dark:bg-white dark:text-zinc-900 dark:hover:bg-zinc-200"
+                      className={`${btnPrimary} mt-auto`}
                       {...ticketPrefetchProps(book.id, info.kind)}
                     >
                       <span aria-hidden="true">{info.icon}</span>{" "}
                       {hasProgress(m, progress) ? info.resume : info.start}
                     </Link>
                   ) : (
-                    <Link href={`/books/${book.id}`} className="mt-auto text-sm font-medium underline">
-                      Open
+                    <Link href={`/books/${book.id}`} className={`${btnPrimary} mt-auto`}>
+                      Open book
                     </Link>
                   )}
                 </div>

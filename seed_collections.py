@@ -9,7 +9,8 @@ exactly which demo books exist.
 """
 from store.models import Book, Collection, CollectionItem
 
-books = list(Book.objects.order_by("title"))
+# Published books only: hidden QA/test titles must not end up inside a bundle.
+books = list(Book.objects.filter(is_published=True).order_by("title"))
 if not books:
     print("No books in the catalogue — run seed_demo.py first.")
 else:

@@ -6,6 +6,7 @@ import { listBooks, paths } from "@/lib/api";
 import { track } from "@/lib/analytics";
 import { useAuth } from "@/lib/auth";
 import { useApiData } from "@/lib/useApiData";
+import { useHashTarget } from "@/lib/useHashTarget";
 import { priceLabel } from "@/lib/format";
 import { hasPreview } from "@/lib/previews";
 import { toast } from "@/lib/toast";
@@ -75,6 +76,9 @@ export default function BookMatchQuiz({ books, signupBase = "/register" }: { boo
     return () => window.removeEventListener(OPEN_MATCH_QUIZ, open);
   }, []);
 
+  // Arriving from the navbar link on another page (/#book-match).
+  useHashTarget(MATCH_QUIZ_ID, rootRef);
+
   useEffect(() => {
     if (moved.current) headingRef.current?.focus({ preventScroll: true });
   }, [step, answers]);
@@ -110,7 +114,7 @@ export default function BookMatchQuiz({ books, signupBase = "/register" }: { boo
         track("match_quiz_complete", { archetype: archetypeFor(done).key, hook: done.hook, sense: done.sense });
         if (!user) {
           toast("Brain Profile saved in this browser. Create a free account to keep it everywhere.", {
-            action: { label: "Save it", href: signupBase },
+            action: { label: "Create free account", href: signupBase },
           });
         }
       }
@@ -162,14 +166,14 @@ export default function BookMatchQuiz({ books, signupBase = "/register" }: { boo
       aria-labelledby="match-heading"
       className="relative scroll-mt-24 overflow-hidden rounded-3xl bg-gradient-to-br from-violet-700 via-indigo-700 to-sky-700 p-5 text-white shadow-xl sm:p-10"
     >
-      <div aria-hidden className="anim-blob pointer-events-none absolute -right-16 -top-16 h-64 w-64 rounded-full bg-fuchsia-400/20 blur-2xl" />
-      <div aria-hidden className="anim-blob pointer-events-none absolute -bottom-20 -left-10 h-56 w-56 rounded-full bg-emerald-300/20 blur-2xl [animation-delay:-6s]" />
+      <div aria-hidden className="pointer-events-none absolute -right-16 -top-16 h-64 w-64 rounded-full bg-fuchsia-400/20 blur-2xl" />
+      <div aria-hidden className="pointer-events-none absolute -bottom-20 -left-10 h-56 w-56 rounded-full bg-sky-300/20 blur-2xl" />
 
       <div className="relative">
         <span className="inline-flex items-center gap-1 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold uppercase tracking-wide">
           🧠 Book match · no sign-up
         </span>
-        <h2 id="match-heading" className="mt-3 text-3xl font-extrabold leading-tight sm:text-4xl">
+        <h2 id="match-heading" className="mt-3 text-2xl font-extrabold leading-tight sm:text-3xl">
           {answers ? "Your Brain Profile is in" : "Find your next obsession in 30 seconds"}
         </h2>
         {!answers && (
@@ -325,7 +329,7 @@ function QuestionCard({
           Step {step + 1} of {total} · <span className="text-violet-700">{s.kicker}</span>
         </span>
         {step > 0 && (
-          <button type="button" onClick={onBack} className="rounded-full px-2 py-1 hover:bg-zinc-100">
+          <button type="button" onClick={onBack} className="inline-flex min-h-11 items-center rounded-full px-3 hover:bg-zinc-100 sm:min-h-8">
             ← Back
           </button>
         )}
@@ -334,9 +338,10 @@ function QuestionCard({
         className="mt-2 grid grid-cols-4 gap-1.5"
         role="progressbar"
         aria-label="Quiz progress"
-        aria-valuemin={0}
+        aria-valuemin={1}
         aria-valuemax={total}
-        aria-valuenow={step}
+        aria-valuenow={step + 1}
+        aria-valuetext={`Step ${step + 1} of ${total}`}
       >
         {QUIZ_STEPS.map((q, i) => (
           <span
