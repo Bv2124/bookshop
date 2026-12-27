@@ -1,12 +1,13 @@
 import type { EarningEntry } from "@/lib/types";
 import { formatPriceExact } from "@/lib/format";
 import { Badge } from "@/components/ui";
+import { tbodyCls, theadCls } from "@/components/publisher/ReportTable";
 
 /** Ledger rows: sales are positive, refund reversals negative. */
 export default function EarningsTable({ rows }: { rows: EarningEntry[] }) {
   return (
     <table className="w-full text-sm">
-      <thead className="border-b border-zinc-200 bg-zinc-50 text-left text-xs uppercase tracking-wide text-zinc-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400">
+      <thead className={theadCls}>
         <tr>
           <th className="px-4 py-3 font-medium">Date</th>
           <th className="px-4 py-3 font-medium">Book</th>
@@ -16,7 +17,7 @@ export default function EarningsTable({ rows }: { rows: EarningEntry[] }) {
           <th className="px-4 py-3 font-medium">Payout</th>
         </tr>
       </thead>
-      <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
+      <tbody className={tbodyCls}>
         {rows.map((r) => (
           <tr key={r.id}>
             <td className="whitespace-nowrap px-4 py-3 text-zinc-600 dark:text-zinc-400">

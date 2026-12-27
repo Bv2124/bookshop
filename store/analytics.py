@@ -34,6 +34,33 @@ ALLOWED_EVENTS = (
     "sample_end",
     "sample_cta",
     "promo_applied",
+    # Learning flow: did people finish, and what kept them going.
+    "read_complete",
+    "listen_complete",
+    "watch_complete",
+    "format_switch",
+    "chapter_complete",
+    "checkpoint_answer",
+    "moment_saved",
+    "sleep_timer",
+    "offline_nudge",
+    "mini_player",
+    "read_along",
+    "daily_goal_met",
+    "up_next_click",
+    # First-visit "aha" flow on the home page (no account needed).
+    "match_quiz_start",
+    "match_quiz_complete",
+    "match_quiz_share",
+    "match_quiz_cta",
+    "preview_play",
+    "guest_bookmark",
+)
+# Started -> finished, per format (unique signed-in users), for the reports page.
+COMPLETION = (
+    ("read", "read_start", "read_complete"),
+    ("listen", "listen_start", "listen_complete"),
+    ("watch", "watch_start", "watch_complete"),
 )
 FUNNEL = ("view_book", "begin_checkout", "purchase")
 PREVIEW_FUNNEL = ("sample_open", "sample_end", "sample_cta", "purchase")
@@ -230,5 +257,18 @@ def funnel_report(days: int = 30) -> dict:
         "funnel": steps,
         "preview": _preview_report(with_visitor),
         "top_viewed_books": top_books,
+        "completion": [
+            {
+                "format": fmt,
+                "started": started,
+                "completed": completed,
+                "rate": _rate(completed, started),
+            }
+            for fmt, start_name, done_name in COMPLETION
+            for started, completed in [(
+                per_event[start_name]["unique_users"] if start_name in per_event else 0,
+                per_event[done_name]["unique_users"] if done_name in per_event else 0,
+            )]
+        ],
         "client_errors": per_event["client_error"]["count"] if "client_error" in per_event else 0,
     }

@@ -57,7 +57,7 @@ function OfflineLibrary({ filters }: { filters: LibraryFilters }) {
   const items = filterOfflineItems(all, filters);
   if (all.length === 0) {
     return (
-      <div className={`${card} p-10 text-center`}>
+      <div className={`${card} anim-fade-up p-10 text-center`}>
         <p className="text-zinc-700 dark:text-zinc-300">Your library needs internet the first time.</p>
         <p className={`mt-1 text-sm ${muted}`}>Reconnect to load it, then save books for offline from their page.</p>
       </div>
@@ -71,10 +71,14 @@ function OfflineLibrary({ filters }: { filters: LibraryFilters }) {
       {items.length === 0 && (
         <div className={`${card} p-8 text-center text-sm ${muted}`}>No saved books match your search.</div>
       )}
-      {items.map((item) => {
+      {items.map((item, i) => {
         const saved = records.filter((r) => r.bookId === item.book_id);
         return (
-          <div key={item.book_id} className={`${card} flex gap-4 p-4`}>
+          <div
+            key={item.book_id}
+            className={`${card} flex gap-4 p-4 ${i < 12 ? "anim-fade-up" : ""}`}
+            style={i < 12 ? { animationDelay: `${60 + i * 40}ms` } : undefined}
+          >
             <BookCover src={item.cover_thumb ?? null} title={item.title} className="h-32 w-24 shrink-0 rounded-md" />
             <div className="flex min-w-0 flex-1 flex-col">
               <p className="font-semibold text-zinc-900 dark:text-zinc-100">{item.title}</p>
@@ -125,7 +129,7 @@ function BooksTab() {
   );
 
   const controls = (
-    <div className="space-y-3">
+    <div className={`${card} anim-fade-up space-y-3 p-4`}>
       <div className="flex flex-wrap items-center gap-3">
         <SearchBar
           key={searchKey}
@@ -180,7 +184,7 @@ function BooksTab() {
   if (entries.length === 0)
     return withControls(
       filtered ? (
-        <div className={`${card} p-10 text-center`}>
+        <div className={`${card} anim-fade-up p-10 text-center`}>
           <p className="text-zinc-700 dark:text-zinc-300">
             No books match{filters.q ? <> “{filters.q}”</> : null}
             {filters.kind ? ` in ${filters.kind === "pdf" ? "PDF" : filters.kind}` : ""}.
@@ -197,7 +201,7 @@ function BooksTab() {
           </button>
         </div>
       ) : (
-        <div className={`${card} p-10 text-center`}>
+        <div className={`${card} anim-fade-up p-10 text-center`}>
           <p className="text-zinc-500 dark:text-zinc-400">You don&apos;t own any books yet.</p>
           <Link href="/books" className={`${btnPrimary} mt-4`}>Browse the store</Link>
         </div>
@@ -214,7 +218,11 @@ function BooksTab() {
         // The medium with progress gets the primary button; otherwise the first one.
         const primary = media.find((m) => hasProgress(m, progress)) ?? media[0] ?? null;
         return (
-          <div key={book.id} className={`${card} flex gap-4 p-4`}>
+          <div
+            key={book.id}
+            className={`${card} flex gap-4 p-4 transition-shadow duration-300 hover:shadow-md ${i < 12 ? "anim-fade-up" : ""}`}
+            style={i < 12 ? { animationDelay: `${60 + i * 40}ms` } : undefined}
+          >
             <Link href={`/books/${book.id}`} className="shrink-0">
               <BookCover
                 src={thumbOf(book)}
@@ -290,7 +298,7 @@ function CollectionsTab() {
     );
   if (collections.length === 0)
     return (
-      <div className={`${card} p-10 text-center`}>
+      <div className={`${card} anim-fade-up p-10 text-center`}>
         <p className="text-zinc-500 dark:text-zinc-400">You haven&apos;t bought any collections yet.</p>
         <Link href="/collections" className={`${btnPrimary} mt-4`}>Browse collections</Link>
       </div>
@@ -298,8 +306,14 @@ function CollectionsTab() {
 
   return (
     <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-      {collections.map((c) => (
-        <CollectionCard key={c.id} collection={c} />
+      {collections.map((c, i) => (
+        <div
+          key={c.id}
+          className={i < 12 ? "anim-fade-up" : undefined}
+          style={i < 12 ? { animationDelay: `${i * 40}ms` } : undefined}
+        >
+          <CollectionCard collection={c} />
+        </div>
       ))}
     </div>
   );
@@ -316,7 +330,7 @@ function LibraryTabs() {
       <div
         role="tablist"
         aria-label="Library sections"
-        className="inline-flex rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 p-1"
+        className="anim-fade-up inline-flex rounded-lg border border-zinc-200 bg-white p-1 shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
       >
         {tabs.map((t) => (
           <button
@@ -335,14 +349,14 @@ function LibraryTabs() {
               }
             }}
             className={`rounded-md px-4 py-1.5 text-sm font-medium transition-colors ${
-              tab === t.key ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-sm" : "text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
+              tab === t.key ? "bg-zinc-100 text-zinc-900 shadow-sm dark:bg-zinc-800 dark:text-zinc-100" : "text-zinc-500 hover:bg-zinc-50 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/60 dark:hover:text-zinc-100"
             }`}
           >
             {t.label}
           </button>
         ))}
       </div>
-      <div className="mt-5" role="tabpanel" id="library-panel" aria-labelledby={`library-tab-${tab}`}>
+      <div className="mt-4" role="tabpanel" id="library-panel" aria-labelledby={`library-tab-${tab}`}>
         {tab === "books" ? <BooksTab /> : <CollectionsTab />}
       </div>
     </>
@@ -353,7 +367,7 @@ export default function LibraryPage() {
   return (
     <ProtectedRoute>
       <Container className="space-y-5">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div className="anim-fade-up flex flex-wrap items-baseline justify-between gap-2">
           <h1 className="text-2xl font-bold text-zinc-900 dark:text-zinc-100">My Library</h1>
           <Link href="/offline" className="text-sm text-zinc-500 underline underline-offset-2 dark:text-zinc-400">
             Offline library

@@ -97,7 +97,7 @@ export default function Navbar() {
       title: "Explore",
       links: [
         { href: "/#formats", label: "Read · Listen · Watch", icon: "🎧" },
-        { href: "/#study-corner", label: "Study quiz", icon: "🎓" },
+        { href: "/#book-match", label: "Book match quiz", icon: "🎯" },
       ],
     },
     ...(accountLinks.length
@@ -122,7 +122,7 @@ export default function Navbar() {
       })),
     },
   ];
-  // Anchor links ("/#study-corner") point at a spot on a page, never "the current page".
+  // Anchor links ("/#book-match") point at a spot on a page, never "the current page".
   const drawerActive = (href: string) =>
     href.includes("#") ? false : href === "/" ? pathname === "/" : isActive(href);
 

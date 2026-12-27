@@ -6,6 +6,7 @@ import { getMyBook, isNotFound } from "@/lib/api";
 import { friendlyError } from "@/lib/errors";
 import type { PublisherBook } from "@/lib/types";
 import PublisherBookForm from "@/components/publisher/PublisherBookForm";
+import { PageHeader } from "@/components/PageKit";
 import { Alert, card, PageLoader } from "@/components/ui";
 
 export default function EditPublisherBookPage({ params }: { params: Promise<{ id: string }> }) {
@@ -26,9 +27,12 @@ export default function EditPublisherBookPage({ params }: { params: Promise<{ id
   if (!book) return <PageLoader />;
 
   return (
-    <div className="max-w-3xl">
-      <h1 className="mb-5 text-2xl font-bold text-zinc-900 dark:text-zinc-100">Edit “{book.title}”</h1>
-      <div className={`${card} p-6`}>
+    <div className="max-w-3xl space-y-4">
+      <PageHeader className="!mb-2" title={<>Edit “{book.title}”</>} />
+      <div
+        style={{ animationDelay: "60ms" }}
+        className={`${card} anim-fade-up p-6 transition-shadow duration-300 hover:shadow-md`}
+      >
         <PublisherBookForm
           book={book}
           onDone={(saved, submitted) =>

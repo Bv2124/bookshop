@@ -116,6 +116,9 @@ from .throttles import (
 )
 from .youtube import download_bytes, fetch_oembed
 
+# Browsers only load subtitles served as text/vtt; Windows' registry often lacks it.
+mimetypes.add_type("text/vtt", ".vtt")
+
 User = get_user_model()
 logger = logging.getLogger("store.payments")
 # Auth events (failed logins, lockouts, OTP issue/verify) so ops can spot an
@@ -530,10 +533,16 @@ def me(request):
     if request.method == "PATCH":
         body = AccountUpdateSerializer(data=request.data)
         body.is_valid(raise_exception=True)
-        if "marketing_opt_in" in body.validated_data:
+        changes = {
+            k: body.validated_data[k]
+            for k in ("marketing_opt_in", "daily_goal_minutes")
+            if k in body.validated_data
+        }
+        if changes:
             profile = profile_for(request.user)
-            profile.marketing_opt_in = body.validated_data["marketing_opt_in"]
-            profile.save(update_fields=["marketing_opt_in"])
+            for k, v in changes.items():
+                setattr(profile, k, v)
+            profile.save(update_fields=list(changes))
         request.user = User.objects.select_related("profile").get(pk=request.user.pk)
     return Response(UserSerializer(request.user).data)
 
@@ -820,7 +829,7 @@ class BookViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
             # queries: the quiz (and just enough of it to know it is playable)
             # and the outside links.
             qs = qs.select_related("quiz").prefetch_related(
-                "links", "quiz__questions__choices"
+                "links", "quiz__questions__choices", "chapters"
             )
         return qs
 
@@ -974,9 +983,18 @@ class BookViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
         if request.method == "PUT":
             serializer = ReadingProgressSerializer(obj, data=request.data, partial=True)
             serializer.is_valid(raise_exception=True)
-            serializer.save()
-            # One cheap upsert per save: feeds the reading streak.
-            activity.record(request.user)
+            seconds = serializer.validated_data.pop("active_seconds", 0)
+            # Which format this save came from, for "continue" buttons and emails.
+            data = serializer.validated_data
+            medium = (
+                "listen" if "audio_position" in data
+                else "watch" if "video_position" in data
+                else "read" if "last_page" in data
+                else None
+            )
+            serializer.save(**({"last_medium": medium} if medium else {}))
+            # One cheap upsert per save: feeds the reading streak and daily goal.
+            activity.record(request.user, seconds=seconds)
             return Response(serializer.data)
         return Response(ReadingProgressSerializer(obj).data)
 
@@ -1024,6 +1042,35 @@ class BookViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
             return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         return Response(result)
 
+    @action(
+        detail=True,
+        methods=["get", "post"],
+        permission_classes=[permissions.IsAuthenticated],
+    )
+    def checkpoint(self, request, pk=None):
+        """End-of-chapter practice. GET ``?chapter=<id>`` -> that chapter's
+        questions (no answers); POST ``{question, choice}`` -> right/wrong with
+        the explanation. Never recorded as a quiz attempt."""
+        found, error = self._quiz_for_reader(request, pk)
+        if error:
+            return error
+        quiz, _ = found
+        if request.method == "POST":
+            try:
+                result = quizzes.check_answer(
+                    quiz, request.data.get("question"), request.data.get("choice")
+                )
+            except quizzes.QuizInputError as exc:
+                return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(result)
+        chapter_id = int_param(request, "chapter")
+        if chapter_id is None:
+            return Response(
+                {"detail": "Say which chapter: ?chapter=<id>."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response(quizzes.checkpoint_payload(quizzes.checkpoint_questions(quiz, chapter_id)))
+
     # -- Protected file streaming -----------------------------------------
 
     @action(
@@ -1055,6 +1102,15 @@ class BookViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
 
     @action(
         detail=True,
+        methods=["get"],
+        permission_classes=[permissions.AllowAny],
+        throttle_classes=[MediaStreamThrottle],
+    )
+    def captions(self, request, pk=None):
+        return self._stream(request, pk, "captions")
+
+    @action(
+        detail=True,
         methods=["post"],
         url_path="media-ticket",
         permission_classes=[permissions.IsAuthenticated],
@@ -1069,9 +1125,9 @@ class BookViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
         """
         book = get_object_or_404(self.get_queryset(), pk=pk)
         kind = request.data.get("kind") or request.query_params.get("kind") or "pdf"
-        if kind not in ("pdf", "audio", "video"):
+        if kind not in ("pdf", "audio", "video", "captions"):
             return Response(
-                {"detail": "kind must be 'pdf', 'audio' or 'video'."},
+                {"detail": "kind must be 'pdf', 'audio', 'video' or 'captions'."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         if not user_owns_book(request.user, book):
@@ -1129,6 +1185,7 @@ class BookViewSet(_ProtectedDestroyMixin, viewsets.ModelViewSet):
             "pdf": book.pdf_file,
             "audio": book.audio_file,
             "video": book.video_file,
+            "captions": book.video_captions,
         }[kind]
         if not field:
             raise Http404(f"No {kind} available for this book.")

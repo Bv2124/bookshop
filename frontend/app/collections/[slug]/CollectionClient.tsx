@@ -11,7 +11,7 @@ import Container from "@/components/Container";
 import BookCover, { thumbOf } from "@/components/BookCover";
 import RatingStars from "@/components/RatingStars";
 import type { Collection } from "@/lib/types";
-import { Badge, btnPrimary, btnSecondary, LoadError, Skeleton } from "@/components/ui";
+import { Badge, btnPrimary, btnSecondary, card, LoadError, Skeleton } from "@/components/ui";
 import { BookGridSkeleton } from "@/components/Skeletons";
 
 /* eslint-disable @next/next/no-img-element */
@@ -72,7 +72,7 @@ export default function CollectionClient({
     return (
       <Container className="space-y-6">
         <Skeleton className="h-4 w-32" />
-        <div className="grid gap-6 rounded-2xl border border-zinc-200 p-6 dark:border-zinc-800 sm:grid-cols-[200px_1fr]">
+        <div className={`${card} grid gap-6 p-6 sm:grid-cols-[200px_1fr]`}>
           <Skeleton className="aspect-[3/4] w-full rounded-xl" />
           <div className="space-y-3">
             <Skeleton className="h-5 w-24" />
@@ -92,13 +92,13 @@ export default function CollectionClient({
   const alreadyOwned = canBuyBundle ? books.filter((b) => b.is_owned).length : 0;
 
   return (
-    <Container>
-      <Link href="/collections" className="text-sm text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100">
+    <Container className="space-y-6">
+      <Link href="/collections" className="anim-fade-up inline-block text-sm text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100">
         ← All collections
       </Link>
 
       {/* Header */}
-      <header className="mt-3 overflow-hidden rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900">
+      <header className={`${card} anim-fade-up overflow-hidden`} style={{ animationDelay: "60ms" }}>
         <div className="grid gap-6 p-6 sm:grid-cols-[200px_1fr]">
           <div className="overflow-hidden rounded-xl shadow-md ring-1 ring-black/5 dark:ring-white/10">
             {collection.cover_image ? (
@@ -172,15 +172,25 @@ export default function CollectionClient({
         </div>
       </header>
 
-      {/* Books */}
-      <h2 className="mb-4 mt-8 text-lg font-semibold text-zinc-900 dark:text-zinc-100">In this collection</h2>
+      {/* Books: a card of its own, so the heading belongs to the grid it labels */}
+      <section
+        aria-labelledby="collection-books-heading"
+        style={{ animationDelay: "120ms" }}
+        className={`${card} anim-fade-up p-5 sm:p-6`}
+      >
+      <h2 id="collection-books-heading" className="mb-4 text-lg font-semibold text-zinc-900 dark:text-zinc-100">In this collection</h2>
       {books.length === 0 ? (
         <p className="text-sm text-zinc-500 dark:text-zinc-400">No books in this collection yet.</p>
       ) : (
         <div className="grid grid-cols-2 gap-5 sm:grid-cols-3 lg:grid-cols-4">
           {books.map((book, i) => (
-            <Link key={book.id} href={`/books/${book.id}`} className="group">
-              <div className="relative overflow-hidden rounded-xl shadow-sm ring-1 ring-zinc-200 transition-transform dark:ring-zinc-800 group-hover:-translate-y-1 group-hover:shadow-lg">
+            <Link
+              key={book.id}
+              href={`/books/${book.id}`}
+              className={`group ${i < 12 ? "anim-fade-up" : ""}`}
+              style={i < 12 ? { animationDelay: `${180 + i * 40}ms` } : undefined}
+            >
+              <div className="relative overflow-hidden rounded-lg shadow-sm ring-1 ring-zinc-200 transition duration-300 dark:ring-zinc-800 group-hover:-translate-y-0.5 group-hover:shadow-md">
                 <span className="absolute left-2 top-2 z-10 flex h-6 w-6 items-center justify-center rounded-full bg-zinc-900/80 text-xs font-semibold text-white">
                   {i + 1}
                 </span>
@@ -208,6 +218,7 @@ export default function CollectionClient({
           ))}
         </div>
       )}
+      </section>
     </Container>
   );
 }

@@ -12,6 +12,7 @@ import type { Payment } from "@/lib/types";
 import { formatPrice } from "@/lib/format";
 import ProtectedRoute from "@/components/ProtectedRoute";
 import Container from "@/components/Container";
+import { PageHeader } from "@/components/PageKit";
 import Pagination from "@/components/Pagination";
 import { RowsSkeleton } from "@/components/Skeletons";
 import { Badge, btnPrimary, card, LoadError, muted } from "@/components/ui";
@@ -64,7 +65,7 @@ function OrderList() {
     );
   if (payments.length === 0)
     return (
-      <div className={`${card} p-10 text-center`}>
+      <div className={`${card} anim-fade-up p-10 text-center`}>
         <p className={muted}>You haven&apos;t placed any orders yet.</p>
         <Link href="/books" className={`${btnPrimary} mt-4`}>
           Browse the store
@@ -75,7 +76,7 @@ function OrderList() {
   return (
     <>
     <ul className={`space-y-3 transition-opacity ${stale ? "opacity-60" : ""}`} aria-busy={stale}>
-      {payments.map((p) => {
+      {payments.map((p, i) => {
         const isTest = p.gateway === "dev";
         const stale =
           p.status === "created" && now - Date.parse(p.created_at) > STALE_AFTER_MS;
@@ -87,7 +88,11 @@ function OrderList() {
             : base;
         const resume = p.status === "created" || p.status === "failed" ? resumeHref(p) : null;
         return (
-          <li key={p.id} className={`${card} flex flex-col gap-2 p-4 sm:flex-row sm:items-center`}>
+          <li
+            key={p.id}
+            className={`${card} flex flex-col gap-2 p-4 transition-shadow duration-300 hover:shadow-md sm:flex-row sm:items-center ${i < 12 ? "anim-fade-up" : ""}`}
+            style={i < 12 ? { animationDelay: `${60 + i * 40}ms` } : undefined}
+          >
             <div className="min-w-0 flex-1">
               <p className="font-medium text-zinc-900 dark:text-zinc-100">{p.description}</p>
               <p className={`text-sm ${muted}`}>
@@ -139,13 +144,15 @@ export default function OrdersPage() {
   return (
     <ProtectedRoute>
       <Container>
-        <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
-          Orders
-        </h1>
-        <p className={`mb-6 mt-1 text-sm ${muted}`}>
-          Your purchases and payment attempts. Quote the order id if you{" "}
-          <Link href="/contact" className="underline underline-offset-2">contact support</Link>.
-        </p>
+        <PageHeader
+          title="Orders"
+          subtitle={
+            <>
+              Your purchases and payment attempts. Quote the order id if you{" "}
+              <Link href="/contact" className="underline underline-offset-2">contact support</Link>.
+            </>
+          }
+        />
         <OrderList />
       </Container>
     </ProtectedRoute>

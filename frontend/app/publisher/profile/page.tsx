@@ -7,6 +7,8 @@ import { friendlyError, serverMessage } from "@/lib/errors";
 import { formatPriceExact } from "@/lib/format";
 import type { Payout, PublisherProfile } from "@/lib/types";
 import { PublisherStatusBadge } from "@/components/publisher/StatusBadge";
+import { tbodyCls, theadCls } from "@/components/publisher/ReportTable";
+import { DashCard, PageHeader } from "@/components/PageKit";
 import { Alert, btnPrimary, card, input, label, muted, PageLoader, Spinner } from "@/components/ui";
 
 export default function PublisherProfilePage() {
@@ -77,20 +79,27 @@ export default function PublisherProfilePage() {
   if (!profile) return <PageLoader />;
 
   return (
-    <div className="max-w-3xl space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="flex items-center gap-2 text-2xl font-bold text-zinc-900 dark:text-zinc-100">
+    <div className="max-w-3xl space-y-4">
+      <PageHeader
+        className="!mb-2"
+        title={
+          <span className="flex items-center gap-2">
             Publisher profile <PublisherStatusBadge status={profile.status} />
-          </h1>
-          <p className={`text-sm ${muted}`}>
+          </span>
+        }
+        subtitle={
+          <>
             Commission rate: {Number(profile.commission_percent)}% ·{" "}
             <Link href={`/publishers/${profile.slug}`} className="underline">View public page</Link>
-          </p>
-        </div>
-      </div>
+          </>
+        }
+      />
 
-      <form onSubmit={onSubmit} className={`${card} space-y-4 p-6`}>
+      <form
+        onSubmit={onSubmit}
+        style={{ animationDelay: "60ms" }}
+        className={`${card} anim-fade-up space-y-4 p-6 transition-shadow duration-300 hover:shadow-md`}
+      >
         {error && <Alert>{error}</Alert>}
         {notice && <p role="status" className="text-sm font-medium text-green-700 dark:text-green-400">{notice}</p>}
 
@@ -149,33 +158,34 @@ export default function PublisherProfilePage() {
         </button>
       </form>
 
-      <section className={`${card} overflow-x-auto`} aria-labelledby="pf-payouts">
-        <h2 id="pf-payouts" className="px-5 pt-5 text-sm font-semibold text-zinc-900 dark:text-zinc-100">Payout history</h2>
+      <DashCard title="Payout history" index={2} id="pf-payouts">
         {payouts.length === 0 ? (
           <p className={`py-10 text-center text-sm ${muted}`}>No payouts yet.</p>
         ) : (
-          <table className="mt-3 w-full text-sm">
-            <thead className="border-b border-zinc-200 bg-zinc-50 text-left text-xs uppercase tracking-wide text-zinc-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400">
-              <tr>
-                <th className="px-4 py-3 font-medium">Date</th>
-                <th className="px-4 py-3 text-right font-medium">Amount</th>
-                <th className="px-4 py-3 font-medium">Reference</th>
-                <th className="px-4 py-3 font-medium">Note</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
-              {payouts.map((p) => (
-                <tr key={p.id}>
-                  <td className="whitespace-nowrap px-4 py-3 text-zinc-600 dark:text-zinc-400">{new Date(p.created_at).toLocaleDateString()}</td>
-                  <td className="px-4 py-3 text-right font-medium tabular-nums">{formatPriceExact(p.amount)}</td>
-                  <td className="px-4 py-3">{p.reference}</td>
-                  <td className={`px-4 py-3 ${muted}`}>{p.note || "—"}</td>
+          <div className="-mx-5 -mb-5 overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className={theadCls}>
+                <tr>
+                  <th className="px-4 py-3 font-medium">Date</th>
+                  <th className="px-4 py-3 text-right font-medium">Amount</th>
+                  <th className="px-4 py-3 font-medium">Reference</th>
+                  <th className="px-4 py-3 font-medium">Note</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className={tbodyCls}>
+                {payouts.map((p) => (
+                  <tr key={p.id}>
+                    <td className="whitespace-nowrap px-4 py-3 text-zinc-600 dark:text-zinc-400">{new Date(p.created_at).toLocaleDateString()}</td>
+                    <td className="px-4 py-3 text-right font-medium tabular-nums">{formatPriceExact(p.amount)}</td>
+                    <td className="px-4 py-3">{p.reference}</td>
+                    <td className={`px-4 py-3 ${muted}`}>{p.note || "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
-      </section>
+      </DashCard>
     </div>
   );
 }

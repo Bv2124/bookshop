@@ -1,8 +1,13 @@
 import { formatPriceExact } from "@/lib/format";
 
 export const thCls = "px-4 py-3 font-medium";
+/** Header row for tables that sit flush inside a card: no tinted band, just a hairline,
+ *  so the table reads as part of the card rather than a separate block. */
 export const theadCls =
-  "border-b border-zinc-200 bg-zinc-50 text-left text-xs uppercase tracking-wide text-zinc-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400";
+  "border-y border-zinc-100 text-left text-xs uppercase tracking-wide text-zinc-500 dark:border-zinc-800 dark:text-zinc-400";
+/** Body rows: hairline dividers and a soft hover so the eye can follow a row. */
+export const tbodyCls =
+  "divide-y divide-zinc-100 dark:divide-zinc-800 [&>tr]:transition-colors [&>tr:hover]:bg-zinc-50/70 dark:[&>tr:hover]:bg-zinc-800/40";
 
 interface Row {
   key: string | number;
@@ -26,7 +31,7 @@ export default function ReportTable({ nameHeader, rows }: { nameHeader: string; 
           <th className={`${thCls} text-right`}>Your share</th>
         </tr>
       </thead>
-      <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
+      <tbody className={tbodyCls}>
         {rows.map((r) => (
           <tr key={r.key}>
             <td className="px-4 py-3 text-zinc-900 dark:text-zinc-100">{r.name}</td>

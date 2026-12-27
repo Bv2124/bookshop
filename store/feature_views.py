@@ -23,7 +23,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
-from . import activity, analytics, emails, google_auth, payments, promos, samples
+from . import activity, analytics, emails, google_auth, payments, previews, promos, samples
 from .access import user_can_read
 from .bookstats import book_extras, ratings_and_counts
 from .certificates import award_certificate  # noqa: F401 - re-exported
@@ -168,6 +168,65 @@ class BookSampleView(APIView):
         return resp
 
 
+# ---- Free audio / video preview -------------------------------------------
+
+_PREVIEW_RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
+
+
+def _bytes_response(request, data: bytes, content_type: str) -> HttpResponse:
+    """Serve in-memory ``data`` with single-range support. Safari refuses to play
+    media from a server that can't answer ``Range: bytes=0-1`` with a 206."""
+    size = len(data)
+    match = _PREVIEW_RANGE.match(request.headers.get("Range", "").strip())
+    start, end = 0, size - 1
+    partial = False
+    if match and (match.group(1) or match.group(2)):
+        first, last = match.groups()
+        if first:
+            start = int(first)
+            end = min(int(last), size - 1) if last else size - 1
+        else:
+            start = max(0, size - int(last))
+        if start >= size or start > end:
+            resp = HttpResponse(status=status.HTTP_416_REQUESTED_RANGE_NOT_SATISFIABLE)
+            resp["Content-Range"] = f"bytes */{size}"
+            return resp
+        partial = True
+    body = data[start : end + 1]
+    resp = HttpResponse(
+        body,
+        content_type=content_type,
+        status=status.HTTP_206_PARTIAL_CONTENT if partial else status.HTTP_200_OK,
+    )
+    if partial:
+        resp["Content-Range"] = f"bytes {start}-{end}/{size}"
+    resp["Accept-Ranges"] = "bytes"
+    resp["Content-Length"] = str(len(body))
+    resp["X-Content-Type-Options"] = "nosniff"
+    resp["Cache-Control"] = "public, max-age=3600"
+    return resp
+
+
+class BookPreviewView(APIView):
+    """GET /api/books/{id}/preview/{audio|video}/ - a ~30-second clip, for anyone.
+
+    Only a prefix of the file is ever sent (see previews.py)."""
+
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "preview"
+
+    def get(self, request, pk, kind):
+        if kind not in previews.KINDS:
+            raise NotFound("No such preview.")
+        book = get_object_or_404(Book.objects.all(), pk=pk, is_published=True)
+        built = previews.build_preview(book, kind)
+        if built is None:
+            raise NotFound(f"This book has no free {kind} preview.")
+        data, content_type = built
+        return _bytes_response(request, data, content_type)
+
+
 # ---- Promo codes ----------------------------------------------------------
 
 class PromoValidateSerializer(serializers.Serializer):
@@ -284,7 +343,11 @@ class PublicCertificateView(APIView):
 @api_view(["GET"])
 @permission_classes([permissions.IsAuthenticated])
 def my_streak(request):
-    return Response(activity.streak_stats(request.user))
+    from .models import profile_for
+
+    stats = activity.streak_stats(request.user)
+    stats["daily_goal_minutes"] = profile_for(request.user).daily_goal_minutes
+    return Response(stats)
 
 
 # ---- Analytics events -----------------------------------------------------

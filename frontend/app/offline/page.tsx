@@ -8,8 +8,10 @@ import { useOfflineState } from "@/lib/useOffline";
 import { getSessionUserId } from "@/lib/session";
 import ProtectedRoute from "@/components/ProtectedRoute";
 import Container from "@/components/Container";
+import { PageHeader } from "@/components/PageKit";
+import { GlowPage, surface } from "@/components/PageShell";
 import ProgressBar from "@/components/ProgressBar";
-import { Alert, Badge, btnDanger, btnSecondary, card, muted } from "@/components/ui";
+import { Alert, Badge, btnDanger, btnSecondary, muted } from "@/components/ui";
 
 const KIND_LABEL = { pdf: "📖 PDF", audio: "🎧 Audiobook", video: "🎬 Video" } as const;
 const READER = { pdf: "read", audio: "listen", video: "watch" } as const;
@@ -42,16 +44,18 @@ function Downloads() {
 
   if (!supported) {
     return (
-      <Alert kind="info">
-        This browser can&apos;t save books for offline use. Try a recent version of Chrome, Edge, Firefox
-        or Safari.
-      </Alert>
+      <div className="anim-fade-up">
+        <Alert kind="info">
+          This browser can&apos;t save books for offline use. Try a recent version of Chrome, Edge, Firefox
+          or Safari.
+        </Alert>
+      </div>
     );
   }
 
   return (
-    <div className="space-y-6">
-      <section className={`${card} space-y-3 p-5`} aria-labelledby="storage-heading">
+    <div className="space-y-5">
+      <section className={`${surface} anim-fade-up space-y-3 p-5`} aria-labelledby="storage-heading">
         <h2 id="storage-heading" className="font-semibold text-zinc-900 dark:text-zinc-100">
           Storage
         </h2>
@@ -71,13 +75,21 @@ function Downloads() {
       </section>
 
       {running.length > 0 && (
-        <Alert kind="info">
-          Downloading {running.length} file{running.length === 1 ? "" : "s"}…
-        </Alert>
+        <div className="anim-fade-up">
+          <Alert kind="info">
+            Downloading {running.length} file{running.length === 1 ? "" : "s"}…
+          </Alert>
+        </div>
       )}
 
       {sorted.length === 0 ? (
-        <div className={`${card} p-10 text-center`}>
+        <div className={`${surface} anim-fade-up p-10 text-center`} style={{ animationDelay: "60ms" }}>
+          <div
+            aria-hidden="true"
+            className="anim-pop mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-violet-100 text-xl dark:bg-violet-500/15"
+          >
+            ☁️
+          </div>
           <p className="text-zinc-700 dark:text-zinc-300">Nothing is saved for offline yet.</p>
           <p className={`mt-1 text-sm ${muted}`}>
             Open a book you own and choose &ldquo;Download for offline&rdquo;.
@@ -87,8 +99,12 @@ function Downloads() {
           </Link>
         </div>
       ) : (
-        <section aria-labelledby="downloads-heading" className="space-y-3">
-          <div className="flex items-center justify-between gap-3">
+        <section
+          aria-labelledby="downloads-heading"
+          className={`${surface} anim-fade-up overflow-hidden`}
+          style={{ animationDelay: "60ms" }}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 px-5 pb-3 pt-5">
             <h2 id="downloads-heading" className="font-semibold text-zinc-900 dark:text-zinc-100">
               Saved on this device
             </h2>
@@ -108,9 +124,12 @@ function Downloads() {
               </button>
             )}
           </div>
-          <ul className="space-y-2">
+          <ul className="divide-y divide-zinc-200/80 border-t border-zinc-200/80 dark:divide-white/10 dark:border-white/10">
             {sorted.map((r) => (
-              <li key={`${r.bookId}:${r.kind}`} className={`${card} flex flex-wrap items-center gap-3 p-3`}>
+              <li
+                key={`${r.bookId}:${r.kind}`}
+                className="flex flex-wrap items-center gap-3 px-5 py-3 transition-colors hover:bg-zinc-50/70 dark:hover:bg-white/[0.03]"
+              >
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">
                     {r.title ?? `Book ${r.bookId}`}
@@ -137,7 +156,11 @@ function Downloads() {
         </section>
       )}
 
-      <section className={`${card} space-y-2 p-5 text-sm`} aria-labelledby="notes-heading">
+      <section
+        className={`${surface} anim-fade-up space-y-2 p-5 text-sm`}
+        style={{ animationDelay: "120ms" }}
+        aria-labelledby="notes-heading"
+      >
         <h2 id="notes-heading" className="font-semibold text-zinc-900 dark:text-zinc-100">
           Good to know
         </h2>
@@ -164,13 +187,12 @@ function Downloads() {
 export default function OfflinePage() {
   return (
     <ProtectedRoute>
-      <Container className="space-y-5">
-        <div>
-          <h1 className="text-2xl font-bold text-zinc-900 dark:text-zinc-100">Offline library</h1>
-          <p className={`mt-1 text-sm ${muted}`}>Books saved on this device, available without internet.</p>
-        </div>
-        <Downloads />
-      </Container>
+      <GlowPage>
+        <Container>
+          <PageHeader title="Offline library" subtitle="Books saved on this device, available without internet." />
+          <Downloads />
+        </Container>
+      </GlowPage>
     </ProtectedRoute>
   );
 }

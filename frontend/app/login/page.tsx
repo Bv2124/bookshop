@@ -6,9 +6,9 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/lib/auth";
 import { ApiError } from "@/lib/api";
 import { safeNext } from "@/lib/navigation";
-import Container from "@/components/Container";
 import GoogleSignIn from "@/components/GoogleSignIn";
-import { Alert, btnPrimary, card, input, label, muted, Spinner } from "@/components/ui";
+import { AuthCard, proseLink } from "@/components/PageShell";
+import { Alert, btnPrimary, input, label, muted, Spinner } from "@/components/ui";
 import PasswordInput from "@/components/PasswordInput";
 
 type Field = "username" | "password";
@@ -88,21 +88,26 @@ function LoginForm() {
     next === "/library" ? "/register" : `/register?next=${encodeURIComponent(next)}`;
 
   return (
-    <Container>
-      <div className="mx-auto max-w-sm">
-        <Link href="/" className="mb-6 flex flex-col items-center gap-3" aria-label="Vaasi home">
-          <img src="/icon_transparent.webp" alt="Vaasi" width={435} height={200} className="h-12 w-auto" />
-          <span className="font-serif text-xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">
-            vaasi
-          </span>
-        </Link>
-        <h1 className="mb-6 text-center text-2xl font-bold text-zinc-900 dark:text-zinc-100">Log in</h1>
-      <form onSubmit={onSubmit} className={`${card} space-y-4 p-6`}>
+    <AuthCard
+      brand
+      title="Log in"
+      footer={
+        <>
+          No account?{" "}
+          <Link href={registerHref} className={proseLink}>
+            Sign up
+          </Link>
+        </>
+      }
+    >
+      <form onSubmit={onSubmit} className="space-y-4">
         {expired && !error && (
-          <Alert kind="info">Your session expired — please log in again.</Alert>
+          <div className="anim-fade-up">
+            <Alert kind="info">Your session expired — please log in again.</Alert>
+          </div>
         )}
         {error && (
-          <div role="alert">
+          <div role="alert" className="anim-fade-up">
             <Alert>{error}</Alert>
           </div>
         )}
@@ -151,19 +156,15 @@ function LoginForm() {
           {busy ? <Spinner /> : "Log in"}
         </button>
         <p className={`text-center text-xs ${muted}`}>
-          <Link href="/forgot-password" className="font-medium underline">
+          <Link
+            href="/forgot-password"
+            className="font-medium underline underline-offset-2 transition-colors hover:text-zinc-900 dark:hover:text-zinc-100"
+          >
             Forgot your password?
           </Link>
         </p>
       </form>
-      <p className="mt-4 text-center text-sm text-zinc-500 dark:text-zinc-400">
-        No account?{" "}
-        <Link href={registerHref} className="font-medium text-zinc-900 underline dark:text-zinc-100">
-          Sign up
-        </Link>
-        </p>
-      </div>
-    </Container>
+    </AuthCard>
   );
 }
 

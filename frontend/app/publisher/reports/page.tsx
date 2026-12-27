@@ -5,7 +5,8 @@ import { downloadCsv, getMySalesReport } from "@/lib/api";
 import { friendlyError } from "@/lib/errors";
 import type { SalesReport } from "@/lib/types";
 import ReportTable from "@/components/publisher/ReportTable";
-import { Alert, btnSecondary, card, muted, PageLoader, Spinner } from "@/components/ui";
+import { DashCard, PageHeader } from "@/components/PageKit";
+import { Alert, btnSecondary, muted, PageLoader, Spinner } from "@/components/ui";
 
 export default function PublisherReportsPage() {
   const [report, setReport] = useState<SalesReport | null>(null);
@@ -31,49 +32,48 @@ export default function PublisherReportsPage() {
   }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-zinc-900 dark:text-zinc-100">Sales reports</h1>
-          <p className={`text-sm ${muted}`}>Refunds are already netted out of these figures.</p>
-        </div>
-        <button className={btnSecondary} onClick={exportCsv} disabled={exporting || !report}>
-          {exporting ? <Spinner /> : "⬇ Export CSV"}
-        </button>
-      </div>
+    <div className="space-y-4">
+      <PageHeader
+        className="!mb-2"
+        title="Sales reports"
+        subtitle="Refunds are already netted out of these figures."
+        actions={
+          <button className={btnSecondary} onClick={exportCsv} disabled={exporting || !report}>
+            {exporting ? <Spinner /> : "⬇ Export CSV"}
+          </button>
+        }
+      />
 
       {error && <Alert>{error}</Alert>}
       {!report && !error && <PageLoader />}
 
       {report && (
         <>
-          <section className={`${card} overflow-x-auto`} aria-labelledby="monthly-heading">
-            <h2 id="monthly-heading" className="px-5 pt-5 text-sm font-semibold text-zinc-900 dark:text-zinc-100">By month</h2>
+          <DashCard title="By month" index={1} id="monthly">
             {report.monthly.length === 0 ? (
               <p className={`py-10 text-center text-sm ${muted}`}>No sales yet.</p>
             ) : (
-              <div className="mt-3">
+              <div className="-mx-5 -mb-5 overflow-x-auto">
                 <ReportTable
                   nameHeader="Month"
                   rows={report.monthly.map((m) => ({ key: m.month, name: m.month, ...m }))}
                 />
               </div>
             )}
-          </section>
+          </DashCard>
 
-          <section className={`${card} overflow-x-auto`} aria-labelledby="bybook-heading">
-            <h2 id="bybook-heading" className="px-5 pt-5 text-sm font-semibold text-zinc-900 dark:text-zinc-100">By book</h2>
+          <DashCard title="By book" index={2} id="bybook">
             {report.by_book.length === 0 ? (
               <p className={`py-10 text-center text-sm ${muted}`}>No sales yet.</p>
             ) : (
-              <div className="mt-3">
+              <div className="-mx-5 -mb-5 overflow-x-auto">
                 <ReportTable
                   nameHeader="Book"
                   rows={report.by_book.map((b) => ({ key: b.book_id, name: b.title, ...b }))}
                 />
               </div>
             )}
-          </section>
+          </DashCard>
         </>
       )}
     </div>

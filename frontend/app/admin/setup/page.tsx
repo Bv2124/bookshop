@@ -8,6 +8,7 @@ import type { SystemCheck, SystemCheckStatus, SystemStatus } from "@/lib/types";
 import EmailPanel from "@/components/admin/setup/EmailPanel";
 import PublisherQueue from "@/components/admin/setup/PublisherQueue";
 import SubmissionQueue from "@/components/admin/setup/SubmissionQueue";
+import { DashCard, PageHeader, StatCard } from "@/components/PageKit";
 import { Alert, btnSecondary, card, muted, PageLoader } from "@/components/ui";
 
 const ICON: Record<SystemCheckStatus, { symbol: string; label: string; cls: string }> = {
@@ -69,74 +70,92 @@ export default function AdminSetupPage() {
   const problems = status?.checks.filter((c) => c.status !== "ok").length ?? 0;
 
   return (
-    <div className="space-y-8">
-      <div>
-        <h1 className="text-2xl font-bold text-zinc-900 dark:text-zinc-100">System setup</h1>
-        <p className={`text-sm ${muted}`}>
-          Everything the site needs to run, and everything waiting on you, in one place.
-        </p>
-      </div>
+    <div className="space-y-4">
+      <PageHeader
+        className="!mb-2"
+        title="System setup"
+        subtitle="Everything the site needs to run, and everything waiting on you, in one place."
+      />
 
       {error && <Alert>{error}</Alert>}
 
       {/* At-a-glance */}
-      <div className="grid gap-3 sm:grid-cols-3">
-        <div className={`${card} p-4`}>
-          <p className={`text-xs uppercase tracking-wide ${muted}`}>System health</p>
-          <p className="mt-1 text-2xl font-bold text-zinc-900 dark:text-zinc-100">
+      <div className="grid gap-4 sm:grid-cols-3">
+        <div
+          className={`${card} anim-fade-up h-full overflow-hidden p-5`}
+        >
+          <div
+            className={`mb-3 h-1 w-10 rounded-full ${
+              !status ? "bg-zinc-300 dark:bg-zinc-700" : problems === 0 ? "bg-emerald-500" : "bg-amber-500"
+            }`}
+          />
+          <p className="text-sm font-medium text-zinc-500 dark:text-zinc-400">System health</p>
+          <p className="mt-1 text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">
             {status ? (problems === 0 ? "All good" : `${problems} to fix`) : "…"}
           </p>
         </div>
-        <a href="#queue-publishers" className={`${card} p-4 transition-colors hover:border-zinc-400`}>
-          <p className={`text-xs uppercase tracking-wide ${muted}`}>Publisher applications</p>
-          <p className="mt-1 text-2xl font-bold text-zinc-900 dark:text-zinc-100">{pendingPublishers ?? "…"}</p>
-        </a>
-        <a href="#queue-books" className={`${card} p-4 transition-colors hover:border-zinc-400`}>
-          <p className={`text-xs uppercase tracking-wide ${muted}`}>Books to review</p>
-          <p className="mt-1 text-2xl font-bold text-zinc-900 dark:text-zinc-100">{pendingBooks ?? "…"}</p>
-        </a>
+        <StatCard
+          index={1}
+          href="#queue-publishers"
+          label="Publisher applications"
+          value={pendingPublishers ?? 0}
+          format={(n) => (pendingPublishers === null ? "…" : Math.round(n).toLocaleString("en-IN"))}
+          accent="bg-sky-500"
+        />
+        <StatCard
+          index={2}
+          href="#queue-books"
+          label="Books to review"
+          value={pendingBooks ?? 0}
+          format={(n) => (pendingBooks === null ? "…" : Math.round(n).toLocaleString("en-IN"))}
+          accent="bg-orange-500"
+        />
       </div>
 
       {/* Needs a decision */}
-      <div className="space-y-8">
-        <PublisherQueue onChanged={setPendingPublishers} />
-        <SubmissionQueue onChanged={setPendingBooks} />
+      <div className="grid items-start gap-4 lg:grid-cols-2">
+        <PublisherQueue onChanged={setPendingPublishers} index={3} />
+        <SubmissionQueue onChanged={setPendingBooks} index={4} />
       </div>
 
       {/* Add content */}
-      <section aria-labelledby="add-content">
-        <h2 id="add-content" className="mb-2 text-lg font-semibold text-zinc-900 dark:text-zinc-100">Add content</h2>
+      <DashCard title="Add content" id="add-content" index={5}>
         <div className="grid gap-3 sm:grid-cols-3">
           {ADD_LINKS.map((l) => (
-            <Link key={l.href} href={l.href} className={`${card} block p-4 transition-colors hover:border-zinc-400`}>
-              <p className="text-2xl" aria-hidden>{l.icon}</p>
+            <Link
+              key={l.href}
+              href={l.href}
+              className="group block rounded-lg border border-zinc-200 p-4 transition duration-300 hover:-translate-y-0.5 hover:border-zinc-300 hover:shadow-md dark:border-zinc-800 dark:hover:border-zinc-700"
+            >
+              <p className="text-2xl transition-transform duration-300 group-hover:scale-110" aria-hidden>{l.icon}</p>
               <p className="mt-1 font-semibold text-zinc-900 dark:text-zinc-100">{l.title}</p>
               <p className={`text-sm ${muted}`}>{l.text}</p>
             </Link>
           ))}
         </div>
-      </section>
+      </DashCard>
 
       {/* Configuration */}
       {!status && !error ? (
         <PageLoader />
       ) : (
         status && (
-          <>
-            <EmailPanel status={status} />
-            <section aria-labelledby="health" className={`${card} p-5`}>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 id="health" className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">Health checks</h2>
-                <button className={btnSecondary} onClick={load}>Re-check</button>
-              </div>
-              <ul className="mt-2 divide-y divide-zinc-200 dark:divide-zinc-800">
+          <div className="grid items-start gap-4 lg:grid-cols-2">
+            <EmailPanel status={status} index={6} />
+            <DashCard
+              title="Health checks"
+              id="health"
+              index={7}
+              meta={<button className={btnSecondary} onClick={load}>Re-check</button>}
+            >
+              <ul className="-mt-2 divide-y divide-zinc-100 dark:divide-zinc-800">
                 {status.checks.map((c) => <CheckRow key={c.id} c={c} />)}
               </ul>
               <p className={`mt-3 text-xs ${muted}`}>
                 Settings live in the server&apos;s environment and are applied after a restart. Secrets are never shown here.
               </p>
-            </section>
-          </>
+            </DashCard>
+          </div>
         )
       )}
     </div>

@@ -257,7 +257,7 @@ export default function CollectionForm({
       </div>
 
       {/* Brochure media */}
-      <fieldset className="rounded-lg border border-zinc-200 dark:border-zinc-800 p-4">
+      <fieldset className="rounded-lg border border-zinc-200 dark:border-zinc-800 p-4 transition-colors duration-300 focus-within:border-zinc-400 dark:focus-within:border-zinc-600">
         <legend className="px-1 text-sm font-semibold text-zinc-700 dark:text-zinc-300">Brochure media</legend>
         <p className="mb-3 text-xs text-zinc-500 dark:text-zinc-400">
           Used on the home-screen carousel. Provide any of: cover, banner image,
@@ -294,7 +294,7 @@ export default function CollectionForm({
       </fieldset>
 
       {/* Book picker */}
-      <fieldset className="rounded-lg border border-zinc-200 dark:border-zinc-800 p-4">
+      <fieldset className="rounded-lg border border-zinc-200 dark:border-zinc-800 p-4 transition-colors duration-300 focus-within:border-zinc-400 dark:focus-within:border-zinc-600">
         <legend className="px-1 text-sm font-semibold text-zinc-700 dark:text-zinc-300">
           Books in this collection ({selected.length})
         </legend>

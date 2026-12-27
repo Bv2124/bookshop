@@ -39,6 +39,8 @@ export interface Book {
   sample_pages?: number;
   /** The page the free sample starts on (1 = the beginning). */
   sample_start_page?: number;
+  /** Media with a free ~30-second clip for anyone (GET /api/books/{id}/preview/{kind}/). */
+  preview_media?: PreviewKind[];
   /** Store category (null = uncategorised). */
   category?: BookCategory | null;
   /** Number of reviews behind `average_rating`. */
@@ -51,6 +53,22 @@ export interface Book {
   related_books?: Book[];
   /** Detail endpoint only: external further-learning links. */
   links?: BookLink[];
+  /** Detail endpoint only: chapters, located in each format. */
+  chapters?: BookChapter[];
+  /** Detail endpoint only: the video has WebVTT subtitles. */
+  has_captions?: boolean;
+}
+
+export type PreviewKind = "audio" | "video";
+
+/** Where a chapter starts in each format (null = not in that format). */
+export interface BookChapter {
+  id: number;
+  title: string;
+  position: number;
+  page: number | null;
+  audio_start: number | null;
+  video_start: number | null;
 }
 
 export interface BookCategory {
@@ -141,6 +159,10 @@ export interface Streak {
   longest_streak: number;
   active_days_last_30: number;
   today_active: boolean;
+  /** Seconds spent with books today (for the daily goal). */
+  today_seconds?: number;
+  /** The reader's daily goal in minutes (0 = none). */
+  daily_goal_minutes?: number;
   /** Seven flags, oldest first, the last one being today. */
   last_7: boolean[];
 }
@@ -167,6 +189,20 @@ export interface FunnelReport {
   };
   top_viewed_books: { book_id: number; title: string; views: number }[];
   client_errors: number;
+  /** Started vs finished, per format (unique signed-in users). */
+  completion?: { format: "read" | "listen" | "watch"; started: number; completed: number; rate: number | null }[];
+}
+
+/** GET /books/{id}/checkpoint/?chapter= - end-of-chapter practice questions. */
+export interface Checkpoint {
+  questions: { id: number; text: string; choices: { id: number; text: string }[] }[];
+}
+
+export interface CheckpointResult {
+  question_id: number;
+  correct: boolean;
+  correct_choice_id: number;
+  explanation: string;
 }
 
 /** GET /sitemap-data/ (server side only). */
@@ -237,6 +273,8 @@ export interface User {
   publisher_status?: PublisherStatus | null;
   /** Opted in to product/offer emails (PATCH /auth/me/). */
   marketing_opt_in?: boolean;
+  /** Minutes a day the reader is aiming for (0 = no goal). */
+  daily_goal_minutes?: number;
 }
 
 export interface Progress {
@@ -244,6 +282,8 @@ export interface Progress {
   audio_position: number;
   video_position: number;
   percent: number;
+  /** Format of the last save: "read" | "listen" | "watch" ("" before any). */
+  last_medium?: "read" | "listen" | "watch" | "";
   updated_at: string;
 }
 
@@ -260,10 +300,15 @@ export interface LibraryEntry {
   last_opened_at?: string | null;
 }
 
+/** pdf = a page; audio / video = a moment (``position`` seconds). */
+export type MomentMedium = "pdf" | "audio" | "video";
+
 export interface Bookmark {
   id: number;
   book: number;
   page: number;
+  medium?: MomentMedium;
+  position?: number | null;
   label: string;
   created_at: string;
 }
@@ -274,6 +319,8 @@ export interface Annotation {
   id: number;
   book: number;
   page: number;
+  medium?: MomentMedium;
+  position?: number | null;
   quoted_text: string;
   note: string;
   color: AnnotationColor;

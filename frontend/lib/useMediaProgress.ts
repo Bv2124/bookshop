@@ -42,14 +42,19 @@ export function progressPayload(
 export function useMediaProgress<T extends HTMLMediaElement = HTMLMediaElement>({
   bookId,
   field,
+  enabled = true,
 }: {
   bookId: number;
   field: MediaProgressField;
+  /** False while there is no book yet (the app-wide audio player starts empty). */
+  enabled?: boolean;
 }) {
   const mediaRef = useRef<T>(null);
   // Keyed by book so a stale response never counts as "loaded" for another.
   const [loaded, setLoaded] = useState<{ bookId: number; position: number } | null>(null);
-  const [duration, setDuration] = useState(0);
+  // Keyed by book, so switching books never resumes against the old length.
+  const [durationOf, setDurationOf] = useState<{ bookId: number; value: number }>({ bookId, value: 0 });
+  const duration = durationOf.bookId === bookId ? durationOf.value : 0;
 
   // Nothing is saved until the resume seek has been decided — otherwise an
   // early timeupdate at 0 could overwrite the saved position.
@@ -65,6 +70,7 @@ export function useMediaProgress<T extends HTMLMediaElement = HTMLMediaElement>(
     dirty.current = false;
     lastSavedPosition.current = 0;
     latest.current = { position: 0, duration: 0 };
+    if (!enabled) return;
     getProgress(bookId)
       .then((p) => p[field] || 0)
       .catch(() => 0)
@@ -74,7 +80,7 @@ export function useMediaProgress<T extends HTMLMediaElement = HTMLMediaElement>(
     return () => {
       cancelled = true;
     };
-  }, [bookId, field]);
+  }, [bookId, field, enabled]);
 
   const progressLoaded = loaded?.bookId === bookId;
   const resumeAt = progressLoaded ? loaded.position : 0;
@@ -92,7 +98,11 @@ export function useMediaProgress<T extends HTMLMediaElement = HTMLMediaElement>(
   const flush = useCallback(
     (mode: "request" | "keepalive") => {
       if (!resumeHandled.current || !dirty.current) return;
-      const el = mediaRef.current;
+      // An element that has moved on to another source (readyState back to
+      // HAVE_NOTHING, currentTime reset to 0) no longer knows where this book
+      // was: use the last position it reported instead.
+      const live = mediaRef.current;
+      const el = live && live.readyState > 0 ? live : null;
       const position = el ? el.currentTime : latest.current.position;
       const total =
         el && Number.isFinite(el.duration) && el.duration > 0
@@ -123,9 +133,12 @@ export function useMediaProgress<T extends HTMLMediaElement = HTMLMediaElement>(
     };
   }, [flush]);
 
-  const onLoadedMetadata = useCallback((e: SyntheticEvent<HTMLMediaElement>) => {
-    setDuration(e.currentTarget.duration);
-  }, []);
+  const onLoadedMetadata = useCallback(
+    (e: SyntheticEvent<HTMLMediaElement>) => {
+      setDurationOf({ bookId, value: e.currentTarget.duration });
+    },
+    [bookId]
+  );
 
   const onTimeUpdate = useCallback(
     (e: SyntheticEvent<HTMLMediaElement>) => {
@@ -151,6 +164,8 @@ export function useMediaProgress<T extends HTMLMediaElement = HTMLMediaElement>(
     duration,
     /** True once the saved-position request has finished (even if it failed). */
     progressLoaded,
+    /** Where the listener left off last time (seconds; 0 = from the start). */
+    savedPosition: resumeAt,
     mediaProps: {
       onLoadedMetadata,
       onDurationChange: onLoadedMetadata,

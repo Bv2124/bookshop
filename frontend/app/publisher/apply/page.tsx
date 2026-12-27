@@ -8,6 +8,7 @@ import { useAuth } from "@/lib/auth";
 import { serverMessage } from "@/lib/errors";
 import type { PublisherProfile } from "@/lib/types";
 import { PublisherStatusBadge } from "@/components/publisher/StatusBadge";
+import { PageHeader } from "@/components/PageKit";
 import { Alert, btnPrimary, btnSecondary, card, input, label, muted, PageLoader, Spinner } from "@/components/ui";
 
 export default function PublisherApplyPage() {
@@ -84,7 +85,7 @@ export default function PublisherApplyPage() {
 
   if (submitted || status === "pending") {
     return (
-      <div className={`${card} space-y-3 p-6`}>
+      <div className={`${card} anim-fade-up space-y-3 p-6`}>
         <div className="flex items-center gap-2">
           <h1 className="text-xl font-bold text-zinc-900 dark:text-zinc-100">
             {submitted ? "Application sent" : "Application under review"}
@@ -102,7 +103,7 @@ export default function PublisherApplyPage() {
 
   if (status === "suspended") {
     return (
-      <div className={`${card} space-y-3 p-6`}>
+      <div className={`${card} anim-fade-up space-y-3 p-6`}>
         <h1 className="text-xl font-bold text-zinc-900 dark:text-zinc-100">Publisher account suspended</h1>
         <Alert>
           {existing?.status_note || "Your books are hidden from the store. Please contact support to resolve this."}
@@ -112,14 +113,12 @@ export default function PublisherApplyPage() {
   }
 
   return (
-    <div className="space-y-5">
-      <div>
-        <h1 className="text-2xl font-bold text-zinc-900 dark:text-zinc-100">Sell on Vaasi</h1>
-        <p className={`mt-1 text-sm ${muted}`}>
-          Apply to become a publisher. Once approved you can list your books; every book is reviewed before it goes
-          live, and we pay out your earnings (after our commission) manually.
-        </p>
-      </div>
+    <div className="space-y-4">
+      <PageHeader
+        className="!mb-2"
+        title="Sell on Vaasi"
+        subtitle="Apply to become a publisher. Once approved you can list your books; every book is reviewed before it goes live, and we pay out your earnings (after our commission) manually."
+      />
 
       {status === "rejected" && (
         <Alert>
@@ -135,7 +134,11 @@ export default function PublisherApplyPage() {
       )}
       {error && <Alert>{error}</Alert>}
 
-      <form onSubmit={onSubmit} className={`${card} space-y-4 p-6`}>
+      <form
+        onSubmit={onSubmit}
+        style={{ animationDelay: "60ms" }}
+        className={`${card} anim-fade-up space-y-4 p-6 transition-shadow duration-300 hover:shadow-md`}
+      >
         <div>
           <label className={label} htmlFor="pub-name">Publisher / imprint name *</label>
           <input id="pub-name" className={input} value={displayName} required maxLength={120}

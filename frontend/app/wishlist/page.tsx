@@ -9,6 +9,7 @@ import { priceLabel } from "@/lib/format";
 import { applyWishlist } from "@/lib/wishlist";
 import ProtectedRoute from "@/components/ProtectedRoute";
 import Container from "@/components/Container";
+import { PageHeader } from "@/components/PageKit";
 import BookCover, { thumbOf } from "@/components/BookCover";
 import Pagination from "@/components/Pagination";
 import { RowsSkeleton } from "@/components/Skeletons";
@@ -50,7 +51,7 @@ function WishlistList() {
     );
   if (books.length === 0)
     return (
-      <div className={`${card} p-10 text-center`}>
+      <div className={`${card} anim-fade-up p-10 text-center`}>
         <p className="text-zinc-700 dark:text-zinc-300">Your wishlist is empty.</p>
         <p className={`mt-1 text-sm ${muted}`}>Tap the heart on a book to save it for later.</p>
         <Link href="/books" className={`${btnPrimary} mt-4`}>
@@ -68,7 +69,11 @@ function WishlistList() {
       )}
       <ul className={`space-y-4 transition-opacity ${stale ? "opacity-60" : ""}`} aria-busy={stale}>
         {books.map((book, i) => (
-          <li key={book.id} className={`${card} flex gap-4 p-4`}>
+          <li
+            key={book.id}
+            className={`${card} flex gap-4 p-4 transition-shadow duration-300 hover:shadow-md ${i < 12 ? "anim-fade-up" : ""}`}
+            style={i < 12 ? { animationDelay: `${60 + i * 40}ms` } : undefined}
+          >
             <Link href={`/books/${book.id}`} className="shrink-0" aria-label={`Open ${book.title}`}>
               <BookCover src={thumbOf(book)} title={book.title} className="h-32 w-24 rounded-md" priority={i < 3} />
             </Link>
@@ -112,10 +117,7 @@ export default function WishlistPage() {
   return (
     <ProtectedRoute>
       <Container className="space-y-5">
-        <div>
-          <h1 className="text-2xl font-bold text-zinc-900 dark:text-zinc-100">Wishlist</h1>
-          <p className={`mt-1 text-sm ${muted}`}>Books you&apos;ve saved for later.</p>
-        </div>
+        <PageHeader title="Wishlist" subtitle="Books you've saved for later." />
         <WishlistList />
       </Container>
     </ProtectedRoute>

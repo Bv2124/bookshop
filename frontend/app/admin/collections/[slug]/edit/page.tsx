@@ -6,6 +6,7 @@ import { useParams } from "next/navigation";
 import { getCollection } from "@/lib/api";
 import type { Collection } from "@/lib/types";
 import CollectionForm from "@/components/admin/CollectionForm";
+import { PageHeader } from "@/components/PageKit";
 import { Alert, btnSecondary, card, PageLoader } from "@/components/ui";
 
 export default function EditCollectionPage() {
@@ -37,25 +38,32 @@ export default function EditCollectionPage() {
 
   return (
     <div className="max-w-3xl">
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <Link href="/admin/collections" className="text-sm text-zinc-500 dark:text-zinc-400 hover:text-zinc-900">
-            ← Back to collections
+      <Link
+        href="/admin/collections"
+        className="anim-fade-up inline-block text-sm text-zinc-500 transition-colors hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
+      >
+        ← Back to collections
+      </Link>
+      <PageHeader
+        title={<>Edit “{collection.title}”</>}
+        className="mt-1 !mb-4"
+        actions={
+          <Link href={`/collections/${collection.slug}`} target="_blank" className={btnSecondary}>
+            View public page
           </Link>
-          <h1 className="mt-1 text-2xl font-bold text-zinc-900 dark:text-zinc-100">Edit “{collection.title}”</h1>
-        </div>
-        <Link href={`/collections/${collection.slug}`} target="_blank" className={btnSecondary}>
-          View public page
-        </Link>
-      </div>
+        }
+      />
 
       {saved && (
-        <div className="mb-4">
+        <div className="anim-pop mb-4">
           <Alert kind="info">Saved. Changes are live.</Alert>
         </div>
       )}
 
-      <div className={`${card} p-6`}>
+      <div
+        style={{ animationDelay: "60ms" }}
+        className={`${card} anim-fade-up p-6 transition-shadow duration-300 hover:shadow-md`}
+      >
         {/* Remount on each reload so the form re-seeds from the canonical
             server data (e.g. if the server dropped unknown book ids). */}
         <CollectionForm

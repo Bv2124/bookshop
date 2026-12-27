@@ -5,6 +5,8 @@ import { ApiError, createBook, listAuthors, updateBook } from "@/lib/api";
 import type { Author, Book } from "@/lib/types";
 import { isYouTube } from "@/lib/youtube";
 import { Alert, btnPrimary, btnSecondary, input, label, Spinner } from "@/components/ui";
+import ChaptersEditor, { chaptersPayload, rowsFromChapters } from "./ChaptersEditor";
+import type { ChapterRow } from "./ChaptersEditor";
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -15,14 +17,21 @@ export function FileField({
   accept,
   inputRef,
   alreadyHas,
+  hint,
 }: {
   id: string;
   text: string;
   accept: string;
   inputRef: React.RefObject<HTMLInputElement | null>;
   alreadyHas?: boolean;
+  /** A line under the input, e.g. what happens when it is left empty. */
+  hint?: string;
 }) {
   const [name, setName] = useState<string | null>(null);
+  // A local preview of a chosen image, so the uploader sees the cover before saving.
+  const [preview, setPreview] = useState<string | null>(null);
+  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
+  const hintId = hint ? `${id}-hint` : undefined;
   return (
     <div>
       <label className={label} htmlFor={id}>
@@ -36,13 +45,30 @@ export function FileField({
         ref={inputRef}
         type="file"
         accept={accept}
-        onChange={(e) => setName(e.target.files?.[0]?.name ?? null)}
+        aria-describedby={hintId}
+        onChange={(e) => {
+          const file = e.target.files?.[0] ?? null;
+          setName(file?.name ?? null);
+          setPreview(file && file.type.startsWith("image/") ? URL.createObjectURL(file) : null);
+        }}
         className="block w-full text-sm text-zinc-600 dark:text-zinc-400 file:mr-3 file:rounded-md file:border-0 file:bg-zinc-900 file:px-3 file:py-2 file:text-sm file:font-medium file:text-white hover:file:bg-zinc-700"
       />
+      {hint && !name && (
+        <p id={hintId} className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">{hint}</p>
+      )}
       {name && <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">Selected: {name}</p>}
+      {preview && (
+        // eslint-disable-next-line @next/next/no-img-element -- a local blob: URL
+        <img src={preview} alt="Preview of the chosen cover"
+          className="mt-2 aspect-[3/4] w-24 rounded-md object-cover shadow-sm" />
+      )}
     </div>
   );
 }
+
+/** Shown under the cover upload: what happens when no photo is chosen. */
+export const COVER_FALLBACK_HINT =
+  "Upload the book's cover photo. Skip it and we'll use the published cover for well-known titles, or design one from the title and author.";
 
 export default function BookForm({
   book,
@@ -70,6 +96,10 @@ export default function BookForm({
   );
   const [isPublished, setIsPublished] = useState(book?.is_published ?? true);
   const [inStock, setInStock] = useState(book?.in_stock ?? true);
+  const [chapters, setChapters] = useState<ChapterRow[]>(() => rowsFromChapters(book?.chapters));
+  // Only send chapters when they were touched, so a save never rewrites them needlessly.
+  const [chaptersTouched, setChaptersTouched] = useState(false);
+  const [chaptersError, setChaptersError] = useState<string | null>(null);
 
   const [authors, setAuthors] = useState<Author[]>([]);
   const [busy, setBusy] = useState(false);
@@ -80,6 +110,7 @@ export default function BookForm({
   const pdfRef = useRef<HTMLInputElement>(null);
   const audioRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLInputElement>(null);
+  const captionsRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     listAuthors({ page: 1, fields: "name" })
@@ -96,6 +127,12 @@ export default function BookForm({
     e.preventDefault();
     setError(null);
     setFieldErrors({});
+    setChaptersError(null);
+    const chapterData = chaptersTouched ? chaptersPayload(chapters) : null;
+    if (chapterData && "error" in chapterData) {
+      setChaptersError(chapterData.error);
+      return;
+    }
     setBusy(true);
 
     const form = new FormData();
@@ -116,6 +153,9 @@ export default function BookForm({
     appendFile(form, "pdf_file", pdfRef);
     appendFile(form, "audio_file", audioRef);
     appendFile(form, "video_file", videoRef);
+    appendFile(form, "video_captions", captionsRef);
+    // Multipart has no lists: the chapters travel as one JSON field.
+    if (chapterData) form.append("chapters", JSON.stringify(chapterData.chapters));
 
     try {
       const saved = editing ? await updateBook(book!.id, form) : await createBook(form);
@@ -210,14 +250,15 @@ export default function BookForm({
       </div>
 
       {/* Media */}
-      <fieldset className="rounded-lg border border-zinc-200 dark:border-zinc-800 p-4">
+      <fieldset className="rounded-lg border border-zinc-200 dark:border-zinc-800 p-4 transition-colors duration-300 focus-within:border-zinc-400 dark:focus-within:border-zinc-600">
         <legend className="px-1 text-sm font-semibold text-zinc-700 dark:text-zinc-300">Media</legend>
         <p className="mb-3 text-xs text-zinc-500 dark:text-zinc-400">
           Cover is public. PDF / audio / video are private and streamed only to buyers.
         </p>
         <div className="grid gap-4 sm:grid-cols-2">
-          <FileField id="cover" text="Cover image" accept="image/*" inputRef={coverRef}
-            alreadyHas={Boolean(book?.cover_image)} />
+          <FileField id="cover" text="Cover photo" accept="image/*" inputRef={coverRef}
+            alreadyHas={Boolean(book?.cover_image)}
+            hint={book?.cover_image ? undefined : COVER_FALLBACK_HINT} />
           <FileField id="pdf" text="PDF (read)" accept="application/pdf" inputRef={pdfRef}
             alreadyHas={book?.has_pdf} />
           <FileField id="audio" text="Audiobook (listen)" accept="audio/*" inputRef={audioRef}
@@ -254,7 +295,37 @@ export default function BookForm({
             )}
             {err("video_url")}
           </div>
+          <div className="sm:col-span-2">
+            <FileField id="captions" text="Video captions (WebVTT .vtt)" accept=".vtt,text/vtt" inputRef={captionsRef}
+              alreadyHas={book?.has_captions} />
+            <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+              Subtitles for the uploaded video; viewers turn them on with the CC button.
+            </p>
+            {err("video_captions")}
+          </div>
         </div>
+      </fieldset>
+
+      <fieldset className="space-y-3 rounded-lg border border-zinc-200 p-4 dark:border-zinc-800 transition-colors duration-300 focus-within:border-zinc-400 dark:focus-within:border-zinc-600">
+        <legend className="px-1 text-sm font-semibold text-zinc-700 dark:text-zinc-300">Chapters</legend>
+        <p className="text-xs text-zinc-500 dark:text-zinc-400">
+          Where each chapter starts in the PDF, the audiobook and the video. Readers get a chapter list, &ldquo;stop at the
+          end of this chapter&rdquo;, practice questions after each chapter (tag quiz questions with a chapter in the
+          Django admin) and read-along, which follows chapters that have both a page and an audio time.
+        </p>
+        <ChaptersEditor
+          rows={chapters}
+          onChange={(rows) => {
+            setChapters(rows);
+            setChaptersTouched(true);
+          }}
+          error={
+            <>
+              {chaptersError && <p className="text-xs text-red-600">{chaptersError}</p>}
+              {err("chapters")}
+            </>
+          }
+        />
       </fieldset>
 
       <div className="flex flex-wrap gap-5">

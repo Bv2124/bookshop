@@ -6,6 +6,7 @@ import { downloadCsv, getPublisherReport } from "@/lib/api";
 import { friendlyError } from "@/lib/errors";
 import { formatPriceExact } from "@/lib/format";
 import type { PublisherReport } from "@/lib/types";
+import { PageHeader, StatCard } from "@/components/PageKit";
 import { Alert, btnSecondary, card, muted, PageLoader, Spinner } from "@/components/ui";
 
 const th = "px-4 py-3 font-medium";
@@ -34,27 +35,67 @@ export default function AdminReportsPage() {
   }
 
   return (
-    <div>
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-zinc-900 dark:text-zinc-100">Publisher payout report</h1>
-          <p className={`text-sm ${muted}`}>Sales, commission kept by Vaasi, and what each publisher is still owed.</p>
-        </div>
-        <button className={btnSecondary} onClick={exportCsv} disabled={exporting || !report}>
-          {exporting ? <Spinner /> : "⬇ Export CSV"}
-        </button>
-      </div>
+    <div className="space-y-4">
+      <PageHeader
+        className="!mb-2"
+        title="Publisher payout report"
+        subtitle="Sales, commission kept by Vaasi, and what each publisher is still owed."
+        actions={
+          <button className={btnSecondary} onClick={exportCsv} disabled={exporting || !report}>
+            {exporting ? <Spinner /> : "⬇ Export CSV"}
+          </button>
+        }
+      />
 
-      {error && <div className="mb-4"><Alert>{error}</Alert></div>}
+      {error && <Alert>{error}</Alert>}
       {!report && !error && <PageLoader />}
 
+      {report && report.rows.length > 0 && (
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          <StatCard
+            index={0}
+            label="Gross"
+            value={Number(report.totals.gross) || 0}
+            format={formatPriceExact}
+            hint={`${report.totals.sales} sales`}
+            accent="bg-indigo-500"
+          />
+          <StatCard
+            index={1}
+            label="Commission"
+            value={Number(report.totals.commission) || 0}
+            format={formatPriceExact}
+            hint="Kept by Vaasi"
+            accent="bg-violet-500"
+          />
+          <StatCard
+            index={2}
+            label="Paid out"
+            value={Number(report.totals.paid_out) || 0}
+            format={formatPriceExact}
+            accent="bg-emerald-500"
+          />
+          <StatCard
+            index={3}
+            label="Balance due"
+            value={Number(report.totals.balance) || 0}
+            format={formatPriceExact}
+            hint="Owed to publishers"
+            accent="bg-teal-500"
+          />
+        </div>
+      )}
+
       {report && (
-        <div className={`${card} overflow-x-auto`}>
+        <div
+          style={{ animationDelay: "240ms" }}
+          className={`${card} anim-fade-up overflow-x-auto transition-shadow duration-300 hover:shadow-md`}
+        >
           {report.rows.length === 0 ? (
             <p className={`py-16 text-center text-sm ${muted}`}>No publisher sales yet.</p>
           ) : (
             <table className="w-full text-sm">
-              <thead className="border-b border-zinc-200 bg-zinc-50 text-left text-xs uppercase tracking-wide text-zinc-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400">
+              <thead className="border-b border-zinc-100 text-left text-xs uppercase tracking-wide text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
                 <tr>
                   <th className={th}>Publisher</th>
                   <th className={`${th} text-right`}>Sales</th>
@@ -67,7 +108,7 @@ export default function AdminReportsPage() {
               </thead>
               <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
                 {report.rows.map((r) => (
-                  <tr key={r.publisher_id}>
+                  <tr key={r.publisher_id} className="transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/40">
                     <td className="px-4 py-3">
                       <Link href={`/admin/publishers/${r.publisher_id}`} className="font-medium text-zinc-900 hover:underline dark:text-zinc-100">
                         {r.display_name}
@@ -82,7 +123,7 @@ export default function AdminReportsPage() {
                   </tr>
                 ))}
               </tbody>
-              <tfoot className="border-t-2 border-zinc-200 bg-zinc-50 font-semibold dark:border-zinc-700 dark:bg-zinc-950">
+              <tfoot className="border-t border-zinc-200 font-semibold text-zinc-900 dark:border-zinc-700 dark:text-zinc-100">
                 <tr>
                   <td className="px-4 py-3">Total</td>
                   <td className="px-4 py-3 text-right tabular-nums">{report.totals.sales}</td>

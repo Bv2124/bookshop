@@ -17,6 +17,7 @@ from .models import (
     Annotation,
     Author,
     Book,
+    BookChapter,
     Bookmark,
     Category,
     Collection,
@@ -43,12 +44,13 @@ RESERVED_COLLECTION_SLUGS = {"featured", "mine"}
 # ---- Upload validation ----------------------------------------------------
 # Per-kind ceilings + type allowlists so a huge or wrong-type upload can't fill
 # the disk or be re-served (security review D18). Used by the write serializers.
-_MAX_UPLOAD_MB = {"image": 10, "pdf": 50, "audio": 100, "video": 500}
+_MAX_UPLOAD_MB = {"image": 10, "pdf": 50, "audio": 100, "video": 500, "captions": 2}
 _ALLOWED_EXTS = {
     "image": {".jpg", ".jpeg", ".png", ".webp", ".gif"},
     "pdf": {".pdf"},
     "audio": {".mp3", ".wav", ".m4a", ".ogg", ".aac"},
     "video": {".mp4", ".webm", ".mov", ".m4v"},
+    "captions": {".vtt"},
 }
 
 
@@ -56,7 +58,7 @@ _ALLOWED_EXTS = {
 # The extension is attacker-chosen, so also check the first bytes of the file
 # actually look like the claimed kind. (Images are decoded by Pillow already.)
 _SNIFF_BYTES = 1024
-_KIND_LABEL = {"pdf": "PDF", "audio": "audio", "video": "video"}
+_KIND_LABEL = {"pdf": "PDF", "audio": "audio", "video": "video", "captions": "WebVTT captions"}
 
 
 def _looks_like_pdf(head: bytes) -> bool:
@@ -81,7 +83,17 @@ def _looks_like_video(head: bytes) -> bool:
     )
 
 
-_SNIFFERS = {"pdf": _looks_like_pdf, "audio": _looks_like_audio, "video": _looks_like_video}
+def _looks_like_vtt(head: bytes) -> bool:
+    # A WebVTT file starts with "WEBVTT" (optionally after a UTF-8 BOM).
+    return head.lstrip(b"\xef\xbb\xbf").startswith(b"WEBVTT")
+
+
+_SNIFFERS = {
+    "pdf": _looks_like_pdf,
+    "audio": _looks_like_audio,
+    "video": _looks_like_video,
+    "captions": _looks_like_vtt,
+}
 
 
 def _read_head(value) -> bytes | None:
@@ -163,17 +175,23 @@ class UserSerializer(serializers.ModelSerializer):
     publisher_status = serializers.SerializerMethodField()
     # Reminder / new-release emails (transactional mail is always sent).
     marketing_opt_in = serializers.SerializerMethodField()
+    # Minutes a day the reader is aiming for (0 = no goal).
+    daily_goal_minutes = serializers.SerializerMethodField()
 
     class Meta:
         model = User
         fields = [
             "id", "username", "email", "is_staff", "is_superuser",
-            "email_verified", "publisher_status", "marketing_opt_in",
+            "email_verified", "publisher_status", "marketing_opt_in", "daily_goal_minutes",
         ]
 
     def get_marketing_opt_in(self, obj) -> bool:
         profile = getattr(obj, "profile", None)
         return profile.marketing_opt_in if profile else True
+
+    def get_daily_goal_minutes(self, obj) -> int:
+        profile = getattr(obj, "profile", None)
+        return profile.daily_goal_minutes if profile else 15
 
     def get_email_verified(self, obj) -> bool:
         record = getattr(obj, "email_verification", None)
@@ -188,6 +206,8 @@ class AccountUpdateSerializer(serializers.Serializer):
     """PATCH /auth/me/ - the preferences a user may change themselves."""
 
     marketing_opt_in = serializers.BooleanField(required=False)
+    # 0 turns the daily goal off; 4 hours is plenty for a reading goal.
+    daily_goal_minutes = serializers.IntegerField(required=False, min_value=0, max_value=240)
 
 
 def normalize_email(value: str) -> str:
@@ -426,6 +446,8 @@ class BookListSerializer(serializers.ModelSerializer):
     in_wishlist = serializers.SerializerMethodField()
     # Free sample: a PDF with the first few pages, open to everyone.
     has_sample = serializers.SerializerMethodField()
+    # Media with a free ~30-second clip for anyone: a subset of ["audio", "video"].
+    preview_media = serializers.SerializerMethodField()
 
     class Meta:
         model = Book
@@ -459,6 +481,7 @@ class BookListSerializer(serializers.ModelSerializer):
             "has_sample",
             "sample_pages",
             "sample_start_page",
+            "preview_media",
         ]
 
     # -- bulk numbers ---------------------------------------------------------
@@ -506,6 +529,11 @@ class BookListSerializer(serializers.ModelSerializer):
             and (obj.page_count is None or obj.page_count >= 2)
         )
 
+    def get_preview_media(self, obj) -> list[str]:
+        from .previews import available
+
+        return available(obj)
+
     def get_description(self, obj) -> str:
         text = obj.description or ""
         if len(text) <= LIST_DESCRIPTION_CHARS:
@@ -552,6 +580,47 @@ class BookListSerializer(serializers.ModelSerializer):
         return user_can_read(user, obj)
 
 
+class BookChapterSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = BookChapter
+        fields = ["id", "title", "position", "page", "audio_start", "video_start"]
+
+
+class _ChapterInputSerializer(serializers.Serializer):
+    title = serializers.CharField(max_length=200)
+    page = serializers.IntegerField(required=False, allow_null=True, min_value=1)
+    audio_start = serializers.FloatField(required=False, allow_null=True, min_value=0)
+    video_start = serializers.FloatField(required=False, allow_null=True, min_value=0)
+
+
+MAX_CHAPTERS = 300
+
+
+def replace_chapters(book, chapters: list[dict]) -> None:
+    """Make ``chapters`` (in order) the book's chapter list. Chapters are matched
+    to existing rows by position so a quiz question tagged with "chapter 3"
+    stays on chapter 3 when titles or times are edited; extra old rows go."""
+    existing = list(book.chapters.order_by("position", "id"))
+    keep = []
+    for i, data in enumerate(chapters):
+        fields = {
+            "title": data["title"].strip(),
+            "position": i,
+            "page": data.get("page"),
+            "audio_start": data.get("audio_start"),
+            "video_start": data.get("video_start"),
+        }
+        if i < len(existing):
+            row = existing[i]
+            for k, v in fields.items():
+                setattr(row, k, v)
+            row.save()
+        else:
+            row = BookChapter.objects.create(book=book, **fields)
+        keep.append(row.pk)
+    book.chapters.exclude(pk__in=keep).delete()
+
+
 class BookWriteSerializer(serializers.ModelSerializer):
     """Used by admins to create/update books, including media uploads.
 
@@ -582,6 +651,10 @@ class BookWriteSerializer(serializers.ModelSerializer):
     pdf_file =serializers.FileField(write_only=True, required=False, allow_null=True)
     audio_file = serializers.FileField(write_only=True, required=False, allow_null=True)
     video_file = serializers.FileField(write_only=True, required=False, allow_null=True)
+    video_captions = serializers.FileField(write_only=True, required=False, allow_null=True)
+    # Replaces the whole chapter list when sent (JSON array, or a JSON string in a
+    # multipart upload). Omit it to leave the chapters alone.
+    chapters = serializers.JSONField(write_only=True, required=False)
 
     class Meta:
         model = Book
@@ -599,6 +672,7 @@ class BookWriteSerializer(serializers.ModelSerializer):
             "audio_file",
             "video_file",
             "video_url",
+            "video_captions",
             "audio_duration",
             "video_duration",
             "page_count",
@@ -606,7 +680,44 @@ class BookWriteSerializer(serializers.ModelSerializer):
             "category",
             "sample_pages",
             "sample_start_page",
+            "chapters",
         ]
+
+    def validate_chapters(self, value):
+        import json
+
+        if isinstance(value, str):
+            try:
+                value = json.loads(value or "[]")
+            except ValueError:
+                raise serializers.ValidationError("Chapters must be a JSON list.")
+        if not isinstance(value, list):
+            raise serializers.ValidationError("Chapters must be a list.")
+        if len(value) > MAX_CHAPTERS:
+            raise serializers.ValidationError(f"At most {MAX_CHAPTERS} chapters.")
+        rows = _ChapterInputSerializer(data=value, many=True)
+        rows.is_valid(raise_exception=True)
+        return rows.validated_data
+
+    def create(self, validated_data):
+        chapters = validated_data.pop("chapters", None)
+        with transaction.atomic():
+            book = super().create(validated_data)
+            if chapters is not None:
+                replace_chapters(book, chapters)
+        # No cover uploaded: use the real published cover or a generated one now,
+        # rather than a blank placeholder until the next deploy.
+        from store.covers import ensure_cover
+        ensure_cover(book)
+        return book
+
+    def update(self, instance, validated_data):
+        chapters = validated_data.pop("chapters", None)
+        with transaction.atomic():
+            book = super().update(instance, validated_data)
+            if chapters is not None:
+                replace_chapters(book, chapters)
+        return book
 
     def validate(self, attrs):
         # Resolve author-by-name into a real Author (creating it if needed).
@@ -637,6 +748,9 @@ class BookWriteSerializer(serializers.ModelSerializer):
     def validate_video_file(self, v):
         return _validate_upload(v, "video")
 
+    def validate_video_captions(self, v):
+        return _validate_upload(v, "captions")
+
 
 class BookDetailSerializer(BookListSerializer):
     """Same shape as the list serializer, plus the owner-only video URL.
@@ -658,11 +772,20 @@ class BookDetailSerializer(BookListSerializer):
     has_quiz = serializers.SerializerMethodField()
     related_books = serializers.SerializerMethodField()
     links = serializers.SerializerMethodField()
+    # Chapter titles and where each starts in every format (not secret: a table
+    # of contents), plus whether the video has subtitles.
+    chapters = serializers.SerializerMethodField()
+    has_captions = serializers.BooleanField(read_only=True)
 
     class Meta(BookListSerializer.Meta):
         fields = BookListSerializer.Meta.fields + [
-            "video_url", "has_quiz", "related_books", "links",
+            "video_url", "has_quiz", "related_books", "links", "chapters", "has_captions",
         ]
+
+    def get_chapters(self, obj) -> list:
+        # .all() so the detail view's prefetch is used.
+        rows = sorted(obj.chapters.all(), key=lambda c: (c.position, c.id))
+        return BookChapterSerializer(rows, many=True).data
 
     def _prepared(self, obj) -> dict:
         """Related books + readable ids for this book and its related books,
@@ -750,6 +873,12 @@ class ReadingProgressSerializer(serializers.ModelSerializer):
     last_page = serializers.IntegerField(min_value=1, required=False)
     audio_position = serializers.FloatField(min_value=0, required=False)
     video_position = serializers.FloatField(min_value=0, required=False)
+    # Seconds spent with the book since the client's previous save, for the daily
+    # goal. Not stored on the progress row; the view adds it to today's activity.
+    # Capped so one request can't claim hours.
+    active_seconds = serializers.IntegerField(
+        min_value=0, max_value=900, required=False, write_only=True
+    )
 
     class Meta:
         model = ReadingProgress
@@ -758,9 +887,11 @@ class ReadingProgressSerializer(serializers.ModelSerializer):
             "audio_position",
             "video_position",
             "percent",
+            "last_medium",
+            "active_seconds",
             "updated_at",
         ]
-        read_only_fields = ["updated_at"]
+        read_only_fields = ["updated_at", "last_medium"]
 
 
 class LibraryEntrySerializer(serializers.Serializer):
@@ -781,17 +912,41 @@ class LibraryEntrySerializer(serializers.Serializer):
 
 # ---- Reading aids ---------------------------------------------------------
 
-class BookmarkSerializer(serializers.ModelSerializer):
+class _MomentMixin:
+    """A PDF item is located by ``page``; an audio/video one by ``position``
+    (seconds), which is then required."""
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        medium = attrs.get("medium", getattr(self.instance, "medium", "pdf"))
+        position = attrs.get("position", getattr(self.instance, "position", None))
+        if medium in ("audio", "video") and position is None:
+            raise serializers.ValidationError(
+                {"position": "A bookmark or note in the audio or video needs a time."}
+            )
+        if medium == "pdf":
+            attrs["position"] = None
+        return attrs
+
+
+class BookmarkSerializer(_MomentMixin, serializers.ModelSerializer):
+    position = serializers.FloatField(min_value=0, required=False, allow_null=True)
+
     class Meta:
         model = Bookmark
-        fields = ["id", "book", "page", "label", "created_at"]
+        fields = ["id", "book", "page", "medium", "position", "label", "created_at"]
         read_only_fields = ["created_at"]
 
 
-class AnnotationSerializer(serializers.ModelSerializer):
+class AnnotationSerializer(_MomentMixin, serializers.ModelSerializer):
+    position = serializers.FloatField(min_value=0, required=False, allow_null=True)
+
     class Meta:
         model = Annotation
-        fields = ["id", "book", "page", "quoted_text", "note", "color", "created_at"]
+        fields = [
+            "id", "book", "page", "medium", "position", "quoted_text", "note", "color",
+            "created_at",
+        ]
         read_only_fields = ["created_at"]
 
 

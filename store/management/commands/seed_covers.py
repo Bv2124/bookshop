@@ -13,9 +13,14 @@ Examples:
     python manage.py seed_covers --online         # try Open Library first (DEV
                                                    # ONLY: unlicensed cover art)
 
-Covers are PIL-generated and fully owned by default. `--online` pulls demo art
-from Open Library (publisher copyright remains — not for production).
+Real works with a bundled published cover (store/real_covers/, see
+covers.real_cover) always get that cover: it fills a missing cover and replaces
+a generated one, but never a cover someone uploaded. Every other book gets a
+PIL-generated cover. `--online` pulls demo art from Open Library (publisher
+copyright remains — not for production).
 """
+import os
+
 from django.core.management.base import BaseCommand
 
 from store import covers
@@ -34,6 +39,34 @@ def file_missing(field) -> bool:
         return not field.storage.exists(field.name)
     except Exception:  # noqa: BLE001 - an unreachable store counts as missing
         return True
+
+
+REAL_PREFIX = "real-"
+# Names our own seeders give generated covers: seed_covers ("cover_12.webp", and
+# Django's "cover.webp" / "cover_AbC12xY.webp" variants) and seed_showcase
+# ("showcase-alice.webp"). Anything else was uploaded by a person.
+GENERATED_PREFIXES = ("cover.", "cover_", "showcase-")
+# Collection images: seed_covers ("col_3.webp", "col_3_promo.webp"), seed_showcase
+# ("showcase-gothic.webp") and the older seeders ("cover_x.webp", "promo_x.webp").
+COLLECTION_GENERATED_PREFIXES = ("col_", "showcase-", "cover.", "cover_", "promo.", "promo_")
+
+
+def wants_real_cover(field, real_bytes: bytes, generated=GENERATED_PREFIXES) -> bool:
+    """Whether a book with a bundled real cover should have it (re)applied.
+
+    Yes if the cover is missing, generated, or an outdated copy of the real one;
+    no if it is already the real one or someone uploaded their own.
+    """
+    if file_missing(field):
+        return True
+    base = os.path.basename(field.name)
+    if base.startswith(REAL_PREFIX):
+        try:
+            with field.storage.open(field.name, "rb") as fh:
+                return fh.read() != real_bytes
+        except Exception:  # noqa: BLE001 - unreadable counts as outdated
+            return True
+    return base.startswith(generated)
 
 
 class Command(BaseCommand):
@@ -61,14 +94,27 @@ class Command(BaseCommand):
         qs = Book.objects.select_related("author").all()
         if opts.get("book"):
             qs = qs.filter(pk=opts["book"])
-        # Default behaviour is safe: only fill missing covers (no row, or a row whose
-        # file is gone) unless --force is given. Real covers that exist are kept.
-        if not force:
-            qs = [b for b in qs if file_missing(b.cover_image)]
 
         ext = "jpg" if fmt in ("jpeg", "jpg") else fmt
-        made = fetched = 0
+        made = fetched = real = 0
         for book in qs:
+            real_bytes = covers.real_cover_bytes(book.title)
+            if real_bytes is not None:
+                # Real works: the published cover, unless someone uploaded their own.
+                if force or wants_real_cover(book.cover_image, real_bytes):
+                    from django.core.files.base import ContentFile
+                    if book.cover_image:
+                        book.cover_image.delete(save=False)
+                    book.cover_image.save(f"{REAL_PREFIX}cover_{book.pk}.webp",
+                                          ContentFile(real_bytes), save=True)
+                    book._make_cover_thumb()  # save() keeps the old thumbnail
+                    real += 1
+                    self.stdout.write(f"  real cover -> #{book.pk} {book.title}")
+                continue
+            # Default behaviour is safe: only fill missing covers (no row, or a row
+            # whose file is gone) unless --force is given. Existing covers are kept.
+            if not force and not file_missing(book.cover_image):
+                continue
             content = None
             if online:
                 data = covers.fetch_cover(book.title, book.author.name)
@@ -83,16 +129,33 @@ class Command(BaseCommand):
             if book.cover_image:
                 book.cover_image.delete(save=False)  # avoid orphaned MEDIA files
             book.cover_image.save(f"cover_{book.pk}.{ext}", content, save=True)
+            book._make_cover_thumb()  # save() keeps the old thumbnail
             self.stdout.write(f"  cover -> #{book.pk} {book.title}")
 
         self.stdout.write(self.style.SUCCESS(
-            f"Books: generated {made}, fetched {fetched} (online)."
+            f"Books: real {real}, generated {made}, fetched {fetched} (online)."
         ))
 
         if opts["collections"]:
             cmade = 0
+            from django.core.files.base import ContentFile
             for col in Collection.objects.all():
-                if force or file_missing(col.cover_image):
+                # Collections with bundled images (famous pictures of their books).
+                real_imgs = {kind: covers.real_collection_bytes(col.title, kind)
+                             for kind in ("cover", "promo")}
+                for kind, field_name in (("cover", "cover_image"), ("promo", "promo_image")):
+                    data, field = real_imgs[kind], getattr(col, field_name)
+                    if data is None:
+                        continue
+                    if force or wants_real_cover(field, data, COLLECTION_GENERATED_PREFIXES):
+                        if field:
+                            field.delete(save=False)
+                        suffix = "_promo" if kind == "promo" else ""
+                        field.save(f"{REAL_PREFIX}col_{col.pk}{suffix}.webp",
+                                   ContentFile(data), save=True)
+                        cmade += 1
+                        self.stdout.write(f"  real {kind} -> collection #{col.pk} {col.title}")
+                if real_imgs["cover"] is None and (force or file_missing(col.cover_image)):
                     if col.cover_image:
                         col.cover_image.delete(save=False)
                     col.cover_image.save(
@@ -101,7 +164,7 @@ class Command(BaseCommand):
                         save=True,
                     )
                     cmade += 1
-                if force or file_missing(col.promo_image):
+                if real_imgs["promo"] is None and (force or file_missing(col.promo_image)):
                     if col.promo_image:
                         col.promo_image.delete(save=False)
                     col.promo_image.save(

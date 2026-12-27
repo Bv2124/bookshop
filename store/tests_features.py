@@ -1039,7 +1039,11 @@ class StreakTests(FeatureBase):
         self.auth(self.alice)
         r = self.client.get("/api/me/streak/").data
         self.assertEqual(
-            set(r), {"current_streak", "longest_streak", "active_days_last_30", "today_active", "last_7"}
+            set(r),
+            {
+                "current_streak", "longest_streak", "active_days_last_30", "today_active", "last_7",
+                "today_seconds", "daily_goal_minutes",
+            },
         )
         self.assertEqual((r["current_streak"], r["longest_streak"]), (4, 6))
         self.assertEqual(r["active_days_last_30"], 10)

@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { ApiError, bulkCreateBooks, getYouTubeInfo, importYouTube } from "@/lib/api";
 import type { BulkResult, YouTubeInfo } from "@/lib/types";
 import BookForm from "@/components/admin/BookForm";
+import { PageHeader } from "@/components/PageKit";
 import {
   Alert,
   btnPrimary,
@@ -58,7 +59,7 @@ function SingleTab() {
   const [saves, setSaves] = useState(0);
   const done = saves > 0;
   return (
-    <div className={`${card} p-6`}>
+    <div className="p-6">
       {done && (
         <div className="mb-4">
           <Alert kind="info">Book created. Add another, or view the catalogue.</Alert>
@@ -138,7 +139,7 @@ function MultipleTab() {
   }
 
   return (
-    <div className={`${card} p-6`}>
+    <div className="p-6">
       <p className="mb-4 text-sm text-zinc-500 dark:text-zinc-400">
         Quickly add several books at once. Upload their PDF / audio / video afterwards
         by editing each book.
@@ -277,7 +278,7 @@ function YouTubeTab() {
   }
 
   return (
-    <div className={`${card} p-6`}>
+    <div className="p-6">
       <p className="mb-4 text-sm text-zinc-500 dark:text-zinc-400">
         Paste one or more YouTube links (one per line). We fetch the title, channel,
         and thumbnail automatically and add each as a watchable book.
@@ -337,7 +338,8 @@ function YouTubeTab() {
       {previews && (
         <div className="mt-5 grid gap-3 sm:grid-cols-2">
           {previews.map((p, i) => (
-            <div key={i} className="flex gap-3 rounded-lg border border-zinc-200 dark:border-zinc-800 p-3">
+            <div key={i} style={{ animationDelay: `${Math.min(i, 8) * 40}ms` }}
+              className="anim-fade-up flex gap-3 rounded-lg border border-zinc-200 p-3 dark:border-zinc-800">
               {p.info ? (
                 <>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -375,14 +377,21 @@ export default function AddBooksPage() {
 
   return (
     <div className="max-w-3xl">
-      <div className="mb-5">
-        <Link href="/admin/books" className="text-sm text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100">
-          ← Back to books
-        </Link>
-        <h1 className="mt-1 text-2xl font-bold text-zinc-900 dark:text-zinc-100">Add books</h1>
-      </div>
+      <Link
+        href="/admin/books"
+        className="anim-fade-up inline-block text-sm text-zinc-500 transition-colors hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
+      >
+        ← Back to books
+      </Link>
+      <PageHeader title="Add books" className="mt-1 !mb-4" />
 
-      <div className="mb-5 inline-flex rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 p-1">
+      {/* The tab switcher is the card's header, so tabs and form read as one block. */}
+      <div
+        style={{ animationDelay: "60ms" }}
+        className={`${card} anim-fade-up overflow-hidden transition-shadow duration-300 hover:shadow-md`}
+      >
+      <div className="border-b border-zinc-100 p-3 dark:border-zinc-800">
+      <div className="inline-flex flex-wrap rounded-lg bg-zinc-100 p-1 dark:bg-zinc-950">
         {tabs.map((t) => (
           <button
             key={t.key}
@@ -390,7 +399,7 @@ export default function AddBooksPage() {
             className={`rounded-md px-4 py-1.5 text-sm font-medium transition-colors ${
               tab === t.key
                 ? "bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 shadow-sm"
-                : "text-zinc-500 dark:text-zinc-400 hover:text-zinc-900"
+                : "text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
             }`}
           >
             <span className="mr-1.5">{t.icon}</span>
@@ -398,10 +407,14 @@ export default function AddBooksPage() {
           </button>
         ))}
       </div>
+      </div>
 
-      {tab === "single" && <SingleTab />}
-      {tab === "multiple" && <MultipleTab />}
-      {tab === "youtube" && <YouTubeTab />}
+      <div key={tab} className="anim-fade-up">
+        {tab === "single" && <SingleTab />}
+        {tab === "multiple" && <MultipleTab />}
+        {tab === "youtube" && <YouTubeTab />}
+      </div>
+      </div>
     </div>
   );
 }

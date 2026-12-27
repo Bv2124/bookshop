@@ -10,7 +10,7 @@ import ShelfCard from "@/components/ShelfCard";
 import PublisherLogo from "@/components/publisher/PublisherLogo";
 import { BookGridSkeleton } from "@/components/Skeletons";
 import type { PublisherPublic } from "@/lib/types";
-import { btnSecondary, LoadError, muted, Skeleton } from "@/components/ui";
+import { btnSecondary, card, LoadError, muted, Skeleton } from "@/components/ui";
 
 export default function PublisherClient({
   slug,
@@ -53,12 +53,22 @@ export default function PublisherClient({
   const safeSite = /^https?:\/\//i.test(publisher.website) ? publisher.website : "";
 
   return (
-    <Container className="space-y-8">
-      <Link href="/publishers" className={`text-sm ${muted} hover:underline`}>← All publishers</Link>
+    <Container className="space-y-6">
+      <Link href="/publishers" className={`group inline-flex items-center gap-1 text-sm ${muted} hover:underline`}>
+        <span className="inline-block transition-transform duration-200 group-hover:-translate-x-1">←</span> All publishers
+      </Link>
 
-      <header className="flex flex-col gap-5 sm:flex-row sm:items-start">
-        <PublisherLogo src={publisher.logo} name={publisher.display_name} className="h-24 w-24 shrink-0 rounded-xl text-4xl" priority />
-        <div>
+      {/* The publisher's details sit in the same card shell as the rest of the site. */}
+      <header
+        className={`${card} anim-fade-up flex flex-col gap-5 p-6 transition-shadow duration-300 hover:shadow-md sm:flex-row sm:items-start`}
+      >
+        <PublisherLogo
+          src={publisher.logo}
+          name={publisher.display_name}
+          className="anim-pop h-24 w-24 shrink-0 rounded-xl text-4xl"
+          priority
+        />
+        <div className="min-w-0">
           <h1 className="text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">{publisher.display_name}</h1>
           <p className={`mt-1 text-sm ${muted}`}>
             {publisher.book_count} {publisher.book_count === 1 ? "book" : "books"} on Vaasi
@@ -78,13 +88,23 @@ export default function PublisherClient({
       </header>
 
       <section aria-labelledby="pub-books">
-        <h2 id="pub-books" className="mb-4 text-xl font-bold text-zinc-900 dark:text-zinc-100">Books</h2>
+        <h2
+          id="pub-books"
+          className="anim-fade-up mb-4 text-xl font-bold text-zinc-900 dark:text-zinc-100"
+          style={{ animationDelay: "80ms" }}
+        >
+          Books
+        </h2>
         {publisher.books.length === 0 ? (
-          <p className={`text-sm ${muted}`}>No books are live right now.</p>
+          <p className={`${card} anim-fade-up py-12 text-center text-sm ${muted}`} style={{ animationDelay: "120ms" }}>No books are live right now.</p>
         ) : (
           <div className="grid grid-cols-2 gap-x-4 gap-y-6 sm:grid-cols-3 md:grid-cols-4">
-            {publisher.books.map((b) => (
-              <div key={b.id} className="flex [&>a]:w-full">
+            {publisher.books.map((b, n) => (
+              <div
+                key={b.id}
+                className="anim-fade-up flex [&>a]:w-full"
+                style={{ animationDelay: `${Math.min(140 + n * 40, 600)}ms` }}
+              >
                 <ShelfCard book={b} />
               </div>
             ))}

@@ -6,6 +6,7 @@ import { useParams, useRouter } from "next/navigation";
 import { getBook, isNotFound } from "@/lib/api";
 import type { Book } from "@/lib/types";
 import BookForm from "@/components/admin/BookForm";
+import { PageHeader } from "@/components/PageKit";
 import { Alert, card, PageLoader } from "@/components/ui";
 
 export default function EditBookPage() {
@@ -36,20 +37,24 @@ export default function EditBookPage() {
 
   return (
     <div className="max-w-3xl">
-      <div className="mb-5">
-        <Link href="/admin/books" className="text-sm text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100">
-          ← Back to books
-        </Link>
-        <h1 className="mt-1 text-2xl font-bold text-zinc-900 dark:text-zinc-100">Edit “{book.title}”</h1>
-      </div>
+      <Link
+        href="/admin/books"
+        className="anim-fade-up inline-block text-sm text-zinc-500 transition-colors hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
+      >
+        ← Back to books
+      </Link>
+      <PageHeader title={<>Edit “{book.title}”</>} className="mt-1 !mb-4" />
 
       {saved && (
-        <div className="mb-4">
+        <div className="anim-pop mb-4">
           <Alert kind="info">Saved. Changes are live.</Alert>
         </div>
       )}
 
-      <div className={`${card} p-6`}>
+      <div
+        style={{ animationDelay: "60ms" }}
+        className={`${card} anim-fade-up p-6 transition-shadow duration-300 hover:shadow-md`}
+      >
         <BookForm
           key={version}
           book={book}

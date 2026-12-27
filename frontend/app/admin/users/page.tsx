@@ -5,6 +5,7 @@ import { deleteAdminUser, listAdminUsers, updateAdminUser } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import type { AdminUser } from "@/lib/types";
 import Pagination from "@/components/Pagination";
+import { PageHeader } from "@/components/PageKit";
 import { Alert, Badge, card, input, PageLoader } from "@/components/ui";
 
 function fmtDate(iso: string | null): string {
@@ -91,32 +92,35 @@ export default function AdminUsersPage() {
   }
 
   return (
-    <div>
-      <div className="mb-5">
-        <h1 className="text-2xl font-bold text-zinc-900 dark:text-zinc-100">Users</h1>
-        <p className="text-sm text-zinc-500 dark:text-zinc-400">{count} registered</p>
-      </div>
+    <div className="space-y-4">
+      <PageHeader className="!mb-2" title="Users" subtitle={`${count} registered`} />
 
-      <input
-        className={`${input} mb-4 max-w-sm`}
-        placeholder="Search by username or email…"
-        value={search}
-        onChange={(e) => {
-          setPage(1);
-          setSearch(e.target.value);
-        }}
-      />
+      {error && <Alert>{error}</Alert>}
 
-      {error && <div className="mb-4"><Alert>{error}</Alert></div>}
-
-      <div className={`${card} overflow-x-auto`}>
+      {/* Search bar and table share one card. */}
+      <div
+        style={{ animationDelay: "60ms" }}
+        className={`${card} anim-fade-up overflow-hidden transition-shadow duration-300 hover:shadow-md`}
+      >
+        <div className="border-b border-zinc-100 p-4 dark:border-zinc-800">
+          <input
+            className={`${input} max-w-sm`}
+            placeholder="Search by username or email…"
+            value={search}
+            onChange={(e) => {
+              setPage(1);
+              setSearch(e.target.value);
+            }}
+          />
+        </div>
+        <div className="overflow-x-auto">
         {loading ? (
           <PageLoader />
         ) : users.length === 0 ? (
           <p className="py-16 text-center text-sm text-zinc-500 dark:text-zinc-400">No users found.</p>
         ) : (
           <table className="w-full text-sm">
-            <thead className="border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 text-left text-xs uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+            <thead className="border-b border-zinc-100 dark:border-zinc-800 text-left text-xs uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
               <tr>
                 <th className="px-4 py-3 font-medium">User</th>
                 <th className="px-4 py-3 font-medium">Joined</th>
@@ -131,7 +135,7 @@ export default function AdminUsersPage() {
                 const isMe = me?.id === u.id;
                 const busy = busyId === u.id;
                 return (
-                  <tr key={u.id} className="hover:bg-zinc-50/60 dark:hover:bg-zinc-800/40">
+                  <tr key={u.id} className="transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/40">
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-3">
                         <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-zinc-900 text-xs font-semibold text-white dark:bg-zinc-100 dark:text-zinc-900" aria-hidden>
@@ -215,6 +219,7 @@ export default function AdminUsersPage() {
             </tbody>
           </table>
         )}
+        </div>
       </div>
 
       <Pagination count={count} page={page} onPageChange={setPage} />

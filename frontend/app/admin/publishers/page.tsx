@@ -9,6 +9,7 @@ import { formatPriceExact } from "@/lib/format";
 import type { AdminPublisherRow, PublisherStatus } from "@/lib/types";
 import Pagination from "@/components/Pagination";
 import { PublisherStatusBadge } from "@/components/publisher/StatusBadge";
+import { PageHeader } from "@/components/PageKit";
 import { Alert, card, input, muted, PageLoader } from "@/components/ui";
 
 const TABS: { value: PublisherStatus | ""; label: string }[] = [
@@ -51,13 +52,21 @@ function PublishersInner() {
   }, [load, search]);
 
   return (
-    <div>
-      <div className="mb-5">
-        <h1 className="text-2xl font-bold text-zinc-900 dark:text-zinc-100">Publishers</h1>
-        <p className={`text-sm ${muted}`}>{count} {count === 1 ? "publisher" : "publishers"}</p>
-      </div>
+    <div className="space-y-4">
+      <PageHeader
+        className="!mb-2"
+        title="Publishers"
+        subtitle={`${count} ${count === 1 ? "publisher" : "publishers"}`}
+      />
 
-      <div className="mb-4 flex flex-wrap items-center gap-3">
+      {error && <Alert>{error}</Alert>}
+
+      {/* Filters and table share one card. */}
+      <div
+        style={{ animationDelay: "60ms" }}
+        className={`${card} anim-fade-up overflow-hidden transition-shadow duration-300 hover:shadow-md`}
+      >
+      <div className="flex flex-wrap items-center gap-3 border-b border-zinc-100 p-4 dark:border-zinc-800">
         <div role="tablist" aria-label="Filter by status" className="flex flex-wrap gap-1">
           {TABS.map((t) => {
             const active = status === t.value;
@@ -93,16 +102,14 @@ function PublishersInner() {
         />
       </div>
 
-      {error && <div className="mb-4"><Alert>{error}</Alert></div>}
-
-      <div className={`${card} overflow-x-auto`}>
+      <div className="overflow-x-auto">
         {loading ? (
           <PageLoader />
         ) : rows.length === 0 ? (
           <p className={`py-16 text-center text-sm ${muted}`}>No publishers found.</p>
         ) : (
           <table className="w-full text-sm">
-            <thead className="border-b border-zinc-200 bg-zinc-50 text-left text-xs uppercase tracking-wide text-zinc-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400">
+            <thead className="border-b border-zinc-100 text-left text-xs uppercase tracking-wide text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
               <tr>
                 <th className="px-4 py-3 font-medium">Publisher</th>
                 <th className="px-4 py-3 font-medium">Status</th>
@@ -114,7 +121,7 @@ function PublishersInner() {
             </thead>
             <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
               {rows.map((r) => (
-                <tr key={r.id} className="hover:bg-zinc-50/60 dark:hover:bg-zinc-800/40">
+                <tr key={r.id} className="transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/40">
                   <td className="px-4 py-3">
                     <Link href={`/admin/publishers/${r.id}`} className="font-medium text-zinc-900 hover:underline dark:text-zinc-100">
                       {r.display_name}
@@ -138,6 +145,7 @@ function PublishersInner() {
             </tbody>
           </table>
         )}
+      </div>
       </div>
       <Pagination count={count} page={page} onPageChange={setPage} />
     </div>

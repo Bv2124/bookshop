@@ -37,22 +37,37 @@ export default function ShelfCard({ book, priority = false }: { book: Book; prio
         )}
       </div>
       <div className="mt-2 px-0.5">
-        <p className="truncate text-sm font-semibold text-zinc-900 dark:text-white">{book.title}</p>
-        <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">{book.author_name}</p>
-        <div className="mt-1 flex items-center justify-between">
+        <p className="line-clamp-2 text-sm font-semibold leading-snug text-zinc-900 dark:text-white" title={book.title}>
+          {book.title}
+        </p>
+        {book.author_name && (
+          <p className="mt-0.5 truncate text-xs text-zinc-600 dark:text-zinc-300">{book.author_name}</p>
+        )}
+        <div className="mt-1.5 flex items-center justify-between gap-2">
           {book.average_rating == null ? (
             // Five empty stars read as "nobody likes this"; say what is true instead.
             <span className="text-[11px] text-zinc-600 dark:text-zinc-400">Not rated yet</span>
           ) : (
             <RatingStars value={book.average_rating} size="sm" />
           )}
-          <span className="text-xs font-medium text-zinc-600 dark:text-zinc-300">{priceLabel(book.price)}</span>
+          {!book.is_owned && Number(book.price) !== 0 && (
+            <span className="shrink-0 rounded-md bg-zinc-900/5 px-1.5 py-0.5 text-xs font-bold tabular-nums text-zinc-900 dark:bg-white/10 dark:text-white">
+              {priceLabel(book.price)}
+            </span>
+          )}
         </div>
-        <div className="mt-0.5 flex gap-1 text-xs">
-          {book.has_pdf && <span title="PDF" role="img" aria-label="PDF">📖</span>}
-          {book.has_audio && <span title="Audiobook" role="img" aria-label="Audiobook">🎧</span>}
-          {book.has_video && <span title="Video" role="img" aria-label="Video">🎬</span>}
-        </div>
+        {/* Formats as words, not just icons: what you can do with it at a glance */}
+        <ul className="mt-1.5 flex flex-wrap gap-1 text-[10px] font-semibold" aria-label="Formats">
+          {book.has_pdf && (
+            <li className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-amber-800 dark:text-amber-300">📖 Read</li>
+          )}
+          {book.has_audio && (
+            <li className="rounded-full bg-indigo-500/15 px-1.5 py-0.5 text-indigo-800 dark:text-indigo-300">🎧 Listen</li>
+          )}
+          {book.has_video && (
+            <li className="rounded-full bg-rose-500/15 px-1.5 py-0.5 text-rose-800 dark:text-rose-300">🎬 Watch</li>
+          )}
+        </ul>
       </div>
     </Link>
     <CardPeek book={book} />

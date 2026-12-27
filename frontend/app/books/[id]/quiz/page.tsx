@@ -12,6 +12,7 @@ import ProtectedRoute from "@/components/ProtectedRoute";
 import BookShelf from "@/components/BookShelf";
 import FurtherLinks from "@/components/FurtherLinks";
 import ShelfCard from "@/components/ShelfCard";
+import Reveal from "@/components/Reveal";
 import {
   Alert,
   Badge,
@@ -172,7 +173,7 @@ function QuizContent() {
   return (
     <Container className="max-w-3xl space-y-6">
       <div ref={topRef} className="scroll-mt-20" />
-      <header className="space-y-2">
+      <header className={`${card} anim-fade-up space-y-2 p-5 sm:p-6`}>
         <Link href={bookHref} className={`text-sm hover:underline ${muted}`}>
           ← {book?.title ?? "Back to the book"}
         </Link>
@@ -209,7 +210,7 @@ function QuizContent() {
       ) : (
         <form onSubmit={onSubmit} className="space-y-5" noValidate>
           <div
-            className={`sticky top-14 z-10 -mx-1 rounded-md border border-zinc-200 bg-white/95 px-3 py-2 text-sm backdrop-blur dark:border-zinc-800 dark:bg-zinc-900/95`}
+            className={`sticky top-14 z-10 -mx-1 rounded-lg border border-zinc-200 bg-white/95 px-3 py-2 text-sm shadow-sm backdrop-blur dark:border-zinc-800 dark:bg-zinc-900/95`}
           >
             <div className="flex items-center justify-between">
               <span aria-live="polite" className="font-medium text-zinc-700 dark:text-zinc-300">
@@ -232,7 +233,11 @@ function QuizContent() {
           </div>
 
           {quiz.questions.map((q, qi) => (
-            <fieldset key={q.id} className={`${card} p-5`}>
+            <fieldset
+              key={q.id}
+              className={`${card} p-5 ${qi < 12 ? "anim-fade-up" : ""}`}
+              style={qi < 12 ? { animationDelay: `${80 + qi * 40}ms` } : undefined}
+            >
               <legend className="px-1 text-base font-semibold text-zinc-900 dark:text-zinc-100">
                 <span className={`mr-1.5 text-sm font-normal ${muted}`}>
                   {qi + 1}.
@@ -329,7 +334,7 @@ function ResultsView({
         ref={containerRef}
         tabIndex={-1}
         aria-live="polite"
-        className={`${card} p-6 text-center outline-none`}
+        className={`${card} anim-fade-up p-6 text-center outline-none`}
       >
         <p className={`text-sm ${muted}`}>Your score</p>
         <p className="mt-1 text-4xl font-bold tabular-nums text-zinc-900 dark:text-zinc-100">
@@ -339,9 +344,11 @@ function ResultsView({
           </span>
         </p>
         <div className="mt-3">
+          <span className="anim-pop inline-block" style={{ animationDelay: "250ms" }}>
           <Badge tone={result.passed ? "green" : "red"}>
             {result.passed ? "Passed" : "Not passed yet"}
           </Badge>
+          </span>
         </div>
         <p className={`mt-2 text-sm ${muted}`}>
           Pass mark {result.pass_percent}% · Best score {Math.round(result.best_percent)}%
@@ -367,7 +374,11 @@ function ResultsView({
       </div>
 
       {result.passed && related.length > 0 && (
-        <section aria-labelledby="next-up-heading" className={`${card} space-y-3 p-6`}>
+        <section
+          aria-labelledby="next-up-heading"
+          style={{ animationDelay: "80ms" }}
+          className={`${card} anim-fade-up space-y-3 p-6`}
+        >
           <div>
             <h2 id="next-up-heading" className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
               Next up
@@ -389,7 +400,11 @@ function ResultsView({
         {quiz.questions.map((q, qi) => {
           const r = byQuestion.get(q.id);
           return (
-            <div key={q.id} className={`${card} p-5`}>
+            <div
+              key={q.id}
+              className={`${card} p-5 ${qi < 12 ? "anim-fade-up" : ""}`}
+              style={qi < 12 ? { animationDelay: `${120 + qi * 40}ms` } : undefined}
+            >
               <div className="flex items-start justify-between gap-3">
                 <h3 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
                   <span className={`mr-1.5 text-sm font-normal ${muted}`}>{qi + 1}.</span>
@@ -440,13 +455,15 @@ function ResultsView({
       </section>
 
       {(related.length > 0 || links.length > 0) && (
-        <section aria-labelledby="keep-learning" className={`${card} space-y-5 p-6`}>
-          <h2 id="keep-learning" className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
-            Keep learning
-          </h2>
-          <BookShelf title="Related books" books={related} />
-          <FurtherLinks links={links} />
-        </section>
+        <Reveal>
+          <section aria-labelledby="keep-learning" className={`${card} space-y-5 p-6`}>
+            <h2 id="keep-learning" className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
+              Keep learning
+            </h2>
+            <BookShelf title="Related books" books={related} />
+            <FurtherLinks links={links} />
+          </section>
+        </Reveal>
       )}
     </div>
   );

@@ -9,7 +9,7 @@ import CollectionCard from "@/components/CollectionCard";
 import Pagination from "@/components/Pagination";
 import SearchBar from "@/components/SearchBar";
 import { CollectionGridSkeleton } from "@/components/Skeletons";
-import { LoadError } from "@/components/ui";
+import { card, LoadError } from "@/components/ui";
 
 /** Positive integer from the query string, else 1. */
 function pageParam(raw: string | null): number {
@@ -52,15 +52,15 @@ function CollectionsInner() {
 
   return (
     <Container>
-      <div className="mb-6">
-        <h1 className="text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">Collections</h1>
-        <p className="mt-1 text-zinc-500 dark:text-zinc-400">
-          Curated reading paths — like “1 Year MBA” or “Software Engineer in a Week”.
-          Buy a whole collection once, or pick up books individually.
-        </p>
-      </div>
-
-      <div className="mb-6">
+      {/* Title and search share one panel instead of floating above the grid. */}
+      <div className={`${card} anim-fade-up mb-6 space-y-4 p-5 sm:p-6`}>
+        <div>
+          <h1 className="text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">Collections</h1>
+          <p className="mt-1 text-zinc-500 dark:text-zinc-400">
+            Curated reading paths — like “1 Year MBA” or “Software Engineer in a Week”.
+            Buy a whole collection once, or pick up books individually.
+          </p>
+        </div>
         <SearchBar
           initial={search}
           placeholder="Search collections…"
@@ -74,7 +74,7 @@ function CollectionsInner() {
       ) : loading ? (
         <CollectionGridSkeleton />
       ) : collections.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-zinc-300 dark:border-zinc-700 py-20 text-center">
+        <div className={`${card} anim-fade-up py-20 text-center`}>
           <p className="text-zinc-500 dark:text-zinc-400">
             {search ? <>No collections match “{search}”.</> : <>No collections yet.</>}
           </p>
@@ -84,8 +84,14 @@ function CollectionsInner() {
           className={`grid gap-5 transition-opacity sm:grid-cols-2 lg:grid-cols-3 ${stale ? "opacity-60" : ""}`}
           aria-busy={stale}
         >
-          {collections.map((c) => (
-            <CollectionCard key={c.id} collection={c} />
+          {collections.map((c, i) => (
+            <div
+              key={c.id}
+              className={i < 12 ? "anim-fade-up" : undefined}
+              style={i < 12 ? { animationDelay: `${80 + i * 40}ms` } : undefined}
+            >
+              <CollectionCard collection={c} />
+            </div>
           ))}
         </div>
       )}

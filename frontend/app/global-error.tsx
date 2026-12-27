@@ -7,6 +7,13 @@
 import { useEffect } from "react";
 import { reportClientError } from "@/lib/reportError";
 
+// The app stylesheet may not have loaded, so the card's entrance lives here.
+const GLOBAL_ERROR_CSS = `
+@keyframes ge-in{from{opacity:0;transform:translateY(10px) scale(.98)}to{opacity:1;transform:none}}
+.ge-card{animation:ge-in .45s ease-out backwards}
+@media (prefers-reduced-motion:reduce){.ge-card{animation:none}}
+`;
+
 export default function GlobalError({
   error,
   reset,
@@ -29,13 +36,26 @@ export default function GlobalError({
           alignItems: "center",
           justifyContent: "center",
           fontFamily: "system-ui, sans-serif",
-          background: "#f7f7f8",
+          background: "radial-gradient(ellipse 60% 45% at 50% 30%, rgba(196, 181, 253, 0.35), transparent 70%), #f7f7f8",
           color: "#18181b",
           textAlign: "center",
           padding: 24,
         }}
       >
-        <main style={{ maxWidth: 420 }}>
+        <style>{GLOBAL_ERROR_CSS}</style>
+        <main
+          className="ge-card"
+          style={{
+            maxWidth: 420,
+            width: "100%",
+            boxSizing: "border-box",
+            padding: "40px 24px",
+            borderRadius: 16,
+            border: "1px solid #e4e4e7",
+            background: "rgba(255, 255, 255, 0.8)",
+            boxShadow: "0 1px 2px rgba(0, 0, 0, 0.05)",
+          }}
+        >
           <p style={{ margin: 0, fontSize: 13, fontWeight: 600, letterSpacing: 1, textTransform: "uppercase", opacity: 0.6 }}>
             Vaasi
           </p>

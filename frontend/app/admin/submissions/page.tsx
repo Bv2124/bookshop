@@ -9,6 +9,7 @@ import type { BookSubmission, ReviewStatus } from "@/lib/types";
 import BookCover from "@/components/BookCover";
 import Pagination from "@/components/Pagination";
 import { ReviewStatusBadge } from "@/components/publisher/StatusBadge";
+import { PageHeader } from "@/components/PageKit";
 import { Alert, Badge, btnDanger, btnPrimary, btnSecondary, card, input, label, muted, PageLoader, Spinner } from "@/components/ui";
 
 const TABS: { value: ReviewStatus; label: string }[] = [
@@ -61,15 +62,21 @@ export default function AdminSubmissionsPage() {
   }
 
   return (
-    <div>
-      <div className="mb-5">
-        <h1 className="text-2xl font-bold text-zinc-900 dark:text-zinc-100">Book submissions</h1>
-        <p className={`text-sm ${muted}`}>
-          Books from publishers go live only after you approve them. Rejecting needs a note the publisher will see.
-        </p>
-      </div>
+    <div className="space-y-4">
+      <PageHeader
+        className="!mb-2"
+        title="Book submissions"
+        subtitle="Books from publishers go live only after you approve them. Rejecting needs a note the publisher will see."
+      />
 
-      <div role="tablist" aria-label="Filter by review status" className="mb-4 flex flex-wrap gap-1">
+      {error && <Alert>{error}</Alert>}
+
+      {/* Status tabs head the same card as the queue, so filter and results read as one block. */}
+      <div
+        style={{ animationDelay: "60ms" }}
+        className={`${card} anim-fade-up overflow-hidden transition-shadow duration-300 hover:shadow-md`}
+      >
+      <div role="tablist" aria-label="Filter by review status" className="flex flex-wrap gap-1 border-b border-zinc-100 p-3 dark:border-zinc-800">
         {TABS.map((t) => (
           <button
             key={t.value}
@@ -90,18 +97,20 @@ export default function AdminSubmissionsPage() {
         ))}
       </div>
 
-      {error && <div className="mb-4"><Alert>{error}</Alert></div>}
-
       {loading ? (
         <PageLoader />
       ) : items.length === 0 ? (
-        <div className={`${card} py-16 text-center text-sm ${muted}`}>
+        <div className={`py-16 text-center text-sm ${muted}`}>
           {status === "pending" ? "Nothing waiting — you're all caught up." : "No books here."}
         </div>
       ) : (
-        <ul className="space-y-4">
-          {items.map((b) => (
-            <li key={b.id} className={`${card} flex flex-col gap-4 p-4 sm:flex-row`}>
+        <ul className="divide-y divide-zinc-100 dark:divide-zinc-800">
+          {items.map((b, i) => (
+            <li
+              key={b.id}
+              style={{ animationDelay: `${Math.min(i, 8) * 50}ms` }}
+              className="anim-fade-up flex flex-col gap-4 p-4 transition-colors hover:bg-zinc-50/60 sm:flex-row dark:hover:bg-zinc-800/30"
+            >
               <BookCover src={b.cover_thumb ?? b.cover_image} title={b.title} className="h-36 w-28 shrink-0 rounded-md" />
               <div className="min-w-0 flex-1 space-y-2">
                 <div className="flex flex-wrap items-center gap-2">
@@ -171,6 +180,7 @@ export default function AdminSubmissionsPage() {
           ))}
         </ul>
       )}
+      </div>
       <Pagination count={count} page={page} onPageChange={setPage} />
     </div>
   );

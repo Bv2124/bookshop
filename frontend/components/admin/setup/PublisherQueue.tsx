@@ -8,7 +8,14 @@ import type { AdminPublisherRow } from "@/lib/types";
 import { Alert, Badge, btnDanger, btnPrimary, btnSecondary, card, input, label, muted, Skeleton, Spinner } from "@/components/ui";
 
 /** Pending publisher applications, approved or rejected without leaving the page. */
-export default function PublisherQueue({ onChanged }: { onChanged?: (pending: number) => void }) {
+export default function PublisherQueue({
+  onChanged,
+  index = 0,
+}: {
+  onChanged?: (pending: number) => void;
+  /** Position on the page: staggers the entrance animation. */
+  index?: number;
+}) {
   const [rows, setRows] = useState<AdminPublisherRow[] | null>(null);
   const [count, setCount] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -48,22 +55,30 @@ export default function PublisherQueue({ onChanged }: { onChanged?: (pending: nu
   }
 
   return (
-    <section aria-labelledby="queue-publishers">
-      <div className="mb-2 flex items-baseline justify-between gap-2">
-        <h2 id="queue-publishers" className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
-          Publisher applications {rows && <span className={`text-sm font-normal ${muted}`}>({count} waiting)</span>}
+    <section
+      aria-labelledby="queue-publishers"
+      style={{ animationDelay: `${index * 60}ms` }}
+      className={`${card} anim-fade-up flex flex-col p-5 transition-shadow duration-300 hover:shadow-md`}
+    >
+      <header className="mb-4 flex items-baseline justify-between gap-3">
+        <h2 id="queue-publishers" className="text-sm font-semibold text-zinc-700 dark:text-zinc-300">
+          Publisher applications {rows && <span className={`text-xs font-normal ${muted}`}>({count} waiting)</span>}
         </h2>
-        <Link href="/admin/publishers" className="text-sm underline">All publishers</Link>
-      </div>
+        <Link href="/admin/publishers" className="shrink-0 text-xs text-zinc-500 underline transition-colors hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100">All publishers</Link>
+      </header>
       {error && <div className="mb-3"><Alert>{error}</Alert></div>}
       {rows === null ? (
         <Skeleton className="h-20 w-full" />
       ) : rows.length === 0 ? (
-        <div className={`${card} p-5 text-sm ${muted}`}>No applications waiting. 🎉</div>
+        <p className={`text-sm ${muted}`}>No applications waiting. 🎉</p>
       ) : (
-        <ul className="space-y-3">
-          {rows.map((p) => (
-            <li key={p.id} className={`${card} p-4`}>
+        <ul className="divide-y divide-zinc-100 dark:divide-zinc-800">
+          {rows.map((p, i) => (
+            <li
+              key={p.id}
+              style={{ animationDelay: `${index * 60 + 120 + Math.min(i, 6) * 40}ms` }}
+              className="anim-fade-up -mx-2 rounded-md px-2 py-3 transition-colors hover:bg-zinc-50 first:pt-2 dark:hover:bg-zinc-800/40"
+            >
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0">
                   <p className="font-semibold text-zinc-900 dark:text-zinc-100">{p.display_name}</p>

@@ -5,7 +5,7 @@ import { serverGet } from "@/lib/server/api";
 import { SITE_URL } from "@/lib/site";
 import PrintButton from "@/components/PrintButton";
 import Container from "@/components/Container";
-import { btnSecondary } from "@/components/ui";
+import { btnSecondary, card } from "@/components/ui";
 import type { Certificate } from "@/lib/types";
 
 type Props = { params: Promise<{ code: string }> };
@@ -39,13 +39,15 @@ export default async function CertificatePage({ params }: Props) {
   if (!res.ok && res.status === 404) notFound();
   if (!res.ok)
     return (
-      <Container className="max-w-xl space-y-4 text-center">
-        <p className="text-zinc-700 dark:text-zinc-300">
-          We couldn&apos;t load this certificate right now. Please try again in a moment.
-        </p>
-        <Link href="/" className={btnSecondary}>
-          Go home
-        </Link>
+      <Container className="max-w-xl">
+        <div className={`${card} anim-fade-up space-y-4 p-10 text-center`}>
+          <p className="text-zinc-700 dark:text-zinc-300">
+            We couldn&apos;t load this certificate right now. Please try again in a moment.
+          </p>
+          <Link href="/" className={btnSecondary}>
+            Go home
+          </Link>
+        </div>
       </Container>
     );
 
@@ -57,7 +59,7 @@ export default async function CertificatePage({ params }: Props) {
       {/* The certificate is always light-on-white so a printout looks the same in dark mode. */}
       <article
         aria-label="Certificate of completion"
-        className="certificate rounded-lg border-[6px] border-double border-amber-700/70 bg-white p-8 text-center text-zinc-900 shadow-md sm:p-12"
+        className="certificate anim-fade-up rounded-lg border-[6px] border-double border-amber-700/70 bg-white p-8 text-center text-zinc-900 shadow-md sm:p-12"
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/icon_transparent.webp" alt="Vaasi" width={435} height={200} className="mx-auto h-12 w-auto" />
@@ -94,7 +96,7 @@ export default async function CertificatePage({ params }: Props) {
         </p>
       </article>
 
-      <div className="no-print flex flex-wrap justify-center gap-3">
+      <div className="no-print anim-fade-up flex flex-wrap justify-center gap-3" style={{ animationDelay: "150ms" }}>
         <PrintButton />
         <Link href="/books" className={btnSecondary}>
           Find your next book

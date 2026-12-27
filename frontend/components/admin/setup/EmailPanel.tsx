@@ -4,10 +4,11 @@ import { useState } from "react";
 import { sendTestEmail } from "@/lib/api";
 import { friendlyError } from "@/lib/errors";
 import type { SystemStatus } from "@/lib/types";
-import { Alert, Badge, btnPrimary, card, input, label, muted, Spinner } from "@/components/ui";
+import { DashCard } from "@/components/PageKit";
+import { Alert, Badge, btnPrimary, input, label, muted, Spinner } from "@/components/ui";
 
 /** Email setup: what the server is configured with (no secrets) and a real test send. */
-export default function EmailPanel({ status }: { status: SystemStatus }) {
+export default function EmailPanel({ status, index = 0 }: { status: SystemStatus; index?: number }) {
   const { email } = status;
   const [to, setTo] = useState("");
   const [busy, setBusy] = useState(false);
@@ -45,9 +46,8 @@ export default function EmailPanel({ status }: { status: SystemStatus }) {
   ];
 
   return (
-    <section aria-labelledby="email-setup" className={`${card} p-5`}>
-      <h2 id="email-setup" className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">Email</h2>
-      <p className={`mb-4 text-sm ${muted}`}>
+    <DashCard title="Email" id="email-setup" index={index}>
+      <p className={`-mt-2 mb-4 text-sm ${muted}`}>
         Sends verification codes, password resets, receipts and publisher notices.
       </p>
 
@@ -84,7 +84,7 @@ export default function EmailPanel({ status }: { status: SystemStatus }) {
       </form>
 
       {result && (
-        <div className="mt-3" role="status">
+        <div className="anim-fade-up mt-3" role="status">
           {result.ok ? <Alert kind="info">{result.text}</Alert> : <Alert>{result.text}</Alert>}
         </div>
       )}
@@ -105,6 +105,6 @@ DJANGO_DEFAULT_FROM_EMAIL=Vaasi <you@gmail.com>`}</pre>
           <p>For Gmail, turn on 2-Step Verification and create an app password at myaccount.google.com/apppasswords.</p>
         </div>
       </details>
-    </section>
+    </DashCard>
   );
 }

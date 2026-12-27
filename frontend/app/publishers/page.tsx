@@ -10,6 +10,7 @@ import PublisherLogo from "@/components/publisher/PublisherLogo";
 import Pagination from "@/components/Pagination";
 import SearchBar from "@/components/SearchBar";
 import { RowsSkeleton } from "@/components/Skeletons";
+import { PageHeader } from "@/components/PageKit";
 import { card, LoadError, muted } from "@/components/ui";
 
 function pageParam(raw: string | null): number {
@@ -45,17 +46,22 @@ function PublishersInner() {
 
   return (
     <Container>
-      <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">Publishers</h1>
-          <p className={`mt-1 ${muted}`}>Independent publishers and authors selling their books on Vaasi.</p>
-        </div>
-        <Link href="/publisher/apply" className="text-sm font-medium text-zinc-700 underline underline-offset-2 dark:text-zinc-300">
-          Sell on Vaasi →
-        </Link>
-      </div>
+      <PageHeader
+        className="!mb-4"
+        title="Publishers"
+        subtitle="Independent publishers and authors selling their books on Vaasi."
+        actions={
+          <Link
+            href="/publisher/apply"
+            className="group text-sm font-medium text-zinc-700 underline underline-offset-2 dark:text-zinc-300"
+          >
+            Sell on Vaasi{" "}
+            <span className="inline-block transition-transform duration-200 group-hover:translate-x-1">→</span>
+          </Link>
+        }
+      />
 
-      <div className="mb-6">
+      <div className="anim-fade-up mb-4" style={{ animationDelay: "60ms" }}>
         <SearchBar
           initial={search}
           placeholder="Search publishers…"
@@ -69,21 +75,25 @@ function PublishersInner() {
       ) : loading ? (
         <RowsSkeleton count={6} rowClassName="h-24" />
       ) : items.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-zinc-300 py-20 text-center dark:border-zinc-700">
+        <div className={`${card} anim-fade-up py-20 text-center`}>
           <p className={muted}>{search ? <>No publishers match “{search}”.</> : <>No publishers yet.</>}</p>
         </div>
       ) : (
         <ul
-          className={`grid gap-5 transition-opacity sm:grid-cols-2 lg:grid-cols-3 ${stale ? "opacity-60" : ""}`}
+          className={`grid gap-4 transition-opacity sm:grid-cols-2 lg:grid-cols-3 ${stale ? "opacity-60" : ""}`}
           aria-busy={stale}
         >
-          {items.map((p) => (
-            <li key={p.id}>
+          {items.map((p, n) => (
+            <li key={p.id} className="anim-fade-up" style={{ animationDelay: `${Math.min(120 + n * 40, 600)}ms` }}>
               <Link
                 href={`/publishers/${p.slug}`}
-                className={`${card} flex h-full items-start gap-4 p-4 transition-shadow hover:shadow-md`}
+                className={`${card} group flex h-full items-start gap-4 p-4 transition duration-300 hover:-translate-y-0.5 hover:shadow-md`}
               >
-                <PublisherLogo src={p.logo} name={p.display_name} className="h-14 w-14 shrink-0 rounded-lg text-xl" />
+                <PublisherLogo
+                  src={p.logo}
+                  name={p.display_name}
+                  className="h-14 w-14 shrink-0 rounded-lg text-xl transition-transform duration-300 group-hover:scale-105"
+                />
                 <div className="min-w-0">
                   <p className="truncate font-semibold text-zinc-900 dark:text-zinc-100">{p.display_name}</p>
                   <p className={`text-xs ${muted}`}>{p.book_count} {p.book_count === 1 ? "book" : "books"}</p>
@@ -96,7 +106,7 @@ function PublishersInner() {
       )}
 
       {!loading && !error && (
-        <div className="mt-6">
+        <div className="mt-4">
           <Pagination count={count} page={page} onPageChange={(p) => setQuery({ page: p })} />
         </div>
       )}

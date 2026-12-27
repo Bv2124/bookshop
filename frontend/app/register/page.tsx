@@ -7,9 +7,9 @@ import { useAuth } from "@/lib/auth";
 import { ApiError } from "@/lib/api";
 import { safeNext } from "@/lib/navigation";
 import { isValidEmail } from "@/lib/validation";
-import Container from "@/components/Container";
 import GoogleSignIn from "@/components/GoogleSignIn";
-import { Alert, btnPrimary, card, input, label, muted, Spinner } from "@/components/ui";
+import { AuthCard, proseLink } from "@/components/PageShell";
+import { Alert, btnPrimary, input, label, muted, Spinner } from "@/components/ui";
 import PasswordInput from "@/components/PasswordInput";
 
 type Field = "username" | "email" | "password";
@@ -101,20 +101,21 @@ function RegisterForm() {
     [...extra, errors[k] ? `${k}-error` : ""].filter(Boolean).join(" ") || undefined;
 
   return (
-    <Container>
-      <div className="mx-auto max-w-sm">
-        <Link href="/" className="mb-6 flex flex-col items-center gap-3" aria-label="Vaasi home">
-          <img src="/icon_transparent.webp" alt="Vaasi" width={435} height={200} className="h-12 w-auto" />
-          <span className="font-serif text-xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">
-            vaasi
-          </span>
-        </Link>
-        <h1 className="mb-6 text-center text-2xl font-bold text-zinc-900 dark:text-zinc-100">
-          Create your account
-        </h1>
-      <form onSubmit={onSubmit} className={`${card} space-y-4 p-6`}>
+    <AuthCard
+      brand
+      title="Create your account"
+      footer={
+        <>
+          Already have an account?{" "}
+          <Link href={loginHref} className={proseLink}>
+            Log in
+          </Link>
+        </>
+      }
+    >
+      <form onSubmit={onSubmit} className="space-y-4">
         {formError && (
-          <div role="alert">
+          <div role="alert" className="anim-fade-up">
             <Alert>{formError}</Alert>
           </div>
         )}
@@ -179,14 +180,7 @@ function RegisterForm() {
           {busy ? <Spinner /> : "Create account"}
         </button>
       </form>
-      <p className="mt-4 text-center text-sm text-zinc-500 dark:text-zinc-400">
-        Already have an account?{" "}
-        <Link href={loginHref} className="font-medium text-zinc-900 underline dark:text-zinc-100">
-          Log in
-        </Link>
-        </p>
-      </div>
-    </Container>
+    </AuthCard>
   );
 }
 

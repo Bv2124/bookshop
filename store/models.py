@@ -293,6 +293,11 @@ class Book(models.Model):
     # Alternative to uploading: an external (e.g. CDN) video URL. When set, the
     # streaming endpoint redirects owners here instead of serving a local file.
     video_url = models.URLField(blank=True, default="")
+    # Optional WebVTT subtitles for the video. Protected like the media itself and
+    # streamed with a "captions" ticket (see BookViewSet.captions).
+    video_captions = models.FileField(
+        storage=get_protected_storage, upload_to="captions/", blank=True, null=True
+    )
     # Length of the audiobook in seconds (used to compute listening progress).
     audio_duration = models.PositiveIntegerField(blank=True, null=True)
     # Length of the video in seconds.
@@ -380,6 +385,33 @@ class Book(models.Model):
     def has_video(self) -> bool:
         return bool(self.video_file or self.video_url)
 
+    @property
+    def has_captions(self) -> bool:
+        return bool(self.video_captions)
+
+
+class BookChapter(models.Model):
+    """A chapter of a book, located in each format it exists in: the PDF page it
+    starts on and where it starts in the audiobook and the video (seconds).
+    Any of the three may be blank when that format doesn't have the chapter.
+
+    Chapters drive the chapter lists and scrubber marks in the players, "sleep at
+    the end of this chapter", end-of-chapter checkpoints, and read-along (an audio
+    position is mapped to a PDF page between chapters that have both)."""
+
+    book = models.ForeignKey(Book, on_delete=models.CASCADE, related_name="chapters")
+    title = models.CharField(max_length=200)
+    position = models.PositiveSmallIntegerField(default=0)
+    page = models.PositiveIntegerField(null=True, blank=True)
+    audio_start = models.FloatField(null=True, blank=True)
+    video_start = models.FloatField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["position", "id"]
+
+    def __str__(self):
+        return f"{self.book}: {self.title}"
+
 
 class Purchase(models.Model):
     """A user's ownership of a book (created by the simulated purchase flow)."""
@@ -426,6 +458,9 @@ class ReadingProgress(models.Model):
     video_position = models.FloatField(default=0)
     # 0–100, reflecting whichever medium the user last engaged with.
     percent = models.FloatField(default=0)
+    # The format of the last save ("read" / "listen" / "watch"), so "continue"
+    # buttons and reminder emails open the one they were actually using.
+    last_medium = models.CharField(max_length=6, blank=True, default="")
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -438,6 +473,11 @@ class ReadingProgress(models.Model):
 
 
 class Bookmark(models.Model):
+    """A saved place: a PDF page, or a moment (``position`` seconds) in the
+    audiobook or video."""
+
+    MEDIUM_CHOICES = [("pdf", "PDF"), ("audio", "Audio"), ("video", "Video")]
+
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
@@ -446,19 +486,24 @@ class Bookmark(models.Model):
     book = models.ForeignKey(
         Book, on_delete=models.CASCADE, related_name="bookmarks"
     )
-    page = models.PositiveIntegerField()
+    page = models.PositiveIntegerField(default=1)
+    medium = models.CharField(max_length=5, choices=MEDIUM_CHOICES, default="pdf")
+    position = models.FloatField(null=True, blank=True)
     label = models.CharField(max_length=200, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        ordering = ["page"]
+        ordering = ["page", "position"]
 
     def __str__(self):
         return f"Bookmark p{self.page} of {self.book}"
 
 
 class Annotation(models.Model):
-    """A page-level highlight/note: the selected text plus the user's note."""
+    """A highlight/note: on a PDF page (selected text plus the note), or at a
+    moment (``position`` seconds) in the audiobook or video."""
+
+    MEDIUM_CHOICES = [("pdf", "PDF"), ("audio", "Audio"), ("video", "Video")]
 
     COLOR_CHOICES = [
         ("yellow", "Yellow"),
@@ -475,7 +520,9 @@ class Annotation(models.Model):
     book = models.ForeignKey(
         Book, on_delete=models.CASCADE, related_name="annotations"
     )
-    page = models.PositiveIntegerField()
+    page = models.PositiveIntegerField(default=1)
+    medium = models.CharField(max_length=5, choices=MEDIUM_CHOICES, default="pdf")
+    position = models.FloatField(null=True, blank=True)
     quoted_text = models.TextField(blank=True)
     note = models.TextField(blank=True)
     color = models.CharField(max_length=10, choices=COLOR_CHOICES, default="yellow")
@@ -959,6 +1006,11 @@ class QuizQuestion(models.Model):
     # Shown after answering, whether right or wrong - the "learning" part.
     explanation = models.CharField(max_length=500, blank=True, default="")
     position = models.PositiveSmallIntegerField(default=0)
+    # Optional: the chapter this question checks. Such questions are also offered
+    # as a quick "checkpoint" when the reader finishes that chapter.
+    chapter = models.ForeignKey(
+        BookChapter, on_delete=models.SET_NULL, null=True, blank=True, related_name="questions"
+    )
 
     class Meta:
         ordering = ["position", "id"]
@@ -1171,6 +1223,9 @@ class ReadingActivity(models.Model):
     )
     date = models.DateField()
     events = models.PositiveIntegerField(default=1)
+    # Time spent reading/listening/watching that day, reported by the players
+    # (for the daily goal). Approximate by design: clients report capped chunks.
+    seconds = models.PositiveIntegerField(default=0)
 
     class Meta:
         ordering = ["-date"]
@@ -1217,6 +1272,8 @@ class UserProfile(models.Model):
     )
     # Reminder / new-release emails. Transactional mail (codes, receipts) ignores it.
     marketing_opt_in = models.BooleanField(default=True)
+    # Minutes a day the reader wants to spend with their books (0 = no goal).
+    daily_goal_minutes = models.PositiveSmallIntegerField(default=15)
     last_engagement_email_at = models.DateTimeField(null=True, blank=True)
 
     def __str__(self):

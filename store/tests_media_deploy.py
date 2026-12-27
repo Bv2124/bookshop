@@ -105,6 +105,99 @@ class DeployWipesDiskTests(_TempMedia, TestCase):
             self.assertEqual(fh.read(), original)
 
 
+@override_settings(STORAGES=DISK_ONLY_STORAGES)
+class RealCoverTests(_TempMedia, TestCase):
+    """Real works get their bundled published cover; invented titles keep the generated one."""
+
+    def setUp(self):
+        super().setUp()
+        from store import covers
+        author = Author.objects.create(name="Bram Stoker")
+        self.real = covers.real_cover_bytes("Dracula")
+        self.book = Book.objects.create(
+            title="Dracula", author=author, price="5.00", is_published=True, published="1897-05-26"
+        )
+        # Start from a generated cover, as seed_showcase used to leave it.
+        self.book.cover_image.save(
+            "showcase-dracula.webp", covers.render_book_cover("Dracula", "Bram Stoker"), save=True
+        )
+        self.book.refresh_from_db()
+        self.generated_thumb = self._read(self.book.cover_thumb)
+
+    @staticmethod
+    def _read(field):
+        with field.storage.open(field.name, "rb") as fh:
+            return fh.read()
+
+    def test_every_mapped_file_is_bundled_and_a_valid_image(self):
+        from store import covers
+        for title in covers.REAL_COVER_FILES:
+            data = covers.real_cover_bytes(title)
+            self.assertIsNotNone(data, title)
+            Image.open(io.BytesIO(data)).verify()
+        for title in covers.REAL_COLLECTION_FILES:
+            for kind in ("cover", "promo"):
+                data = covers.real_collection_bytes(title, kind)
+                self.assertIsNotNone(data, (title, kind))
+                Image.open(io.BytesIO(data)).verify()
+
+    def test_invented_titles_have_no_real_cover(self):
+        from store import covers
+        self.assertIsNone(covers.real_cover_bytes("Python in an Afternoon"))
+        self.assertIsNone(covers.real_cover(""))
+
+    def test_seed_covers_replaces_generated_cover_and_thumb(self):
+        out = io.StringIO()
+        call_command("seed_covers", stdout=out)
+        self.book.refresh_from_db()
+        self.assertTrue(os.path.basename(self.book.cover_image.name).startswith("real-"))
+        self.assertEqual(self._read(self.book.cover_image), self.real)
+        self.assertNotEqual(self._read(self.book.cover_thumb), self.generated_thumb)
+        self.assertIn("real 1", out.getvalue())
+
+    def test_seed_covers_is_idempotent_for_real_covers(self):
+        call_command("seed_covers", stdout=io.StringIO())
+        self.book.refresh_from_db()
+        name = self.book.cover_image.name
+        out = io.StringIO()
+        call_command("seed_covers", stdout=out)
+        self.book.refresh_from_db()
+        self.assertEqual(self.book.cover_image.name, name)
+        self.assertIn("real 0", out.getvalue())
+
+    def test_seed_covers_keeps_an_uploaded_cover(self):
+        from django.core.files.base import ContentFile
+        self.book.cover_image.save("my-scan.png", ContentFile(_png_bytes()), save=True)
+        name = self.book.cover_image.name
+        call_command("seed_covers", stdout=io.StringIO())
+        self.book.refresh_from_db()
+        self.assertEqual(self.book.cover_image.name, name)
+
+    def test_collection_gets_its_bundled_pictures(self):
+        from store import covers
+        from store.models import Collection
+        col = Collection.objects.create(title="Gothic and Wonder Classics", slug="gothic")
+        col.cover_image.save("showcase-gothic.webp",
+                             covers.render_collection_cover(col.title), save=True)
+        call_command("seed_covers", "--collections", stdout=io.StringIO())
+        col.refresh_from_db()
+        self.assertEqual(self._read(col.cover_image),
+                         covers.real_collection_bytes(col.title, "cover"))
+        self.assertEqual(self._read(col.promo_image),
+                         covers.real_collection_bytes(col.title, "promo"))
+        name = col.promo_image.name
+        call_command("seed_covers", "--collections", stdout=io.StringIO())  # idempotent
+        col.refresh_from_db()
+        self.assertEqual(col.promo_image.name, name)
+
+    def test_real_cover_restored_after_disk_wipe(self):
+        call_command("seed_covers", stdout=io.StringIO())
+        self.wipe_disk()
+        call_command("seed_covers", stdout=io.StringIO())
+        self.book.refresh_from_db()
+        self.assertEqual(self._read(self.book.cover_image), self.real)
+
+
 class MediaMountPrefixTests(TestCase):
     def test_relative_and_absolute_urls_mount_the_path(self):
         local = FileSystemStorage(location=tempfile.gettempdir())

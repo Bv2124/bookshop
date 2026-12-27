@@ -130,3 +130,49 @@ def grade(user, quiz: Quiz, questions: list, answers) -> dict:
         "certificate_code": certificate.code if certificate else None,
         "results": results,
     }
+
+
+# ---------------------------------------------------------------------------
+# Chapter checkpoints: one or two practice questions at the end of a chapter.
+# They never create a QuizAttempt (the graded quiz and its certificate are
+# separate) - it's retrieval practice, not a test.
+# ---------------------------------------------------------------------------
+
+CHECKPOINT_SIZE = 2
+
+
+def checkpoint_questions(quiz: Quiz, chapter_id: int) -> list:
+    return [q for q in playable_questions(quiz) if q.chapter_id == chapter_id][:CHECKPOINT_SIZE]
+
+
+def checkpoint_payload(questions: list) -> dict:
+    return {
+        "questions": [
+            {
+                "id": q.id,
+                "text": q.text,
+                "choices": [{"id": c.id, "text": c.text} for c in q.playable_choices],
+            }
+            for q in questions
+        ]
+    }
+
+
+def check_answer(quiz: Quiz, question_id, choice_id) -> dict:
+    """Mark one practice answer: right or wrong, the right choice, why."""
+    try:
+        qid, cid = int(question_id), int(choice_id)
+    except (TypeError, ValueError):
+        raise QuizInputError("Question and choice ids must be numbers.")
+    question = next((q for q in playable_questions(quiz) if q.id == qid), None)
+    if question is None:
+        raise QuizInputError("That question isn't part of this book's quiz.")
+    if cid not in {c.id for c in question.playable_choices}:
+        raise QuizInputError("That choice doesn't belong to the question.")
+    correct = next(c for c in question.playable_choices if c.is_correct)
+    return {
+        "question_id": qid,
+        "correct": cid == correct.id,
+        "correct_choice_id": correct.id,
+        "explanation": question.explanation,
+    }

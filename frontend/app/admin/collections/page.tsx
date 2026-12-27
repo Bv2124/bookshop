@@ -6,6 +6,7 @@ import { deleteCollection, listCollections } from "@/lib/api";
 import type { Collection } from "@/lib/types";
 import { formatPrice } from "@/lib/format";
 import Pagination from "@/components/Pagination";
+import { PageHeader } from "@/components/PageKit";
 import { Alert, Badge, btnPrimary, card, input, PageLoader } from "@/components/ui";
 
 export default function AdminCollectionsPage() {
@@ -49,35 +50,40 @@ export default function AdminCollectionsPage() {
   }
 
   return (
-    <div>
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-zinc-900 dark:text-zinc-100">Collections</h1>
-          <p className="text-sm text-zinc-500 dark:text-zinc-400">{count} total</p>
-        </div>
-        <Link href="/admin/collections/new" className={btnPrimary}>🗂️ New collection</Link>
-      </div>
-
-      <input
-        className={`${input} mb-4 max-w-sm`}
-        placeholder="Search collections…"
-        value={search}
-        onChange={(e) => {
-          setPage(1);
-          setSearch(e.target.value);
-        }}
+    <div className="space-y-4">
+      <PageHeader
+        className="!mb-2"
+        title="Collections"
+        subtitle={`${count} total`}
+        actions={<Link href="/admin/collections/new" className={btnPrimary}>🗂️ New collection</Link>}
       />
 
-      {error && <div className="mb-4"><Alert>{error}</Alert></div>}
+      {error && <Alert>{error}</Alert>}
 
-      <div className={`${card} overflow-x-auto`}>
+      {/* Search bar and table share one card. */}
+      <div
+        style={{ animationDelay: "60ms" }}
+        className={`${card} anim-fade-up overflow-hidden transition-shadow duration-300 hover:shadow-md`}
+      >
+        <div className="border-b border-zinc-100 p-4 dark:border-zinc-800">
+          <input
+            className={`${input} max-w-sm`}
+            placeholder="Search collections…"
+            value={search}
+            onChange={(e) => {
+              setPage(1);
+              setSearch(e.target.value);
+            }}
+          />
+        </div>
+        <div className="overflow-x-auto">
         {loading ? (
           <PageLoader />
         ) : collections.length === 0 ? (
           <p className="py-16 text-center text-sm text-zinc-500 dark:text-zinc-400">No collections yet.</p>
         ) : (
           <table className="w-full text-sm">
-            <thead className="border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 text-left text-xs uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+            <thead className="border-b border-zinc-100 dark:border-zinc-800 text-left text-xs uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
               <tr>
                 <th className="px-4 py-3 font-medium">Collection</th>
                 <th className="px-4 py-3 font-medium">Books</th>
@@ -88,7 +94,7 @@ export default function AdminCollectionsPage() {
             </thead>
             <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
               {collections.map((c) => (
-                <tr key={c.id} className="hover:bg-zinc-50/60 dark:hover:bg-zinc-800/40">
+                <tr key={c.id} className="transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/40">
                   <td className="px-4 py-3">
                     <p className="font-medium text-zinc-900 dark:text-zinc-100">{c.title}</p>
                     <p className="truncate text-xs text-zinc-500 dark:text-zinc-400">{c.tagline || c.slug}</p>
@@ -132,6 +138,7 @@ export default function AdminCollectionsPage() {
             </tbody>
           </table>
         )}
+        </div>
       </div>
 
       <Pagination count={count} page={page} onPageChange={setPage} />

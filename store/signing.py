@@ -35,7 +35,7 @@ from django.core import signing
 # signing context that happens to share SECRET_KEY.
 _SALT = "store.media-ticket.v1"
 
-VALID_KINDS = ("pdf", "audio", "video")
+VALID_KINDS = ("pdf", "audio", "video", "captions")
 
 
 def ttl_seconds() -> int:

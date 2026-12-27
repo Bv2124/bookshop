@@ -32,7 +32,7 @@ export default function PublisherGuard({ children }: { children: React.ReactNode
   if (onApply || status === "approved") return <>{children}</>;
 
   return (
-    <div className={`${card} mx-auto max-w-xl space-y-3 p-6`}>
+    <div className={`${card} anim-fade-up mx-auto max-w-xl space-y-3 p-6`}>
       {status === "pending" && (
         <>
           <h1 className="text-xl font-bold text-zinc-900 dark:text-zinc-100">Application under review</h1>

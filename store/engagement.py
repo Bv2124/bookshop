@@ -221,15 +221,64 @@ def _compose_abandoned(user, payment):
     return f"Still thinking about {title}?", text, html, unsub
 
 
+# Typical reading pace for the "about N minutes left" line when only pages are known.
+MINUTES_PER_PAGE = 1.5
+
+
+def _minutes(seconds: float) -> str:
+    m = max(1, round(seconds / 60))
+    if m < 60:
+        return f"{m} minute{'s' if m != 1 else ''}"
+    h, rest = divmod(m, 60)
+    return f"{h} h {rest} min" if rest else f"{h} hour{'s' if h != 1 else ''}"
+
+
+def continue_details(progress) -> dict:
+    """Where a "continue" email should send the reader and what to say: the format
+    they last used (straight into the player, which resumes the position), and
+    roughly how long is left in it."""
+    book = progress.book
+    medium = progress.last_medium or (
+        "listen" if progress.audio_position > 0
+        else "watch" if progress.video_position > 0
+        else "read"
+    )
+    path, verb, left = f"/books/{book.id}", "Keep reading", ""
+    if medium == "listen" and book.audio_file:
+        path, verb = f"/listen/{book.id}", "Keep listening"
+        if book.audio_duration:
+            remaining = book.audio_duration - progress.audio_position
+            if remaining > 30:
+                left = f"About {_minutes(remaining)} of listening left."
+    elif medium == "watch" and (book.video_file or book.video_url):
+        path, verb = f"/watch/{book.id}", "Keep watching"
+        if book.video_duration:
+            remaining = book.video_duration - progress.video_position
+            if remaining > 30:
+                left = f"About {_minutes(remaining)} of video left."
+    elif book.pdf_file:
+        path = f"/read/{book.id}"
+        if book.page_count and book.page_count > progress.last_page:
+            pages = book.page_count - progress.last_page
+            left = (
+                f"{pages} page{'s' if pages != 1 else ''} to go, "
+                f"about {_minutes(pages * MINUTES_PER_PAGE * 60)} at an easy pace."
+            )
+    return {"url": _site(path), "verb": verb, "left": left}
+
+
 def _compose_continue(user, progress):
     book = progress.book
-    url = _site(f"/books/{book.id}")
+    info = continue_details(progress)
+    intro = f"You're {round(progress.percent)}% of the way through. A little each day adds up."
+    if info["left"]:
+        intro = f"{intro} {info['left']}"
     text, html, unsub = _wrap(
         user,
         "Pick up where you left off",
-        f"You're {round(progress.percent)}% of the way through. A little each day adds up:",
-        [(book.title, f"by {book.author.name}", url)],
-        ("Keep reading", url),
+        intro,
+        [(book.title, f"by {book.author.name}", info["url"])],
+        (info["verb"], info["url"]),
     )
     return f"Continue {book.title}", text, html, unsub
 

@@ -126,6 +126,9 @@ REST_FRAMEWORK = {
         # Free PDF samples (public, but each miss builds a PDF), promo-code
         # lookups (stops code guessing) and first-party analytics events.
         "sample": os.environ.get("DJANGO_THROTTLE_SAMPLE", "30/min"),
+        # 30-second audio/video previews: a media element sends a few Range
+        # requests per play, so this is looser than the PDF sample.
+        "preview": os.environ.get("DJANGO_THROTTLE_PREVIEW", "120/min"),
         "promo": os.environ.get("DJANGO_THROTTLE_PROMO", "20/min"),
         "events": os.environ.get("DJANGO_THROTTLE_EVENTS", "120/min"),
     },

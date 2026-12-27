@@ -5,7 +5,7 @@ import { ApiError, createMyBook, submitMyBook, updateMyBook } from "@/lib/api";
 import { serverMessage } from "@/lib/errors";
 import type { PublisherBook } from "@/lib/types";
 import { isYouTube } from "@/lib/youtube";
-import { FileField } from "@/components/admin/BookForm";
+import { COVER_FALLBACK_HINT, FileField } from "@/components/admin/BookForm";
 import { ReviewStatusBadge } from "@/components/publisher/StatusBadge";
 import { Alert, btnPrimary, btnSecondary, input, label, muted, Spinner } from "@/components/ui";
 
@@ -119,7 +119,7 @@ export default function PublisherBookForm({
       }}
       className="space-y-5"
     >
-      <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-4 text-sm dark:border-zinc-800 dark:bg-zinc-950">
+      <div className="rounded-lg border border-zinc-200 p-4 text-sm dark:border-zinc-800">
         <p className="font-medium text-zinc-900 dark:text-zinc-100">How review works</p>
         <ol className={`mt-1 list-decimal space-y-0.5 pl-5 ${muted}`}>
           <li>Save your book as a draft — only you can see it.</li>
@@ -211,8 +211,9 @@ export default function PublisherBookForm({
           readable, listenable or watchable file before sending the book for review.
         </p>
         <div className="grid gap-4 sm:grid-cols-2">
-          <FileField id="pb-cover" text="Cover image" accept="image/*" inputRef={coverRef}
-            alreadyHas={Boolean(current?.cover_image)} />
+          <FileField id="pb-cover" text="Cover photo" accept="image/*" inputRef={coverRef}
+            alreadyHas={Boolean(current?.cover_image)}
+            hint={current?.cover_image ? undefined : COVER_FALLBACK_HINT} />
           <FileField id="pb-pdf" text="PDF (read)" accept="application/pdf" inputRef={pdfRef}
             alreadyHas={current?.has_pdf} />
           <FileField id="pb-audio" text="Audiobook (listen)" accept="audio/*" inputRef={audioRef}

@@ -9,6 +9,9 @@ import SplashScreen from "@/components/SplashScreen";
 import OfflineBanner from "@/components/OfflineBanner";
 import ServerWakeNotice from "@/components/ServerWakeNotice";
 import ClientBoot from "@/components/ClientBoot";
+import CursorGlitter from "@/components/CursorGlitter";
+import Toaster from "@/components/Toaster";
+import { AudioProvider } from "@/components/media/AudioProvider";
 
 import { SITE_URL as SITE } from "@/lib/site";
 
@@ -75,9 +78,15 @@ export default function RootLayout({
             <ServerWakeNotice />
             <OfflineBanner />
             <ClientBoot />
-            {/* Full-bleed by default; content pages wrap themselves in <Container>. */}
-            <main id="main" tabIndex={-1} className="min-h-[calc(100vh-4rem)]">{children}</main>
-            <Footer />
+            <CursorGlitter />
+            <Toaster />
+            {/* One audiobook engine for the whole app: playback carries on in a
+                mini-player while the listener browses. */}
+            <AudioProvider>
+              {/* Full-bleed by default; content pages wrap themselves in <Container>. */}
+              <main id="main" tabIndex={-1} className="min-h-[calc(100vh-4rem)]">{children}</main>
+              <Footer />
+            </AudioProvider>
           </AuthProvider>
         </ThemeProvider>
       </body>

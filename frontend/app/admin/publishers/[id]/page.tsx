@@ -18,8 +18,8 @@ import { friendlyError, serverMessage } from "@/lib/errors";
 import { formatPriceExact } from "@/lib/format";
 import type { AdminPublisher, EarningEntry, Payout } from "@/lib/types";
 import EarningsTable from "@/components/publisher/EarningsTable";
-import StatCard from "@/components/publisher/StatCard";
 import Pagination from "@/components/Pagination";
+import { DashCard, PageHeader, StatCard } from "@/components/PageKit";
 import { PublisherStatusBadge } from "@/components/publisher/StatusBadge";
 import {
   Alert,
@@ -183,21 +183,28 @@ export default function AdminPublisherDetailPage() {
           : [{ action: "reinstate", label: "Reinstate" }];
 
   return (
-    <div className="max-w-5xl space-y-6">
-      <Link href="/admin/publishers" className={`text-sm ${muted} hover:underline`}>← All publishers</Link>
+    <div className="max-w-5xl space-y-4">
+      <Link
+        href="/admin/publishers"
+        className={`anim-fade-up inline-block text-sm ${muted} transition-colors hover:text-zinc-900 hover:underline dark:hover:text-zinc-100`}
+      >
+        ← All publishers
+      </Link>
 
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="flex flex-wrap items-center gap-2 text-2xl font-bold text-zinc-900 dark:text-zinc-100">
+      <PageHeader
+        className="!mb-0"
+        title={
+          <span className="flex flex-wrap items-center gap-2">
             {pub.display_name} <PublisherStatusBadge status={pub.status} />
-          </h1>
-          <p className={`text-sm ${muted}`}>
+          </span>
+        }
+        subtitle={
+          <>
             {pub.user.username} · {pub.user.email}{" "}
             {pub.user.email_verified ? "(verified)" : "(email not verified)"}
-          </p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {actions.map((a) => (
+          </>
+        }
+        actions={actions.map((a) => (
             <button
               key={a.action}
               className={a.danger ? btnDanger : btnPrimary}
@@ -211,15 +218,14 @@ export default function AdminPublisherDetailPage() {
               {a.label}
             </button>
           ))}
-        </div>
-      </div>
+      />
 
       {error && <Alert>{error}</Alert>}
-      {notice && <p role="status" className="text-sm font-medium text-green-700 dark:text-green-400">{notice}</p>}
+      {notice && <p role="status" className="anim-fade-up text-sm font-medium text-green-700 dark:text-green-400">{notice}</p>}
 
       {pending && (
         <form
-          className={`${card} space-y-3 p-5`}
+          className={`${card} anim-fade-up space-y-3 p-5`}
           onSubmit={(e) => {
             e.preventDefault();
             void doAction(pending);
@@ -241,15 +247,38 @@ export default function AdminPublisherDetailPage() {
         </form>
       )}
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard label="Balance due" value={formatPriceExact(pub.balance)} accent />
-        <StatCard label="Lifetime net" value={formatPriceExact(pub.lifetime_net)} />
-        <StatCard label="Paid out" value={formatPriceExact(pub.paid_out)} />
-        <StatCard label="Books" value={pub.book_count} hint={pub.pending_books ? `${pub.pending_books} in review` : undefined} />
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <StatCard
+          index={0}
+          label="Balance due"
+          value={Number(pub.balance) || 0}
+          format={formatPriceExact}
+          accent="bg-teal-500"
+        />
+        <StatCard
+          index={1}
+          label="Lifetime net"
+          value={Number(pub.lifetime_net) || 0}
+          format={formatPriceExact}
+          accent="bg-indigo-500"
+        />
+        <StatCard
+          index={2}
+          label="Paid out"
+          value={Number(pub.paid_out) || 0}
+          format={formatPriceExact}
+          accent="bg-emerald-500"
+        />
+        <StatCard
+          index={3}
+          label="Books"
+          value={pub.book_count}
+          hint={pub.pending_books ? `${pub.pending_books} in review` : undefined}
+          accent="bg-violet-500"
+        />
       </div>
 
-      <section className={`${card} p-5`} aria-labelledby="pd-details">
-        <h2 id="pd-details" className="mb-3 text-sm font-semibold text-zinc-900 dark:text-zinc-100">Application</h2>
+      <DashCard title="Application" id="pd-details" index={4}>
         <dl className="grid gap-4 sm:grid-cols-2">
           <Detail term="About">{pub.bio}</Detail>
           <Detail term="Website">
@@ -270,10 +299,10 @@ export default function AdminPublisherDetailPage() {
             </Detail>
           )}
         </dl>
-      </section>
+      </DashCard>
 
-      <form onSubmit={saveSettings} className={`${card} space-y-4 p-5`}>
-        <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Internal settings</h2>
+      <DashCard title="Internal settings" id="pd-settings" index={5}>
+      <form onSubmit={saveSettings} className="space-y-4">
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label className={label} htmlFor="ps-override">Commission override (%)</label>
@@ -293,21 +322,24 @@ export default function AdminPublisherDetailPage() {
         </div>
         <button type="submit" className={btnPrimary} disabled={busy}>{busy ? <Spinner /> : "Save settings"}</button>
       </form>
+      </DashCard>
 
-      <section className={`${card} overflow-x-auto`} aria-labelledby="pd-earn">
-        <h2 id="pd-earn" className="px-5 pt-5 text-sm font-semibold text-zinc-900 dark:text-zinc-100">Earnings ledger</h2>
+      {/* Ledger table and its pager live in the same card. */}
+      <DashCard title="Earnings ledger" id="pd-earn" index={6} meta={earnCount ? `${earnCount} entries` : undefined}>
         {earnings.length === 0 ? (
-          <p className={`py-10 text-center text-sm ${muted}`}>No sales yet.</p>
+          <p className={`py-6 text-center text-sm ${muted}`}>No sales yet.</p>
         ) : (
-          <div className="mt-3"><EarningsTable rows={earnings} /></div>
+          <div className="-mx-5 overflow-x-auto border-t border-zinc-100 dark:border-zinc-800">
+            <EarningsTable rows={earnings} />
+          </div>
         )}
-      </section>
-      <Pagination count={earnCount} page={earnPage} onPageChange={setEarnPage} />
+        <Pagination count={earnCount} page={earnPage} onPageChange={setEarnPage} />
+      </DashCard>
 
-      <section className={`${card} space-y-4 p-5`} aria-labelledby="pd-pay">
-        <h2 id="pd-pay" className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">Payouts</h2>
+      <DashCard title="Payouts" id="pd-pay" index={7}>
+        <div className="space-y-4">
         {isSuper ? (
-          <form onSubmit={recordPayout} className="grid gap-3 rounded-lg bg-zinc-50 p-4 dark:bg-zinc-950 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+          <form onSubmit={recordPayout} className="grid gap-3 rounded-lg border border-zinc-100 bg-zinc-50/60 p-4 dark:border-zinc-800 dark:bg-zinc-950/40 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
             <div>
               <label className={label} htmlFor="po-ref">Transfer reference *</label>
               <input id="po-ref" className={input} value={reference} required maxLength={120}
@@ -333,7 +365,7 @@ export default function AdminPublisherDetailPage() {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="border-b border-zinc-200 text-left text-xs uppercase tracking-wide text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
+              <thead className="border-b border-zinc-100 text-left text-xs uppercase tracking-wide text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
                 <tr>
                   <th className="px-4 py-2 font-medium">Date</th>
                   <th className="px-4 py-2 text-right font-medium">Amount</th>
@@ -344,7 +376,7 @@ export default function AdminPublisherDetailPage() {
               </thead>
               <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
                 {payouts.map((p) => (
-                  <tr key={p.id}>
+                  <tr key={p.id} className="transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/40">
                     <td className="whitespace-nowrap px-4 py-2">{new Date(p.created_at).toLocaleDateString()}</td>
                     <td className="px-4 py-2 text-right font-medium tabular-nums">{formatPriceExact(p.amount)}</td>
                     <td className="px-4 py-2">{p.reference}</td>
@@ -356,7 +388,8 @@ export default function AdminPublisherDetailPage() {
             </table>
           </div>
         )}
-      </section>
+        </div>
+      </DashCard>
     </div>
   );
 }

@@ -226,13 +226,17 @@ class PublisherBookSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         name = validated_data.pop("author_name")
         validated_data.setdefault("published", timezone.localdate())
-        return Book.objects.create(
+        book = Book.objects.create(
             publisher=self.context["publisher"],
             author=self._author_for(name),
             review_status=Book.ReviewStatus.DRAFT,
             is_published=False,
             **validated_data,
         )
+        # No cover uploaded: use the real published cover or a generated one now.
+        from store.covers import ensure_cover
+        ensure_cover(book)
+        return book
 
     def update(self, instance, validated_data):
         name = validated_data.pop("author_name", None)

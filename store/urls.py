@@ -3,6 +3,7 @@ from rest_framework.routers import DefaultRouter
 
 from .feature_views import (
     BookCertificateView,
+    BookPreviewView,
     BookSampleView,
     EventView,
     FunnelView,
@@ -139,6 +140,7 @@ urlpatterns = [
     path("wishlist/", WishlistView.as_view(), name="wishlist"),
     path("wishlist/<int:book_id>/", WishlistItemView.as_view(), name="wishlist-item"),
     path("books/<int:pk>/sample/", BookSampleView.as_view(), name="book-sample"),
+    path("books/<int:pk>/preview/<str:kind>/", BookPreviewView.as_view(), name="book-preview"),
     path("books/<int:pk>/certificate/", BookCertificateView.as_view(), name="book-certificate"),
     path("certificates/<str:code>/", PublicCertificateView.as_view(), name="certificate-public"),
     path("promo/validate/", PromoValidateView.as_view(), name="promo-validate"),

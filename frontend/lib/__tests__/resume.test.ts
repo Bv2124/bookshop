@@ -26,6 +26,14 @@ describe("resume helpers", () => {
     expect(resumeMedium({ book: book({ has_pdf: false, has_audio: false }), progress: null })).toBeNull();
   });
 
+  it("prefers the format used last", () => {
+    const p = prog({ last_page: 40, audio_position: 9, last_medium: "listen" });
+    expect(resumeMedium({ book: book(), progress: p })).toBe("listen");
+    expect(resumeMedium({ book: book(), progress: prog({ last_page: 40, last_medium: "read" }) })).toBe("read");
+    // A format the book no longer has is ignored.
+    expect(resumeMedium({ book: book({ has_audio: false }), progress: p })).toBe("read");
+  });
+
   it("decides what is 'in progress'", () => {
     expect(isInProgress({ progress: null, last_opened_at: null })).toBe(false);
     expect(isInProgress({ progress: null, last_opened_at: "2026-01-01T00:00:00Z" })).toBe(true);

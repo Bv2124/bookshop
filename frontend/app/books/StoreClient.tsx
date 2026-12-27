@@ -103,6 +103,9 @@ function StoreInner({ initial }: { initial?: InitialStore }) {
 
   return (
     <Container className="space-y-5">
+      {/* Title, search, sort and filters share one panel, so the controls read as
+          part of the page instead of floating loose above the grid. */}
+      <div className={`${card} anim-fade-up space-y-4 p-4 sm:p-5`}>
       <div className="flex flex-wrap items-end justify-between gap-2">
         <h1 className="text-2xl font-bold text-zinc-900 dark:text-zinc-100">Store</h1>
         {!loading && !error && (
@@ -145,7 +148,10 @@ function StoreInner({ initial }: { initial?: InitialStore }) {
       </div>
 
       {/* Collapsible on phones; always open from `sm` up. */}
-      <div id="store-filters" className={`${panelOpen ? "block" : "hidden"} space-y-3 sm:block`}>
+      <div
+        id="store-filters"
+        className={`${panelOpen ? "block" : "hidden"} space-y-3 border-t border-zinc-100 pt-4 sm:block dark:border-zinc-800`}
+      >
         {categories.length > 0 && (
           <>
             <ChipGroup
@@ -195,13 +201,14 @@ function StoreInner({ initial }: { initial?: InitialStore }) {
           </button>
         )}
       </div>
+      </div>
 
       {error && !data ? (
         <LoadError message="Couldn't load books. Please try again." onRetry={reload} />
       ) : loading ? (
         <BookGridSkeleton />
       ) : books.length === 0 ? (
-        <div className={`${card} space-y-3 p-10 text-center`}>
+        <div className={`${card} anim-fade-up space-y-3 p-10 text-center`}>
           <p className="text-zinc-700 dark:text-zinc-300">
             {search ? <>No books match “{search}”{nFilters ? " with these filters" : ""}.</> : nFilters ? <>No books match these filters.</> : <>No books available yet.</>}
           </p>
@@ -238,10 +245,14 @@ function StoreInner({ initial }: { initial?: InitialStore }) {
           aria-busy={stale}
         >
           {books.map((book, i) => (
-            <div key={book.id} className="relative flex">
+            <div
+              key={book.id}
+              className={`relative flex ${i < 12 ? "anim-fade-up" : ""}`}
+              style={i < 12 ? { animationDelay: `${80 + i * 40}ms` } : undefined}
+            >
             <Link
               href={`/books/${book.id}`}
-              className={`${card} group flex flex-1 flex-col overflow-hidden transition-shadow hover:shadow-md`}
+              className={`${card} group flex flex-1 flex-col overflow-hidden transition duration-300 hover:-translate-y-0.5 hover:shadow-md`}
             >
               <BookCover
                 src={thumbOf(book)}

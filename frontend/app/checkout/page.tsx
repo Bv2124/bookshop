@@ -350,8 +350,8 @@ function CheckoutInner() {
     const startLabel = startMedium === "read" ? "reading" : startMedium === "listen" ? "listening" : "watching";
     return (
       <Container>
-        <div className={`${card} mx-auto max-w-md p-8 text-center`} role="status">
-          <div className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-2xl text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300" aria-hidden="true">
+        <div className={`${card} anim-fade-up mx-auto max-w-md p-8 text-center`} role="status">
+          <div style={{ animationDelay: "150ms" }} className="anim-pop mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-emerald-100 text-2xl text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300" aria-hidden="true">
             ✓
           </div>
           <h1 className="text-xl font-bold text-zinc-900 dark:text-zinc-100">
@@ -389,13 +389,16 @@ function CheckoutInner() {
   return (
     <Container>
       <div className="mx-auto max-w-md">
+        <div className="anim-fade-up">
         <h1 className="text-2xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">Checkout</h1>
         <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
           {free ? "Review your order — there's nothing to pay." : "Review your order and pay securely."}
         </p>
+        </div>
 
-        {/* Order summary */}
-        <div className={`${card} mt-5 p-5`}>
+        {/* Order summary, promo code, notices and the pay button form one card,
+            so the whole order reads as a single block. */}
+        <div className={`${card} anim-fade-up mt-5 p-5`} style={{ animationDelay: "60ms" }}>
           <div className="flex gap-4">
             <div className="h-24 w-16 shrink-0 overflow-hidden rounded-md shadow-sm">
               {summary.cover ? (
@@ -431,11 +434,10 @@ function CheckoutInner() {
               <dd>{priceLabel(finalPrice)}</dd>
             </div>
           </dl>
-        </div>
 
         {/* Promo code: collapsed until asked for; only on priced items */}
         {!originalFree && (
-          <div className="mt-4">
+          <div className="mt-4 border-t border-zinc-100 pt-4 dark:border-zinc-800">
             {promo ? (
               <div
                 role="status"
@@ -548,6 +550,7 @@ function CheckoutInner() {
             net-banking, or wallet.
           </p>
         )}
+        </div>
 
         <div className="mt-4 text-center">
           <Link href={summary.itemUrl} className="text-sm text-zinc-500 dark:text-zinc-400 hover:underline">

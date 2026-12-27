@@ -8,6 +8,7 @@ import { useAuth } from "@/lib/auth";
 import { serverMessage } from "@/lib/errors";
 import ProtectedRoute from "@/components/ProtectedRoute";
 import Container from "@/components/Container";
+import { PageHeader } from "@/components/PageKit";
 import { PublisherStatusBadge } from "@/components/publisher/StatusBadge";
 import { Alert, Badge, btnPrimary, btnSecondary, card, input, label, muted, Spinner } from "@/components/ui";
 import PasswordInput from "@/components/PasswordInput";
@@ -60,7 +61,11 @@ function EmailSection() {
   }
 
   return (
-    <section className={`${card} space-y-3 p-6`} aria-labelledby="email-heading">
+    <section
+      className={`${card} anim-fade-up space-y-3 p-6 transition-shadow duration-300 hover:shadow-md`}
+      style={{ animationDelay: "60ms" }}
+      aria-labelledby="email-heading"
+    >
       <h2 id="email-heading" className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
         Email
       </h2>
@@ -154,7 +159,11 @@ function EmailPrefsSection() {
   }
 
   return (
-    <section className={`${card} space-y-3 p-6`} aria-labelledby="prefs-heading">
+    <section
+      className={`${card} anim-fade-up space-y-3 p-6 transition-shadow duration-300 hover:shadow-md`}
+      style={{ animationDelay: "120ms" }}
+      aria-labelledby="prefs-heading"
+    >
       <h2 id="prefs-heading" className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
         Email updates
       </h2>
@@ -214,7 +223,11 @@ function PasswordSection() {
   }
 
   return (
-    <section className={`${card} p-6`} aria-labelledby="password-heading">
+    <section
+      className={`${card} anim-fade-up p-6 transition-shadow duration-300 hover:shadow-md`}
+      style={{ animationDelay: "180ms" }}
+      aria-labelledby="password-heading"
+    >
       <h2 id="password-heading" className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
         Change password
       </h2>
@@ -311,7 +324,11 @@ function PublisherSection() {
   const status = user.publisher_status ?? null;
   const copy = PUBLISHER_COPY[status ?? "none"];
   return (
-    <section className={`${card} space-y-3 p-6`} aria-labelledby="publisher-heading">
+    <section
+      className={`${card} anim-fade-up space-y-3 p-6 transition-shadow duration-300 hover:shadow-md`}
+      style={{ animationDelay: "240ms" }}
+      aria-labelledby="publisher-heading"
+    >
       <div className="flex items-center gap-2">
         <h2 id="publisher-heading" className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">Sell on Vaasi</h2>
         {status && <PublisherStatusBadge status={status} />}
@@ -329,12 +346,14 @@ function AccountInner() {
   if (!user) return null;
   return (
     <Container className="mx-auto max-w-xl space-y-5">
-      <div>
-        <h1 className="text-2xl font-bold text-zinc-900 dark:text-zinc-100">Account</h1>
-        <p className={`mt-1 text-sm ${muted}`}>
-          Signed in as <span className="font-medium text-zinc-900 dark:text-zinc-100">{user.username}</span>
-        </p>
-      </div>
+      <PageHeader
+        title="Account"
+        subtitle={
+          <>
+            Signed in as <span className="font-medium text-zinc-900 dark:text-zinc-100">{user.username}</span>
+          </>
+        }
+      />
       <EmailSection />
       <EmailPrefsSection />
       <PasswordSection />

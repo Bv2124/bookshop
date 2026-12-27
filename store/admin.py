@@ -6,6 +6,7 @@ from .models import (
     AnalyticsEvent,
     Author,
     Book,
+    BookChapter,
     BookLink,
     Bookmark,
     Category,
@@ -129,9 +130,17 @@ class BookLinkInline(admin.TabularInline):
     extra = 1
 
 
+class BookChapterInline(admin.TabularInline):
+    """Where each chapter starts: PDF page, audiobook second, video second."""
+
+    model = BookChapter
+    extra = 0
+    fields = ["position", "title", "page", "audio_start", "video_start"]
+
+
 @admin.register(Book)
 class BookAdmin(admin.ModelAdmin):
-    inlines = [BookLinkInline]
+    inlines = [BookChapterInline, BookLinkInline]
     filter_horizontal = ["related_books"]
     list_display = [
         "title",
@@ -277,14 +286,26 @@ class QuizChoiceInline(admin.TabularInline):
 
 @admin.register(QuizQuestion)
 class QuizQuestionAdmin(admin.ModelAdmin):
-    list_display = ["text", "quiz", "position"]
+    list_display = ["text", "quiz", "chapter", "position"]
     list_filter = ["quiz"]
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        # Only the quiz's own book's chapters make sense; the full list is still
+        # shown when adding (no quiz picked yet).
+        if db_field.name == "chapter":
+            obj_id = request.resolver_match.kwargs.get("object_id") if request.resolver_match else None
+            if obj_id:
+                question = QuizQuestion.objects.filter(pk=obj_id).select_related("quiz").first()
+                if question:
+                    kwargs["queryset"] = BookChapter.objects.filter(book_id=question.quiz.book_id)
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
     inlines = [QuizChoiceInline]
 
 
 class QuizQuestionInline(admin.TabularInline):
     model = QuizQuestion
     extra = 0
+    fields = ["position", "text", "chapter", "explanation"]
     show_change_link = True  # open a question to edit its choices
 
 

@@ -13,11 +13,14 @@ import type {
   BulkResult,
   Category,
   Certificate,
+  Checkpoint,
+  CheckpointResult,
   CheckoutSession,
   Collection,
   FunnelReport,
   EarningEntry,
   LibraryEntry,
+  MomentMedium,
   Paginated,
   Payment,
   PaymentConfig,
@@ -43,6 +46,7 @@ import type {
   YouTubeInfo,
 } from "./types";
 import { safeStorage } from "./storage";
+import { takeActiveSeconds } from "./activeTime";
 import { bypassHttpCache, cacheKey, clearAll, invalidate, shouldBypassHttpCache } from "./cache";
 import { enqueueWrite } from "./outbox";
 import { markServerAnswered, markServerSlow } from "./serverWake";
@@ -435,7 +439,7 @@ export function getMe(): Promise<User> {
 }
 
 /** Change account preferences (currently the email-updates opt-in). */
-export function updateMe(data: { marketing_opt_in: boolean }): Promise<User> {
+export function updateMe(data: { marketing_opt_in?: boolean; daily_goal_minutes?: number }): Promise<User> {
   return request("/auth/me/", { method: "PATCH", body: JSON.stringify(data) });
 }
 
@@ -661,6 +665,23 @@ export function getFunnel(days = 30): Promise<FunnelReport> {
   return request(paths.funnel(days));
 }
 
+/** End-of-chapter practice questions (owners only; no answers included). */
+export function getCheckpoint(bookId: number, chapterId: number): Promise<Checkpoint> {
+  return request(`/books/${bookId}/checkpoint/${buildQuery({ chapter: chapterId })}`);
+}
+
+/** Mark one practice answer. Not recorded as a quiz attempt. */
+export function answerCheckpoint(
+  bookId: number,
+  question: number,
+  choice: number
+): Promise<CheckpointResult> {
+  return request(`/books/${bookId}/checkpoint/`, {
+    method: "POST",
+    body: JSON.stringify({ question, choice }),
+  });
+}
+
 /** The book's quiz (owners only). Correct answers are never included. */
 export function getQuiz(bookId: number): Promise<Quiz> {
   return request(`/books/${bookId}/quiz/`);
@@ -804,10 +825,17 @@ export function getProgress(bookId: number): Promise<Progress> {
   return request(`/books/${bookId}/progress/`);
 }
 
+/** Adds the time spent with the book since the last save (see activeTime.ts). */
+function withActiveTime(bookId: number, data: ProgressUpdate): ProgressUpdate & { active_seconds?: number } {
+  const seconds = takeActiveSeconds(bookId);
+  return seconds > 0 ? { ...data, active_seconds: seconds } : data;
+}
+
 export function saveProgress(
   bookId: number,
-  data: ProgressUpdate
+  progress: ProgressUpdate
 ): Promise<Progress> {
+  const data = withActiveTime(bookId, progress);
   // The library shows progress; mark it stale (refetched only if it's on screen).
   // Offline (or unreachable) the write is queued and replayed later; the caller
   // gets the values back as if saved, so the UI carries on.
@@ -825,8 +853,9 @@ export function saveProgress(
  * keepalive fetch survives the page unloading, which request() can't promise.
  * Fire-and-forget — it never throws and the result is ignored.
  */
-export function saveProgressKeepalive(bookId: number, data: ProgressUpdate): void {
+export function saveProgressKeepalive(bookId: number, progress: ProgressUpdate): void {
   try {
+    const data = withActiveTime(bookId, progress);
     const token = getToken();
     if (sessionReplaced || !token || typeof fetch === "undefined") return;
     if (isOffline()) {
@@ -868,16 +897,25 @@ export function createBookmark(data: {
   book: number;
   page: number;
   label?: string;
+  medium?: MomentMedium;
+  position?: number | null;
 }): Promise<Bookmark> {
   return mutateOrQueue(
     "/bookmarks/",
     { method: "POST", body: JSON.stringify(data) },
     ["/bookmarks/"],
-    { kind: "bookmark-create", key: `bookmark:new:${data.book}:${data.page}`, method: "POST", body: data },
+    {
+      kind: "bookmark-create",
+      key: `bookmark:new:${data.book}:${data.medium ?? "pdf"}:${data.position ?? data.page}`,
+      method: "POST",
+      body: data,
+    },
     () => ({
       id: -Date.now(),
       book: data.book,
       page: data.page,
+      medium: data.medium ?? "pdf",
+      position: data.position ?? null,
       label: data.label ?? "",
       created_at: new Date().toISOString(),
     })
@@ -906,6 +944,8 @@ export function createAnnotation(data: {
   quoted_text?: string;
   note?: string;
   color?: string;
+  medium?: MomentMedium;
+  position?: number | null;
 }): Promise<Annotation> {
   return mutateOrQueue(
     "/annotations/",
@@ -916,6 +956,8 @@ export function createAnnotation(data: {
       id: -Date.now(),
       book: data.book,
       page: data.page,
+      medium: data.medium ?? "pdf",
+      position: data.position ?? null,
       quoted_text: data.quoted_text ?? "",
       note: data.note ?? "",
       color: (data.color ?? "yellow") as Annotation["color"],
@@ -971,6 +1013,9 @@ export function deleteReview(id: number): Promise<void> {
 // ---- Protected media URLs -------------------------------------------------
 
 export type MediaKind = "pdf" | "audio" | "video";
+/** What a media ticket can unlock: the three media, plus the video's subtitles
+ *  (kept out of MediaKind so they never become an offline download kind). */
+export type TicketKind = MediaKind | "captions";
 
 /**
  * Ask the server for a short-lived ticket authorising one medium of one book.
@@ -983,7 +1028,7 @@ export type MediaKind = "pdf" | "audio" | "video";
  */
 export async function getMediaTicket(
   bookId: number,
-  kind: MediaKind
+  kind: TicketKind
 ): Promise<{ ticket: string; expires_in: number }> {
   return request(`/books/${bookId}/media-ticket/`, {
     method: "POST",
@@ -995,7 +1040,7 @@ export async function getMediaTicket(
  *  NEXT_PUBLIC_MEDIA_ORIGIN is set (bypassing the Next proxy), else relative. */
 export function mediaUrlWithTicket(
   bookId: number,
-  kind: MediaKind,
+  kind: TicketKind,
   ticket: string,
   opts: { sameOrigin?: boolean } = {}
 ): string {
@@ -1008,6 +1053,12 @@ export function mediaUrlWithTicket(
  *  the server only ever serves the opening pages (see store/samples.py). */
 export function sampleUrl(bookId: number): string {
   return `${API_BASE}/books/${bookId}/sample/`;
+}
+
+/** A free ~30-second audio or video clip, for anyone (see store/previews.py).
+ *  Only offered for media listed in the book's `preview_media`. */
+export function previewUrl(bookId: number, kind: "audio" | "video"): string {
+  return `${API_BASE}/books/${bookId}/preview/${kind}/`;
 }
 
 /** The dedicated media origin, or "" when media goes through this site. */

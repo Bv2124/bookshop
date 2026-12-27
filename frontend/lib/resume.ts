@@ -33,9 +33,14 @@ export function hasProgress(m: Medium, progress: Progress | null | undefined): b
   return progress.video_position > 0;
 }
 
-/** The medium to resume (one with progress, else the first); null when nothing is readable. */
+/**
+ * The medium to resume: the one the reader used last (when the book still has it),
+ * else one with progress, else the first; null when nothing is readable.
+ */
 export function resumeMedium(entry: Pick<LibraryEntry, "book" | "progress">): Medium | null {
   const media = mediaOf(entry.book);
+  const last = entry.progress?.last_medium;
+  if (last && media.includes(last)) return last;
   return media.find((m) => hasProgress(m, entry.progress)) ?? media[0] ?? null;
 }
 

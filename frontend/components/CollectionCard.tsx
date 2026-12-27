@@ -55,7 +55,7 @@ export default function CollectionCard({ collection }: { collection: Collection 
   return (
     <Link
       href={`/collections/${collection.slug}`}
-      className="group block overflow-hidden rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 transition-all hover:-translate-y-0.5 hover:shadow-lg"
+      className="group block h-full overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-sm transition duration-300 hover:-translate-y-0.5 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900"
     >
       <div className="relative">
         <CoverStack collection={collection} />

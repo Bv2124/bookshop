@@ -135,6 +135,19 @@
     transform: scaleY(1);
   }
 }
+@keyframes page-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+.anim-page-in {
+  /* Opacity only: a transform here would become the containing block for
+     position:fixed children (readers, drawers, sticky bars) while it runs. */
+  animation: page-in 0.35s ease-out backwards;
+}
 @keyframes grow-x {
   from {
     transform: scaleX(0);
@@ -186,7 +199,9 @@
 }
 
 .anim-fade-up {
-  animation: fade-up 0.45s ease-out both;
+  /* backwards, not both: the end state equals the natural one, and a lingering
+     fill would override hover transforms (hover:-translate-y-*) on the element. */
+  animation: fade-up 0.45s ease-out backwards;
 }
 .anim-float {
   animation: float-y 7s ease-in-out infinite;
@@ -214,6 +229,10 @@
 .anim-pop {
   animation: pop 0.4s ease-out both;
 }
+.anim-bar {
+  transform-origin: left;
+  animation: grow-x 0.9s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
 
 @media (prefers-reduced-motion: reduce) {
   .anim-fade-up,
@@ -224,12 +243,537 @@
   .anim-drop-in,
   .anim-ping,
   .anim-confetti,
-  .anim-pop {
+  .anim-pop,
+  .anim-bar,
+  .anim-page-in {
     animation: none;
   }
   .anim-confetti,
   .anim-ping {
     display: none;
+  }
+}
+
+/* ---- PDF reader (components/PdfReader.tsx) --------------------------------
+   Single-page mode stacks the current page with its neighbours (hidden) in one
+   .reader-stage, so a turn flips between pages that have already drawn. The
+   leaving / arriving page swings on its left edge like a book leaf. */
+.reader-stage {
+  --turn-ms: 600ms;
+  position: relative;
+  perspective: 3200px;
+}
+.reader-leaf,
+.reader-sheet {
+  background: var(--leaf-bg, #fff);
+  border-radius: 2px 6px 6px 2px;
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 0.08),
+    0 18px 40px -12px rgb(0 0 0 / 0.35);
+}
+.reader-leaf {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  transform-origin: left center;
+  backface-visibility: hidden;
+}
+/* The theme filter goes on the page itself, not on the shadow around it. */
+.reader-leaf .react-pdf__Page,
+.reader-sheet .react-pdf__Page {
+  filter: var(--page-filter, none);
+  transition: filter 0.4s ease;
+}
+.reader-sheet {
+  overflow: hidden;
+}
+/* Soft gutter shadow along the spine edge. */
+.reader-leaf::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 26px;
+  background: linear-gradient(to right, rgb(0 0 0 / 0.09), transparent);
+  pointer-events: none;
+  z-index: 3;
+}
+/* Shading that darkens a leaf as it turns. */
+.reader-leaf::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 4;
+}
+.leaf-idle {
+  visibility: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+.leaf-under {
+  z-index: 1;
+}
+.leaf-current {
+  z-index: 2;
+}
+.leaf-flipping {
+  z-index: 3;
+  pointer-events: none;
+}
+.leaf-flip-out {
+  animation: leaf-flip-out var(--turn-ms) cubic-bezier(0.5, 0.05, 0.6, 1) forwards;
+}
+.leaf-flip-in {
+  animation: leaf-flip-in var(--turn-ms) cubic-bezier(0.3, 0.6, 0.35, 1) forwards;
+}
+.leaf-flip-out::after,
+.leaf-flip-in::after {
+  background: linear-gradient(to left, rgb(0 0 0 / 0.38), rgb(0 0 0 / 0.08) 55%, rgb(255 255 255 / 0.12));
+}
+.leaf-flip-out::after {
+  animation: leaf-shade-in var(--turn-ms) ease-in forwards;
+}
+.leaf-flip-in::after {
+  animation: leaf-shade-out var(--turn-ms) ease-out forwards;
+}
+.leaf-reveal::after,
+.leaf-cover::after {
+  background: linear-gradient(to right, rgb(0 0 0 / 0.3), rgb(0 0 0 / 0.05) 70%, transparent);
+}
+.leaf-reveal::after {
+  animation: leaf-shade-out var(--turn-ms) ease-out forwards;
+}
+.leaf-cover::after {
+  animation: leaf-shade-in var(--turn-ms) ease-in forwards;
+}
+.leaf-cover {
+  pointer-events: none;
+}
+.leaf-fade-in {
+  animation: leaf-fade-in 0.45s cubic-bezier(0.2, 0.8, 0.3, 1) both;
+}
+.leaf-fade-out {
+  pointer-events: none;
+  animation: leaf-fade-out 0.3s ease-in forwards;
+}
+@keyframes leaf-flip-out {
+  from {
+    transform: rotateY(0deg);
+  }
+  to {
+    transform: rotateY(-94deg);
+  }
+}
+@keyframes leaf-flip-in {
+  from {
+    transform: rotateY(-94deg);
+  }
+  to {
+    transform: rotateY(0deg);
+  }
+}
+@keyframes leaf-shade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes leaf-shade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+@keyframes leaf-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes leaf-fade-out {
+  to {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+}
+
+/* ---- Two-page book view ------------------------------------------------
+   Pages sit in a left or right slot either side of the spine. A turn runs in
+   two halves: the leaving page swings up off the spine to edge-on, then the
+   arriving page swings down from edge-on onto the other side, with shading that
+   deepens as a leaf rises and lifts as it lands. Every page keeps its element
+   while its role changes, so nothing re-draws mid-turn. */
+.book-stage {
+  --turn-ms: 820ms;
+  position: relative;
+  perspective: 2400px;
+}
+.book-page {
+  position: absolute;
+  top: 0;
+  width: 50%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--leaf-bg, #fff);
+  will-change: transform;
+}
+.book-page .react-pdf__Page {
+  filter: var(--page-filter, none);
+  transition: filter 0.4s ease;
+}
+.book-page.slot-left {
+  left: 0;
+  transform-origin: right center;
+  border-radius: 6px 1px 1px 6px;
+  box-shadow:
+    inset -1px 0 0 rgb(0 0 0 / 0.06),
+    -3px 0 0 -1px rgb(0 0 0 / 0.05),
+    0 20px 36px -16px rgb(0 0 0 / 0.4);
+}
+.book-page.slot-right {
+  left: 50%;
+  transform-origin: left center;
+  border-radius: 1px 6px 6px 1px;
+  box-shadow:
+    inset 1px 0 0 rgb(0 0 0 / 0.06),
+    3px 0 0 -1px rgb(0 0 0 / 0.05),
+    0 20px 36px -16px rgb(0 0 0 / 0.4);
+}
+/* The curve of the paper into the spine. */
+.book-page::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+.book-page.slot-left::before {
+  background: linear-gradient(to left, rgb(0 0 0 / 0.16), rgb(0 0 0 / 0.04) 6%, transparent 14%);
+}
+.book-page.slot-right::before {
+  background: linear-gradient(to right, rgb(0 0 0 / 0.16), rgb(0 0 0 / 0.04) 6%, transparent 14%);
+}
+/* Turn shading. */
+.book-page::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 4;
+}
+.book-page.slot-right::after {
+  background: linear-gradient(to left, rgb(0 0 0 / 0.42), rgb(0 0 0 / 0.1) 60%, rgb(255 255 255 / 0.1));
+}
+.book-page.slot-left::after {
+  background: linear-gradient(to right, rgb(0 0 0 / 0.42), rgb(0 0 0 / 0.1) 60%, rgb(255 255 255 / 0.1));
+}
+.book-spine {
+  position: absolute;
+  inset: 0 auto 0 50%;
+  width: 2px;
+  margin-left: -1px;
+  background: linear-gradient(to bottom, rgb(0 0 0 / 0.12), rgb(0 0 0 / 0.22) 50%, rgb(0 0 0 / 0.12));
+  z-index: 2;
+  pointer-events: none;
+}
+.bp-hidden {
+  visibility: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+.bp-static {
+  z-index: 1;
+}
+.bp-turn {
+  z-index: 3;
+  pointer-events: none;
+}
+.bp-out-right {
+  animation: bp-out-right var(--turn-ms) linear forwards;
+}
+.bp-in-left {
+  animation: bp-in-left var(--turn-ms) linear forwards;
+}
+.bp-out-left {
+  animation: bp-out-left var(--turn-ms) linear forwards;
+}
+.bp-in-right {
+  animation: bp-in-right var(--turn-ms) linear forwards;
+}
+.bp-out-right::after,
+.bp-out-left::after {
+  animation: bp-shade-rise var(--turn-ms) linear forwards;
+}
+.bp-in-left::after,
+.bp-in-right::after {
+  animation: bp-shade-land var(--turn-ms) linear forwards;
+}
+.bp-fade-in {
+  animation: leaf-fade-in 0.45s cubic-bezier(0.2, 0.8, 0.3, 1) both;
+}
+.bp-fade-out {
+  animation: leaf-fade-out 0.3s ease-in forwards;
+}
+@keyframes bp-out-right {
+  0% {
+    transform: rotateY(0deg);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.8, 0.6);
+  }
+  50%,
+  100% {
+    transform: rotateY(-90deg);
+  }
+}
+@keyframes bp-in-left {
+  0%,
+  50% {
+    transform: rotateY(90deg);
+    animation-timing-function: cubic-bezier(0.2, 0.5, 0.35, 1);
+  }
+  100% {
+    transform: rotateY(0deg);
+  }
+}
+@keyframes bp-out-left {
+  0% {
+    transform: rotateY(0deg);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.8, 0.6);
+  }
+  50%,
+  100% {
+    transform: rotateY(90deg);
+  }
+}
+@keyframes bp-in-right {
+  0%,
+  50% {
+    transform: rotateY(-90deg);
+    animation-timing-function: cubic-bezier(0.2, 0.5, 0.35, 1);
+  }
+  100% {
+    transform: rotateY(0deg);
+  }
+}
+@keyframes bp-shade-rise {
+  0% {
+    opacity: 0;
+  }
+  50%,
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes bp-shade-land {
+  0%,
+  50% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* Bookmark ribbon that drops onto a bookmarked page. */
+.reader-ribbon {
+  position: absolute;
+  top: -4px;
+  right: 28px;
+  z-index: 6;
+  width: 22px;
+  height: 38px;
+  pointer-events: none;
+  transform-origin: top;
+  animation: ribbon-drop 0.55s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+}
+@keyframes ribbon-drop {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+/* "Page n of m" flash after a turn. */
+.reader-toast {
+  translate: -50% 0;
+  animation: reader-toast 1.6s ease forwards;
+}
+@keyframes reader-toast {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.95);
+  }
+  12%,
+  75% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+.reader-panel-in {
+  animation: reader-panel-in 0.32s cubic-bezier(0.2, 0.8, 0.3, 1) both;
+}
+@keyframes reader-panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.reader-fade-in {
+  animation: reader-fade-in 0.35s ease-out both;
+}
+@keyframes reader-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* Progress slider: a filled track with a round thumb that grows under the pointer. */
+.reader-range {
+  --track: #e4e4e7;
+  --fill-color: #6366f1;
+  appearance: none;
+  height: 6px;
+  border-radius: 9999px;
+  background: linear-gradient(to right, var(--fill-color) var(--fill, 0%), var(--track) var(--fill, 0%));
+  cursor: pointer;
+  transition: height 0.2s ease;
+}
+.dark .reader-range {
+  --track: #3f3f46;
+  --fill-color: #818cf8;
+}
+.reader-range:hover,
+.reader-range:active {
+  height: 8px;
+}
+.reader-range:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.reader-range::-webkit-slider-thumb {
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: #fff;
+  border: 3px solid var(--fill-color);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.3);
+  transition: transform 0.15s ease;
+}
+.reader-range::-moz-range-thumb {
+  width: 10px;
+  height: 10px;
+  border-radius: 9999px;
+  background: #fff;
+  border: 3px solid var(--fill-color);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.3);
+  transition: transform 0.15s ease;
+}
+.reader-range:hover::-webkit-slider-thumb,
+.reader-range:active::-webkit-slider-thumb {
+  transform: scale(1.3);
+}
+.reader-range:hover::-moz-range-thumb,
+.reader-range:active::-moz-range-thumb {
+  transform: scale(1.3);
+}
+
+/* ---- Audio player (components/AudioPlayer.tsx) ---- */
+.audio-glow {
+  animation: audio-glow 3.2s ease-in-out infinite;
+}
+@keyframes audio-glow {
+  0%,
+  100% {
+    transform: scale(0.96);
+    opacity: 0.7;
+  }
+  50% {
+    transform: scale(1.04);
+    opacity: 1;
+  }
+}
+/* "+30" / "−15" floating up off a skip button. */
+.audio-nudge {
+  translate: -50% 0;
+  animation: audio-nudge 0.5s ease-out forwards;
+}
+@keyframes audio-nudge {
+  from {
+    opacity: 1;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+}
+
+/* App-wide mini-player: rises in from the bottom edge. */
+.mini-player {
+  animation: mini-player-in 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes mini-player-in {
+  from {
+    opacity: 0;
+    transform: translateY(24px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .audio-glow,
+  .audio-nudge,
+  .mini-player {
+    animation: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .book-page,
+  .book-page::after,
+  .reader-leaf,
+  .reader-leaf::after,
+  .reader-ribbon,
+  .reader-panel-in,
+  .reader-fade-in {
+    animation: none !important;
+  }
+  /* No turn animation: the leaving page simply disappears. */
+  .leaf-flip-out,
+  .leaf-fade-out,
+  .leaf-cover {
+    visibility: hidden;
+  }
+  .reader-toast {
+    animation-duration: 2.4s;
+  }
+  .reader-toast,
+  .reader-range {
+    transition: none;
   }
 }
 

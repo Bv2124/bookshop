@@ -9,6 +9,7 @@ import { formatPrice } from "@/lib/format";
 import { youtubeThumb } from "@/lib/youtube";
 import BookCover from "@/components/BookCover";
 import Pagination from "@/components/Pagination";
+import { PageHeader } from "@/components/PageKit";
 import { Alert, Badge, btnPrimary, card, input, PageLoader } from "@/components/ui";
 
 function MediaTags({ book }: { book: Book }) {
@@ -93,37 +94,41 @@ export default function AdminBooksPage() {
   }
 
   return (
-    <div>
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-zinc-900 dark:text-zinc-100">Books</h1>
-          <p className="text-sm text-zinc-500 dark:text-zinc-400">{count} in the catalogue</p>
-        </div>
-        <Link href="/admin/books/new" className={btnPrimary}>➕ Add books</Link>
-      </div>
-
-      <input
-        className={`${input} mb-4 max-w-sm`}
-        placeholder="Search by title or author…"
-        value={search}
-        onChange={(e) => {
-          setPage(1);
-          setSearch(e.target.value);
-        }}
+    <div className="space-y-4">
+      <PageHeader
+        className="!mb-2"
+        title="Books"
+        subtitle={`${count} in the catalogue`}
+        actions={<Link href="/admin/books/new" className={btnPrimary}>➕ Add books</Link>}
       />
 
-      {error && <div className="mb-4"><Alert>{error}</Alert></div>}
+      {error && <Alert>{error}</Alert>}
 
-      {/* overflow-x-auto (not hidden) so the Actions column stays reachable
-          on a phone. */}
-      <div className={`${card} overflow-x-auto`}>
+      {/* One card holds the search bar and the table so they read as a single block.
+          overflow-x-auto (not hidden) so the Actions column stays reachable on a phone. */}
+      <div
+        style={{ animationDelay: "60ms" }}
+        className={`${card} anim-fade-up overflow-hidden transition-shadow duration-300 hover:shadow-md`}
+      >
+        <div className="border-b border-zinc-100 p-4 dark:border-zinc-800">
+          <input
+            className={`${input} max-w-sm`}
+            placeholder="Search by title or author…"
+            value={search}
+            onChange={(e) => {
+              setPage(1);
+              setSearch(e.target.value);
+            }}
+          />
+        </div>
+        <div className="overflow-x-auto">
         {loading ? (
           <PageLoader />
         ) : books.length === 0 ? (
           <p className="py-16 text-center text-sm text-zinc-500 dark:text-zinc-400">No books found.</p>
         ) : (
           <table className="w-full text-sm">
-            <thead className="border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 text-left text-xs uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+            <thead className="border-b border-zinc-100 dark:border-zinc-800 text-left text-xs uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
               <tr>
                 <th className="px-4 py-3 font-medium">Book</th>
                 <th className="px-4 py-3 font-medium">Price</th>
@@ -136,7 +141,7 @@ export default function AdminBooksPage() {
               {books.map((book) => {
                 const thumb = book.cover_thumb ?? book.cover_image ?? youtubeThumb(book.video_url);
                 return (
-                  <tr key={book.id} className="hover:bg-zinc-50/60 dark:hover:bg-zinc-800/40">
+                  <tr key={book.id} className="transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/40">
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-3">
                         <BookCover src={thumb} title={book.title}
@@ -199,6 +204,7 @@ export default function AdminBooksPage() {
             </tbody>
           </table>
         )}
+        </div>
       </div>
 
       <Pagination count={count} page={page} onPageChange={setPage} />

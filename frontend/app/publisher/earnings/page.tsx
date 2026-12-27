@@ -7,8 +7,10 @@ import { formatPriceExact } from "@/lib/format";
 import type { EarningEntry, Payout, PublisherSummary } from "@/lib/types";
 import EarningsTable from "@/components/publisher/EarningsTable";
 import StatCard from "@/components/publisher/StatCard";
+import { tbodyCls, theadCls } from "@/components/publisher/ReportTable";
 import Pagination from "@/components/Pagination";
-import { Alert, card, muted, PageLoader } from "@/components/ui";
+import { DashCard, PageHeader } from "@/components/PageKit";
+import { Alert, muted, PageLoader } from "@/components/ui";
 
 export default function PublisherEarningsPage() {
   const [summary, setSummary] = useState<PublisherSummary | null>(null);
@@ -39,72 +41,73 @@ export default function PublisherEarningsPage() {
   }, [page]);
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold text-zinc-900 dark:text-zinc-100">Earnings</h1>
-          <p className={`text-sm ${muted}`}>
-            Every sale, with Vaasi&apos;s commission and your share. Refunds appear as negative rows.
-          </p>
-        </div>
-      </div>
+    <div className="space-y-4">
+      <PageHeader
+        className="!mb-2"
+        title="Earnings"
+        subtitle={<>Every sale, with Vaasi&apos;s commission and your share. Refunds appear as negative rows.</>}
+      />
 
       {error && <Alert>{error}</Alert>}
 
       {summary && (
         <div className="grid gap-4 sm:grid-cols-3">
-          <StatCard label="Balance due" value={formatPriceExact(summary.balance)} hint="We pay this out manually" accent />
-          <StatCard label="Lifetime earnings" value={formatPriceExact(summary.lifetime_net)} />
-          <StatCard label="Paid out" value={formatPriceExact(summary.paid_out)} />
+          <StatCard index={0} label="Balance due" value={formatPriceExact(summary.balance)} hint="We pay this out manually" accent />
+          <StatCard index={1} label="Lifetime earnings" value={formatPriceExact(summary.lifetime_net)} />
+          <StatCard index={2} label="Paid out" value={formatPriceExact(summary.paid_out)} />
         </div>
       )}
 
-      <section className={`${card} overflow-x-auto`} aria-labelledby="ledger-heading">
-        <h2 id="ledger-heading" className="px-5 pt-5 text-sm font-semibold text-zinc-900 dark:text-zinc-100">Ledger</h2>
+      <DashCard title="Ledger" meta={count > 0 ? `${count} ${count === 1 ? "entry" : "entries"}` : undefined} index={3} id="ledger">
         {loading ? (
           <PageLoader />
         ) : rows.length === 0 ? (
           <p className={`py-12 text-center text-sm ${muted}`}>No earnings yet.</p>
         ) : (
-          <div className="mt-3"><EarningsTable rows={rows} /></div>
+          <div className="-mx-5 overflow-x-auto">
+            <EarningsTable rows={rows} />
+          </div>
         )}
-      </section>
-      <Pagination
-        count={count}
-        page={page}
-        onPageChange={(p) => {
-          setLoading(true);
-          setPage(p);
-        }}
-      />
+        <div className="mt-3 empty:hidden">
+          <Pagination
+            count={count}
+            page={page}
+            onPageChange={(p) => {
+              setLoading(true);
+              setPage(p);
+            }}
+          />
+        </div>
+      </DashCard>
 
-      <section className={`${card} overflow-x-auto`} aria-labelledby="payouts-heading">
-        <h2 id="payouts-heading" className="px-5 pt-5 text-sm font-semibold text-zinc-900 dark:text-zinc-100">Payouts received</h2>
+      <DashCard title="Payouts received" index={4} id="payouts">
         {payouts.length === 0 ? (
           <p className={`py-10 text-center text-sm ${muted}`}>No payouts yet.</p>
         ) : (
-          <table className="mt-3 w-full text-sm">
-            <thead className="border-b border-zinc-200 bg-zinc-50 text-left text-xs uppercase tracking-wide text-zinc-500 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400">
-              <tr>
-                <th className="px-4 py-3 font-medium">Date</th>
-                <th className="px-4 py-3 text-right font-medium">Amount</th>
-                <th className="px-4 py-3 font-medium">Reference</th>
-                <th className="px-4 py-3 font-medium">Note</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
-              {payouts.map((p) => (
-                <tr key={p.id}>
-                  <td className="whitespace-nowrap px-4 py-3 text-zinc-600 dark:text-zinc-400">{new Date(p.created_at).toLocaleDateString()}</td>
-                  <td className="px-4 py-3 text-right font-medium tabular-nums">{formatPriceExact(p.amount)}</td>
-                  <td className="px-4 py-3">{p.reference}</td>
-                  <td className={`px-4 py-3 ${muted}`}>{p.note || "—"}</td>
+          <div className="-mx-5 -mb-5 overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className={theadCls}>
+                <tr>
+                  <th className="px-4 py-3 font-medium">Date</th>
+                  <th className="px-4 py-3 text-right font-medium">Amount</th>
+                  <th className="px-4 py-3 font-medium">Reference</th>
+                  <th className="px-4 py-3 font-medium">Note</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody className={tbodyCls}>
+                {payouts.map((p) => (
+                  <tr key={p.id}>
+                    <td className="whitespace-nowrap px-4 py-3 text-zinc-600 dark:text-zinc-400">{new Date(p.created_at).toLocaleDateString()}</td>
+                    <td className="px-4 py-3 text-right font-medium tabular-nums">{formatPriceExact(p.amount)}</td>
+                    <td className="px-4 py-3">{p.reference}</td>
+                    <td className={`px-4 py-3 ${muted}`}>{p.note || "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
-      </section>
+      </DashCard>
     </div>
   );
 }

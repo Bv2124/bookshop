@@ -6,7 +6,6 @@ import Link from "next/link";
 import { ApiError, getBook, getCertificate, getToken, isNotFound, paths } from "@/lib/api";
 import { useApiData } from "@/lib/useApiData";
 import { track } from "@/lib/analytics";
-import { ticketPrefetchProps } from "@/lib/mediaTicket";
 import { formatDuration, priceLabel, ratingLabel, readersLabel } from "@/lib/format";
 import type { Book } from "@/lib/types";
 import BookCover from "@/components/BookCover";
@@ -17,9 +16,11 @@ import BookShelf from "@/components/BookShelf";
 import FurtherLinks from "@/components/FurtherLinks";
 import InlineVideo from "@/components/InlineVideo";
 import OfflineToggle from "@/components/OfflineToggle";
+import ContinueFormats from "@/components/media/ContinueFormats";
 import PeekButton from "@/components/sample/PeekButton";
 import WishlistButton from "@/components/WishlistButton";
 import Container from "@/components/Container";
+import Reveal from "@/components/Reveal";
 import { Badge, btnPrimary, btnSecondary, card, LoadError, muted, Skeleton } from "@/components/ui";
 
 const noopSubscribe = () => () => {};
@@ -103,9 +104,9 @@ export default function BookDetail({
 
   if (loading && !book)
     return (
-      <Container className="space-y-8">
+      <Container className="space-y-6">
         <Skeleton className="h-4 w-28" />
-        <div className="grid gap-6 sm:grid-cols-[200px_1fr]">
+        <div className={`${card} grid gap-6 p-5 sm:grid-cols-[200px_1fr] sm:p-6`}>
           <Skeleton className="aspect-[3/4] w-full rounded-lg" />
           <div className="space-y-3">
             <Skeleton className="h-8 w-2/3" />
@@ -145,16 +146,21 @@ export default function BookDetail({
   const certificate = cert.data;
 
   return (
-    <Container className="space-y-8">
-      <Link href="/books" className="text-sm text-zinc-500 dark:text-zinc-400 hover:underline">
+    <Container className="space-y-6">
+      <Link href="/books" className="anim-fade-up inline-block text-sm text-zinc-500 dark:text-zinc-400 hover:underline">
         ← Back to store
       </Link>
 
-      <div className="grid gap-6 sm:grid-cols-[200px_1fr]">
+      {/* The book itself is one card, like the quiz, further-learning and review
+          blocks below it, so the page reads as a single stack of matching panels. */}
+      <div
+        className={`${card} anim-fade-up grid gap-6 p-5 sm:grid-cols-[200px_1fr] sm:p-6`}
+        style={{ animationDelay: "60ms" }}
+      >
         <BookCover
           src={book.cover_image}
           title={book.title}
-          className="aspect-[3/4] w-full rounded-lg shadow-sm"
+          className="aspect-[3/4] w-full rounded-lg shadow-md ring-1 ring-black/5 dark:ring-white/10"
           priority
         />
 
@@ -226,33 +232,18 @@ export default function BookDetail({
               <Skeleton className="h-10 w-48" />
             ) : book.is_owned ? (
               <div className="space-y-4">
-                <div className="flex flex-wrap items-center gap-2">
-                  {book.has_pdf && (
-                    <Link href={`/read/${book.id}`} className={btnPrimary} {...ticketPrefetchProps(book.id, "pdf")}>
-                      📖 Read
-                    </Link>
-                  )}
-                  {book.has_audio && (
-                    <Link href={`/listen/${book.id}`} className={btnSecondary} {...ticketPrefetchProps(book.id, "audio")}>
-                      🎧 Listen
-                    </Link>
-                  )}
-                  {book.has_video && (
-                    <Link
-                      href={`/watch/${book.id}`}
-                      className={btnSecondary}
-                      {...(book.video_url ? {} : ticketPrefetchProps(book.id, "video"))}
-                    >
-                      🎬 Watch fullscreen
-                    </Link>
-                  )}
-                  {!book.has_pdf && !book.has_audio && !book.has_video && (
-                    <p className="text-sm text-zinc-500 dark:text-zinc-400">
-                      You own this, but no readable files have been uploaded yet.
-                    </p>
-                  )}
-                </div>
-                <OfflineToggle book={book} />
+                <ContinueFormats book={book} />
+                {(book.has_pdf || book.has_audio || book.has_video) && (
+                  <details className="group rounded-lg border border-zinc-200 bg-zinc-50/60 px-4 py-2 text-sm dark:border-zinc-800 dark:bg-zinc-950/40">
+                    <summary className="flex cursor-pointer list-none items-center justify-between py-1 font-medium text-zinc-700 dark:text-zinc-300">
+                      Save for offline: read and listen without internet
+                      <span className="text-zinc-400 transition-transform group-open:rotate-180" aria-hidden="true">⌄</span>
+                    </summary>
+                    <div className="pt-2">
+                      <OfflineToggle book={book} />
+                    </div>
+                  </details>
+                )}
                 {book.has_video && (
                   <InlineVideo
                     bookId={book.id}
@@ -285,7 +276,8 @@ export default function BookDetail({
       {book.is_owned && book.has_quiz && (
         <section
           aria-labelledby="quiz-heading"
-          className={`${card} flex flex-col gap-4 p-6 sm:flex-row sm:items-center sm:justify-between`}
+          style={{ animationDelay: "120ms" }}
+          className={`${card} anim-fade-up flex flex-col gap-4 p-6 sm:flex-row sm:items-center sm:justify-between`}
         >
           <div>
             <h2 id="quiz-heading" className="text-lg font-bold text-zinc-900 dark:text-zinc-100">
@@ -309,18 +301,22 @@ export default function BookDetail({
       )}
 
       {(related.length > 0 || links.length > 0) && (
-        <section aria-labelledby="further-heading" className="space-y-5">
-          <h2 id="further-heading" className="text-xl font-bold text-zinc-900 dark:text-zinc-100">
-            Further learning
-          </h2>
-          <BookShelf title="Related books" subtitle="More to read on this topic" books={related} />
-          <FurtherLinks links={links} />
-        </section>
+        <Reveal>
+          <section aria-labelledby="further-heading" className={`${card} space-y-5 p-6`}>
+            <h2 id="further-heading" className="text-xl font-bold text-zinc-900 dark:text-zinc-100">
+              Further learning
+            </h2>
+            <BookShelf title="Related books" subtitle="More to read on this topic" books={related} />
+            <FurtherLinks links={links} />
+          </section>
+        </Reveal>
       )}
 
-      <div className={`${card} p-6`}>
-        <ReviewSection bookId={book.id} canReview={book.is_owned} />
-      </div>
+      <Reveal>
+        <div id="reviews" className={`${card} scroll-mt-24 p-6`}>
+          <ReviewSection bookId={book.id} canReview={book.is_owned} />
+        </div>
+      </Reveal>
     </Container>
   );
 }

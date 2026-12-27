@@ -16,6 +16,7 @@ Public API:
     render_collection_cover(name, *, width=1200, fmt="webp") -> ContentFile
     render_collection_promo(name, *, width=1600, fmt="webp") -> ContentFile
     fetch_cover(title, author) -> bytes | None    # Open Library (DEV/SEED only)
+    real_cover(title) -> ContentFile | None       # bundled published cover, if any
     theme_colors(title) -> (c0, c1, accent)
 """
 from __future__ import annotations
@@ -322,6 +323,100 @@ def render_collection_promo(name, *, width=1600, fmt="webp"):
     collection title/tagline/CTA as HTML on top of it."""
     h = width * 9 // 16
     return _encode(_compose(name, "", width, h, watermark=True, show_title=False), fmt)
+
+
+# --- Bundled real covers ----------------------------------------------------
+# The published covers of the real works in the showcase catalogue, shipped in
+# store/real_covers/ (sources and licences in SOURCES.md there). Keyed by exact
+# book title; every other book keeps its generated cover.
+
+REAL_COVERS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "real_covers")
+REAL_COVER_FILES = {
+    "Alice's Adventures in Wonderland": "alice.webp",
+    "Pride and Prejudice": "pride.webp",
+    "Frankenstein": "frank.webp",
+    "Dracula": "dracula.webp",
+    "The Great Gatsby": "gatsby.webp",
+    "Think Python": "thinkpython.webp",
+    "Think Java": "thinkjava.webp",
+    "Think Stats": "thinkstats.webp",
+    "Eloquent JavaScript": "eloquent.webp",
+    "Sintel (Trailer)": "sintel.webp",
+    "Big Buck Bunny (Full Film)": "bunny.webp",
+    # Three items of one film: a different official poster each, so shelves vary.
+    "Big Buck Bunny (YouTube Edition)": "bunny-poster2.webp",
+    "Big Buck Bunny: Ten-Second Teaser": "bunny-rodents.webp",
+}
+
+
+def real_cover_bytes(title) -> bytes | None:
+    """The bundled published cover for this exact title, or None."""
+    filename = REAL_COVER_FILES.get((title or "").strip())
+    if not filename:
+        return None
+    try:
+        with open(os.path.join(REAL_COVERS_DIR, filename), "rb") as fh:
+            return fh.read()
+    except OSError:
+        return None
+
+
+# Collections whose images are made from famous public-domain pictures:
+# (3:4 cover, 21:9 home-page banner). Sources in real_covers/SOURCES.md.
+REAL_COLLECTION_FILES = {
+    "Gothic and Wonder Classics": ("collection-gothic.webp", "collection-gothic-banner.webp"),
+    # Collections of invented demo titles get a famous painting that fits the theme.
+    "Education": ("collection-education.webp", "collection-education-banner.webp"),
+    "Personal Growth": ("collection-growth.webp", "collection-growth-banner.webp"),
+    "Thriller": ("collection-thriller.webp", "collection-thriller-banner.webp"),
+    "Children's Corner": ("collection-children.webp", "collection-children-banner.webp"),
+    "Free Starter Shelf": ("collection-starter.webp", "collection-starter-banner.webp"),
+}
+
+
+def real_collection_bytes(title, kind="cover") -> bytes | None:
+    """The bundled image for a collection: kind "cover" (3:4) or "promo" (banner)."""
+    files = REAL_COLLECTION_FILES.get((title or "").strip())
+    if not files:
+        return None
+    try:
+        with open(os.path.join(REAL_COVERS_DIR, files[0 if kind == "cover" else 1]), "rb") as fh:
+            return fh.read()
+    except OSError:
+        return None
+
+
+def real_cover(title) -> ContentFile | None:
+    """real_cover_bytes() wrapped as a ContentFile ready for an ImageField."""
+    data = real_cover_bytes(title)
+    return ContentFile(data, name="cover.webp") if data else None
+
+
+def ensure_cover(book) -> bool:
+    """Give a book with no cover image its fallback one, right away.
+
+    Used when a book is added without an uploaded cover: the bundled published
+    cover if the title has one, otherwise the generated cover. Best-effort — a
+    failure is logged and the book simply stays without a cover (the storefront
+    shows its placeholder and the next deploy's seed_covers fills it in).
+    Returns True when a cover was added.
+    """
+    if book.cover_image:
+        return False
+    try:
+        real = real_cover_bytes(book.title)
+        if real is not None:
+            name, content = f"real-cover_{book.pk}.webp", ContentFile(real)
+        else:
+            author = getattr(book.author, "name", "") if book.author_id else ""
+            name, content = f"cover_{book.pk}.webp", render_book_cover(book.title, author)
+        book.cover_image.save(name, content, save=True)  # Book.save builds the thumbnail
+        return True
+    except Exception:  # noqa: BLE001 - never block adding a book over its cover
+        import logging
+        logging.getLogger("store").warning("Could not add a fallback cover for book %s",
+                                           book.pk, exc_info=True)
+        return False
 
 
 # --- Optional online fetch (DEV/SEED convenience; unlicensed art) -----------
