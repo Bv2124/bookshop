@@ -54,7 +54,7 @@ git push        # to a GitHub repo you own
 
 1. **render.com** → **New → Blueprint** → connect your GitHub repo → Apply.
    It creates a free web service that runs [`build.sh`](build.sh) (install → collectstatic →
-   migrate → **seed a demo catalogue** → create admin) and starts gunicorn.
+   migrate → **import the demo catalogue** → create admin) and starts gunicorn.
 2. It will ask you to fill the secret env vars (below). Set them, deploy, and note your URL —
    something like `https://bookshop-api.onrender.com`.
 
@@ -71,12 +71,16 @@ git push        # to a GitHub repo you own
 | `DJANGO_SUPERUSER_PASSWORD` | *a password for the `admin` user* |
 | `DJANGO_NUM_PROXIES` | `1` — Render is one trusted proxy, so the IP rate limits read the real client address from `X-Forwarded-For` (unset = DRF default; login is also throttled per username, so brute force is covered either way) |
 | `DJANGO_THROTTLE_AUTH_USER` | *(optional)* login attempts allowed per username, default `10/min` |
+| `DJANGO_BREVO_API_KEY` | **Required for signup.** Brevo API key (`xkeysib-…`, Brevo → *SMTP & API* → *API keys*). Render's free plan blocks outbound SMTP, so mail goes over Brevo's HTTPS API instead. |
+| `DJANGO_DEFAULT_FROM_EMAIL` | The From address. It must be a sender verified in Brevo (*Senders, Domains & Dedicated IPs* → *Senders*). |
 
 Also on the service (all optional unless noted):
 
 | Key | Value |
 | --- | --- |
-| `SEED_DEMO` | `1` seeds the demo catalogue on every deploy (the Blueprint sets it). Set **`0`** once your real content is live so deploys never touch your catalogue or covers. |
+| `IMPORT_CATALOGUE` | `1` (default) imports [`demo_catalogue/`](demo_catalogue) on every deploy: the same books, covers, PDFs, audio, video, quizzes, collections, publishers and `@example.com` demo accounts as your local database, and unpublishes the old placeholder books. Set **`0`** once you manage the catalogue on the live site, or each deploy resets the imported books. To refresh the bundle from local: `python manage.py export_catalogue`, then commit `demo_catalogue/`. |
+| `DEMO_USER_PASSWORD` | *(optional)* sign-in password for every imported demo account (`demo_reader`, `demo_codeleaf`, …). Unset = the accounts exist but nobody can sign in as them. Staff and real accounts are never exported. |
+| `SEED_DEMO` | Only used when `IMPORT_CATALOGUE=0`: `1` seeds the old *placeholder* catalogue (generated covers, 30-second audio). Leave at `0`. |
 | `SENTRY_DSN` | Enables Sentry error reporting (no PII, no tracing). Blank = off. |
 | `DJANGO_ADMIN_PATH` | Serve the admin somewhere other than `/admin/`, e.g. `ops-9f3k/`. Obscurity only — 2FA is out of scope. |
 | `DJANGO_THROTTLE_MEDIA_TICKET` / `DJANGO_THROTTLE_MEDIA_STREAM` | Per-user limits for opening and streaming books (`60/min`, `300/min`). |

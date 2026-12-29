@@ -24,6 +24,7 @@ import { DashCard, PageHeader, StatCard } from "@/components/PageKit";
 import { PublisherStatusBadge } from "@/components/publisher/StatusBadge";
 import {
   Alert,
+  BackLink,
   btnDanger,
   btnPrimary,
   btnSecondary,
@@ -192,12 +193,9 @@ export default function AdminPublisherDetailPage() {
 
   return (
     <div className="max-w-5xl space-y-4">
-      <Link
-        href="/admin/publishers"
-        className={`anim-fade-up inline-block text-sm ${muted} transition-colors hover:text-zinc-900 hover:underline dark:hover:text-zinc-100`}
-      >
-        ← All publishers
-      </Link>
+      <BackLink href="/admin/publishers" className="anim-fade-up -ml-1">
+        All publishers
+      </BackLink>
 
       <PageHeader
         className="!mb-0"

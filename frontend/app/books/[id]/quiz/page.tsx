@@ -17,6 +17,7 @@ import Reveal from "@/components/Reveal";
 import Confetti from "@/components/Confetti";
 import {
   Alert,
+  BackLink,
   Badge,
   btnCta,
   btnPrimary,
@@ -217,9 +218,7 @@ function QuizContent() {
     return (
       <Container className="max-w-2xl space-y-4">
         <Alert kind="info">This book doesn&apos;t have a quiz yet.</Alert>
-        <Link href={validId ? bookHref : "/books"} className={btnSecondary}>
-          ← Back
-        </Link>
+        <BackLink href={validId ? bookHref : "/books"}>{validId ? "Back to the book" : "Back to store"}</BackLink>
       </Container>
     );
 
@@ -227,9 +226,7 @@ function QuizContent() {
     return (
       <Container className="max-w-2xl space-y-4">
         <Alert>{error ?? "Couldn't load this quiz. Please try again."}</Alert>
-        <Link href={bookHref} className={btnSecondary}>
-          ← Back to the book
-        </Link>
+        <BackLink href={bookHref}>Back to the book</BackLink>
       </Container>
     );
 
@@ -240,9 +237,9 @@ function QuizContent() {
     <Container className="max-w-3xl space-y-6">
       <div ref={topRef} className="scroll-mt-20" />
       <header className={`${card} anim-fade-up space-y-2 p-5 sm:p-6`}>
-        <Link href={bookHref} className={`text-sm hover:underline ${muted}`}>
-          ← {book?.title ?? "Back to the book"}
-        </Link>
+        <BackLink href={bookHref} className="-ml-1">
+          {book?.title ?? "Back to the book"}
+        </BackLink>
         <h1 className="text-2xl font-bold text-zinc-900 dark:text-zinc-100">{quiz.title}</h1>
         {quiz.description && <p className={muted}>{quiz.description}</p>}
         <div className="flex flex-wrap items-center gap-2">

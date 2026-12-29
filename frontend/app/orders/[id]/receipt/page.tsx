@@ -14,7 +14,7 @@ import { SUPPORT_EMAIL } from "@/lib/site";
 import ProtectedRoute from "@/components/ProtectedRoute";
 import Container from "@/components/Container";
 import PrintButton from "@/components/PrintButton";
-import { btnSecondary, card, LoadError, muted, PageLoader } from "@/components/ui";
+import { BackLink, card, LoadError, muted, PageLoader } from "@/components/ui";
 
 const dateFmt = new Intl.DateTimeFormat("en-IN", { dateStyle: "long", timeStyle: "short" });
 
@@ -33,9 +33,7 @@ function Receipt({ id }: { id: number }) {
   return (
     <div className="mx-auto max-w-lg space-y-4">
       <div className="no-print flex flex-wrap items-center justify-between gap-2">
-        <Link href="/orders" className={btnSecondary}>
-          ← Orders
-        </Link>
+        <BackLink href="/orders">All orders</BackLink>
         {paid && <PrintButton />}
       </div>
       <article className={`${card} p-6 sm:p-8`} aria-labelledby="receipt-heading">

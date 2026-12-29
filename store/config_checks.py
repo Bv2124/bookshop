@@ -22,9 +22,11 @@ def production_warnings(conf=settings) -> list[str]:
 
     if conf.EMAIL_BACKEND.endswith("console.EmailBackend"):
         out.append(
-            "DJANGO_EMAIL_HOST is not set: verification and password-reset codes are "
-            "only printed to the log, so new users cannot sign up."
+            "Neither DJANGO_BREVO_API_KEY nor DJANGO_EMAIL_HOST is set: verification and "
+            "password-reset codes are only printed to the log, so new users cannot sign up."
         )
+    elif conf.EMAIL_BACKEND.endswith("BrevoEmailBackend"):
+        pass  # the key is what selected this backend; Brevo checks the sender itself
     elif not (getattr(conf, "EMAIL_HOST_USER", "") and getattr(conf, "EMAIL_HOST_PASSWORD", "")):
         out.append(
             "SMTP is configured without DJANGO_EMAIL_HOST_USER / DJANGO_EMAIL_HOST_PASSWORD: "

@@ -18,11 +18,21 @@ services:
         value: "3.12.7"
       - key: DJANGO_DEBUG
         value: "False"
-      # Demo catalogue seeding (build.sh). "1" fills an empty store with sample
-      # books, covers and collections on EVERY deploy. Switch to "0" once real
-      # content is live so a deploy never touches your catalogue/covers.
-      - key: SEED_DEMO
+      # Demo catalogue (build.sh). "1" imports demo_catalogue/ (exported from a
+      # local database with `manage.py export_catalogue`) on EVERY deploy: real
+      # covers, PDFs, audio, video, quizzes, collections and demo accounts, and
+      # unpublishes the old placeholder books. Switch to "0" once the catalogue
+      # is managed on the live site, or each deploy resets the imported books.
+      - key: IMPORT_CATALOGUE
         value: "1"
+      # Sign-in password for every imported demo account (demo_reader,
+      # demo_codeleaf...). Unset = they exist but nobody can sign in as them.
+      - key: DEMO_USER_PASSWORD
+        sync: false
+      # Old placeholder seeding (seed_demo.py etc.), used only when
+      # IMPORT_CATALOGUE is off. Leave at "0".
+      - key: SEED_DEMO
+        value: "0"
       - key: DJANGO_SECRET_KEY
         generateValue: true          # Render generates a strong secret
       - key: DATABASE_URL
@@ -45,6 +55,11 @@ services:
       # console backend just logs the code, so reset silently does nothing.
       # REQUIRED for signup: new accounts must enter an emailed code before they
       # can sign in, so without SMTP nobody can register.
+      # The FREE plan blocks outbound SMTP (ports 25/465/587), so use Brevo's
+      # HTTPS API there: set DJANGO_BREVO_API_KEY and leave the SMTP vars empty.
+      # DJANGO_DEFAULT_FROM_EMAIL must be a sender verified in Brevo.
+      - key: DJANGO_BREVO_API_KEY
+        sync: false                  # xkeysib-... (Brevo -> SMTP & API -> API keys)
       - key: DJANGO_EMAIL_HOST
         sync: false                  # e.g. smtp.resend.com
       - key: DJANGO_EMAIL_HOST_USER

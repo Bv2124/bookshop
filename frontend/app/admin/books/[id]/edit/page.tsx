@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { getBook, isNotFound } from "@/lib/api";
 import type { Book } from "@/lib/types";
@@ -9,7 +8,7 @@ import BookForm from "@/components/admin/BookForm";
 import { BookStatusBadge } from "@/components/publisher/StatusBadge";
 import { PageHeader } from "@/components/PageKit";
 import { toast } from "@/lib/toast";
-import { Alert, card, PageLoader } from "@/components/ui";
+import { Alert, BackLink, card, PageLoader } from "@/components/ui";
 
 export default function EditBookPage() {
   const params = useParams<{ id: string }>();
@@ -38,12 +37,9 @@ export default function EditBookPage() {
 
   return (
     <div className="max-w-3xl">
-      <Link
-        href="/admin/books"
-        className="anim-fade-up inline-block text-sm text-zinc-500 transition-colors hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
-      >
-        ← Back to books
-      </Link>
+      <BackLink href="/admin/books" className="anim-fade-up -ml-1">
+        Back to books
+      </BackLink>
       <PageHeader
         title={<>Edit “{book.title}”</>}
         className="mt-1 !mb-4"

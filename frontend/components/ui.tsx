@@ -1,3 +1,5 @@
+import Link from "next/link";
+import type { ReactNode } from "react";
 import LoaderArt from "./LoaderArt";
 
 // Small shared style primitives so the look stays consistent across pages.
@@ -32,6 +34,66 @@ export const muted = "text-zinc-500 dark:text-zinc-400";
 
 export const card =
   "rounded-lg border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900";
+
+const backTone = {
+  // Follows the site theme (page backgrounds).
+  default: {
+    link: "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/70 dark:hover:text-zinc-100",
+    chip: "border-violet-600 bg-violet-600 text-white shadow-sm shadow-violet-600/25 group-hover:border-violet-500 group-hover:bg-violet-500 dark:border-violet-500 dark:bg-violet-500 dark:group-hover:border-violet-400 dark:group-hover:bg-violet-400",
+  },
+  // Always-white surfaces (e.g. the home quiz card) that ignore dark mode.
+  light: {
+    link: "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900",
+    chip: "border-violet-600 bg-violet-600 text-white shadow-sm shadow-violet-600/25 group-hover:border-violet-500 group-hover:bg-violet-500",
+  },
+  // Dark full-screen players.
+  onDark: {
+    link: "text-white/75 hover:bg-white/10 hover:text-white",
+    chip: "border-violet-500 bg-violet-500 text-white shadow-sm shadow-violet-900/40 group-hover:border-violet-400 group-hover:bg-violet-400",
+  },
+} as const;
+
+/** The one "go back" control for the whole site: a round chevron chip plus a
+ *  label, so every back link looks and behaves the same. Pass `href` for a link
+ *  or `onClick` for an in-page step back. Long labels are truncated. */
+export function BackLink({
+  href,
+  onClick,
+  children,
+  tone = "default",
+  className = "",
+}: {
+  href?: string;
+  onClick?: () => void;
+  children: ReactNode;
+  tone?: keyof typeof backTone;
+  className?: string;
+}) {
+  const t = backTone[tone];
+  const cls = `group inline-flex min-h-11 max-w-full items-center gap-2 rounded-full py-1 pl-1 pr-3.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 sm:min-h-9 ${t.link} ${className}`;
+  const body = (
+    <>
+      <span
+        aria-hidden="true"
+        className={`grid size-7 shrink-0 place-items-center rounded-full border transition-transform duration-200 ease-out group-hover:-translate-x-0.5 ${t.chip}`}
+      >
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className="size-4">
+          <path d="M12 15 7 10l5-5" />
+        </svg>
+      </span>
+      <span className="truncate">{children}</span>
+    </>
+  );
+  return href ? (
+    <Link href={href} className={cls}>
+      {body}
+    </Link>
+  ) : (
+    <button type="button" onClick={onClick} className={cls}>
+      {body}
+    </button>
+  );
+}
 
 export function Spinner() {
   return (

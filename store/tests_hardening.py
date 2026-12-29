@@ -343,7 +343,7 @@ class ConfigAuditTests(SimpleTestCase):
         out = config_checks.production_warnings(
             fake_conf(EMAIL_BACKEND="django.core.mail.backends.console.EmailBackend")
         )
-        self.assertTrue(any("DJANGO_EMAIL_HOST is not set" in line for line in out))
+        self.assertTrue(any("DJANGO_EMAIL_HOST is set" in line for line in out))
 
     def test_logging_is_silent_under_the_test_runner_and_warns_otherwise(self):
         with mock.patch.object(config_checks, "production_warnings", return_value=["x"]):

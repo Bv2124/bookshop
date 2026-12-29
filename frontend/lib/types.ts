@@ -488,7 +488,7 @@ export interface SystemCheck {
 export interface SystemStatus {
   checks: SystemCheck[];
   email: {
-    mode: "smtp" | "console";
+    mode: "smtp" | "brevo" | "console";
     host: string;
     port: number | null;
     use_tls: boolean;

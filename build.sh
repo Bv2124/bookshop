@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Render build script. Installs deps, collects static files, migrates, backfills
-# cover thumbnails and - ONLY when SEED_DEMO=1 - seeds a demo catalogue so the
-# store isn't empty on first boot. Idempotent.
+# cover thumbnails and fills the demo catalogue. Idempotent.
 #
-#   SEED_DEMO=1   (default in render.yaml) seed demo books, PDFs/audio, collections.
+#   IMPORT_CATALOGUE=1 (default) import demo_catalogue/ - see below.
+#   IMPORT_CATALOGUE=0 skip it; then SEED_DEMO decides:
+#   SEED_DEMO=1   seed PLACEHOLDER demo books, PDFs/audio, collections.
 #   SEED_DEMO=0   (or unset) real content only.
 # Either way, cover images and thumbnails whose files are missing are rebuilt.
 #                 Flip it to 0 once your real catalogue is live.
@@ -19,7 +20,17 @@ pip install -r requirements.txt
 python manage.py collectstatic --no-input
 python manage.py migrate
 
-if [ "${SEED_DEMO:-0}" = "1" ]; then
+if [ "${IMPORT_CATALOGUE:-1}" = "1" ] && [ -f demo_catalogue/catalogue.json ]; then
+  # The real demo catalogue exported from a local database (export_catalogue):
+  # books with their covers, PDFs, audio and video, collections, categories,
+  # quizzes, publishers and the @example.com demo accounts. Idempotent, and it
+  # re-copies the paid files the fresh deploy disk no longer has. The
+  # placeholder books an earlier SEED_DEMO run created are unpublished.
+  # Set IMPORT_CATALOGUE=0 once the catalogue is managed on the live site,
+  # or each deploy resets the imported books to the bundled versions.
+  echo "IMPORT_CATALOGUE: importing demo_catalogue/"
+  python manage.py import_catalogue --hide-placeholders
+elif [ "${SEED_DEMO:-0}" = "1" ]; then
   echo "SEED_DEMO=1: seeding demo catalogue"
   # Seed a demo catalogue (all idempotent - match on title).
   python manage.py shell -c "exec(open('seed_demo.py').read())"

@@ -19,7 +19,7 @@ import FinishCard from "./media/FinishCard";
 import { useAudio } from "./media/AudioProvider";
 import { quickChecksEnabled } from "@/lib/quickChecks";
 import { ChapterList, ChapterMarks, CheckpointCard, GoalChip, MomentsPanel } from "./media/LearningKit";
-import { Spinner } from "./ui";
+import { BackLink, Spinner } from "./ui";
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
 const CC_KEY = "vaasi.video.captions";
@@ -364,10 +364,9 @@ export default function VideoPlayer({ bookId }: { bookId: number }) {
 
       <div className="mx-auto max-w-5xl px-4 py-5 sm:px-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <Link href={`/books/${bookId}`} className="group inline-flex min-w-0 items-center gap-1.5 text-sm text-white/70 transition hover:text-white">
-            <span className="transition-transform group-hover:-translate-x-0.5" aria-hidden="true">←</span>
-            <span className="truncate">{book?.title ?? "Back"}</span>
-          </Link>
+          <BackLink href={`/books/${bookId}`} tone="onDark" className="-ml-1 min-w-0">
+            {book?.title ?? "Back to the book"}
+          </BackLink>
           <div className="flex flex-wrap items-center gap-2">
             <GoalChip tone="dark" />
             {book && <FormatSwitcher book={book} current="watch" live={percent} tone="dark" />}

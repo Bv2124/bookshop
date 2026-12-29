@@ -22,7 +22,7 @@ import { MEDIA, mediaOf, type Medium } from "@/lib/resume";
 import type { Book, Collection, PaymentConfig, PromoValidation } from "@/lib/types";
 import BookCover from "@/components/BookCover";
 import Container from "@/components/Container";
-import { Alert, btnCta, btnPrimary, btnSecondary, card, input, muted, PageLoader, Spinner } from "@/components/ui";
+import { Alert, BackLink, btnCta, btnPrimary, btnSecondary, card, input, muted, PageLoader, Spinner } from "@/components/ui";
 
 /* eslint-disable @next/next/no-img-element */
 
@@ -356,9 +356,7 @@ function CheckoutInner() {
     return (
       <Container className="space-y-4">
         <Alert>{loadError}</Alert>
-        <Link href="/books" className={btnSecondary}>
-          ← Back to store
-        </Link>
+        <BackLink href="/books">Back to store</BackLink>
       </Container>
     );
 
@@ -630,9 +628,7 @@ function CheckoutInner() {
         </div>
 
         <div className="mt-4 text-center">
-          <Link href={summary.itemUrl} className="text-sm text-zinc-500 dark:text-zinc-400 hover:underline">
-            ← Cancel
-          </Link>
+          <BackLink href={summary.itemUrl}>Cancel</BackLink>
         </div>
       </div>
     </Container>

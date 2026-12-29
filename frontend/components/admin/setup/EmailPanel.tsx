@@ -33,7 +33,22 @@ export default function EmailPanel({ status, index = 0 }: { status: SystemStatus
   }
 
   const rows: [string, React.ReactNode][] = [
-    ["Mode", email.mode === "smtp" ? <Badge tone="green">SMTP (real email)</Badge> : <Badge tone="amber">Console (log only)</Badge>],
+    [
+      "Mode",
+      email.mode === "smtp" ? (
+        <Badge tone="green">SMTP (real email)</Badge>
+      ) : email.mode === "brevo" ? (
+        <Badge tone="green">Brevo API (real email)</Badge>
+      ) : (
+        <Badge tone="amber">Console (log only)</Badge>
+      ),
+    ],
+    ...(email.mode === "brevo"
+      ? ([
+          ["Service", email.host],
+          ["API key", email.has_password ? <Badge tone="green">Set</Badge> : <Badge tone="red">Missing</Badge>],
+        ] as [string, React.ReactNode][])
+      : []),
     ...(email.mode === "smtp"
       ? ([
           ["Server", `${email.host}:${email.port}`],

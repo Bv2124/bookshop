@@ -1,7 +1,6 @@
 "use client";
 
 import { use, useEffect, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { getMyBook, isNotFound } from "@/lib/api";
 import { friendlyError } from "@/lib/errors";
@@ -9,7 +8,7 @@ import type { PublisherBook } from "@/lib/types";
 import PublisherBookForm from "@/components/publisher/PublisherBookForm";
 import { PageHeader } from "@/components/PageKit";
 import { PublisherBookStatusBadge } from "@/components/publisher/StatusBadge";
-import { Alert, card, muted, PageLoader } from "@/components/ui";
+import { Alert, BackLink, card, PageLoader } from "@/components/ui";
 
 export default function EditPublisherBookPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -29,12 +28,9 @@ export default function EditPublisherBookPage({ params }: { params: Promise<{ id
   }, [id]);
 
   const back = (
-    <Link
-      href="/publisher/books"
-      className={`anim-fade-up inline-flex min-h-11 items-center text-sm ${muted} transition-colors hover:text-zinc-900 dark:hover:text-zinc-100 sm:min-h-0`}
-    >
-      ← My books
-    </Link>
+    <BackLink href="/publisher/books" className="anim-fade-up -ml-1">
+      My books
+    </BackLink>
   );
 
   if (error) return <div className="space-y-4">{back}<Alert>{error}</Alert></div>;

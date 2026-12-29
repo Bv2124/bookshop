@@ -2,7 +2,6 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
-import Link from "next/link";
 import { getBook, paths } from "@/lib/api";
 import { useApiData } from "@/lib/useApiData";
 import type { Book } from "@/lib/types";
@@ -12,7 +11,7 @@ import FormatSwitcher from "./media/FormatSwitcher";
 import FinishCard from "./media/FinishCard";
 import { BACK, FORWARD, SPEEDS, useAudio } from "./media/AudioProvider";
 import { ChapterList, ChapterMarks, CheckpointCard, DownloadNudge, GoalChip, MomentsPanel } from "./media/LearningKit";
-import { Spinner } from "./ui";
+import { BackLink, Spinner } from "./ui";
 
 const SLEEP_MINUTES = [5, 10, 15, 30, 45, 60];
 
@@ -201,10 +200,9 @@ export default function AudioPlayer({ bookId }: { bookId: number }) {
       <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col px-4 py-5 sm:px-6">
         {/* Top bar */}
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <Link href={`/books/${bookId}`} className="group inline-flex min-w-0 items-center gap-1.5 text-sm text-white/70 transition hover:text-white">
-            <span className="transition-transform group-hover:-translate-x-0.5" aria-hidden="true">←</span>
-            <span className="truncate">{book?.title ?? "Back"}</span>
-          </Link>
+          <BackLink href={`/books/${bookId}`} tone="onDark" className="-ml-1 min-w-0">
+            {book?.title ?? "Back to the book"}
+          </BackLink>
           <div className="flex flex-wrap items-center gap-2">
             <GoalChip tone="dark" />
             {book && <FormatSwitcher book={book} current="listen" live={duration > 0 ? percent : null} tone="dark" />}

@@ -11,6 +11,7 @@ import { IconX } from "@/components/admin/icons";
 import { PageHeader } from "@/components/PageKit";
 import {
   Alert,
+  BackLink,
   btnPrimary,
   btnSecondary,
   card,
@@ -484,12 +485,9 @@ export default function AddBooksPage() {
 
   return (
     <div className="max-w-3xl">
-      <Link
-        href="/admin/books"
-        className="anim-fade-up inline-block text-sm text-zinc-500 transition-colors hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
-      >
-        ← Back to books
-      </Link>
+      <BackLink href="/admin/books" className="anim-fade-up -ml-1">
+        Back to books
+      </BackLink>
       <PageHeader title="Add books" className="mt-1 !mb-4" />
 
       {/* The tab switcher is the card's header, so tabs and form read as one block. */}

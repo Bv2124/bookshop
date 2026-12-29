@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getPublisher, isNotFound, paths } from "@/lib/api";
 import { useApiData } from "@/lib/useApiData";
@@ -10,7 +9,7 @@ import BookCard from "@/components/BookCard";
 import PublisherLogo from "@/components/publisher/PublisherLogo";
 import { BookGridSkeleton } from "@/components/Skeletons";
 import type { PublisherPublic } from "@/lib/types";
-import { btnLink, btnSecondary, card, LoadError, muted, Skeleton } from "@/components/ui";
+import { BackLink, card, LoadError, muted, Skeleton } from "@/components/ui";
 
 export default function PublisherClient({
   slug,
@@ -32,7 +31,7 @@ export default function PublisherClient({
     return (
       <Container className="space-y-4">
         <LoadError message={friendlyError(loadError, "Couldn't load this publisher.")} onRetry={reload} />
-        <Link href="/publishers" className={btnSecondary}>← All publishers</Link>
+        <BackLink href="/publishers">All publishers</BackLink>
       </Container>
     );
   if (loading || !publisher)
@@ -54,9 +53,9 @@ export default function PublisherClient({
 
   return (
     <Container className="space-y-6">
-      <Link href="/publishers" className={`${btnLink} group -ml-2 !text-zinc-500 dark:!text-zinc-400`}>
-        <span className="inline-block transition-transform duration-200 group-hover:-translate-x-1">←</span> All publishers
-      </Link>
+      <BackLink href="/publishers" className="-ml-1">
+        All publishers
+      </BackLink>
 
       {/* The publisher's details sit in the same card shell as the rest of the site. */}
       <header

@@ -1,22 +1,18 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { Collection } from "@/lib/types";
 import CollectionForm from "@/components/admin/CollectionForm";
 import { PageHeader } from "@/components/PageKit";
-import { card } from "@/components/ui";
+import { BackLink, card } from "@/components/ui";
 
 export default function NewCollectionPage() {
   const router = useRouter();
   return (
     <div className="max-w-3xl">
-      <Link
-        href="/admin/collections"
-        className="anim-fade-up inline-block text-sm text-zinc-500 transition-colors hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
-      >
-        ← Back to collections
-      </Link>
+      <BackLink href="/admin/collections" className="anim-fade-up -ml-1">
+        Back to collections
+      </BackLink>
       <PageHeader title="New collection" className="mt-1 !mb-4" />
       <div
         style={{ animationDelay: "60ms" }}

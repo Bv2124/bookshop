@@ -25,7 +25,7 @@ import WishlistButton, { saveToWishlist } from "@/components/WishlistButton";
 import { FormatIcon, Icon, UI_ICON } from "@/components/FormatIcon";
 import Container from "@/components/Container";
 import Reveal from "@/components/Reveal";
-import { Badge, btn, btnLink, btnPrimary, btnSecondary, card, LoadError, muted, Skeleton } from "@/components/ui";
+import { BackLink, Badge, btn, btnLink, btnPrimary, btnSecondary, card, LoadError, muted, Skeleton } from "@/components/ui";
 
 const noopSubscribe = () => () => {};
 
@@ -221,9 +221,7 @@ export default function BookDetail({
           }
           onRetry={reload}
         />
-        <Link href={storeHref} className={btnSecondary}>
-          ← Back to store
-        </Link>
+        <BackLink href={storeHref}>Back to store</BackLink>
       </Container>
     );
 
@@ -240,9 +238,9 @@ export default function BookDetail({
 
   return (
     <Container className={`space-y-6 ${showBuyBox ? "pb-24 sm:pb-0" : ""}`}>
-      <Link href={storeHref} className={`${btnLink} anim-fade-up -ml-2 !text-zinc-500 dark:!text-zinc-400`}>
-        ← Back to store
-      </Link>
+      <BackLink href={storeHref} className="anim-fade-up -ml-1">
+        Back to store
+      </BackLink>
 
       {/* The book itself is one card, like the quiz, further-learning and review
           blocks below it, so the page reads as a single stack of matching panels.

@@ -13,7 +13,7 @@ import BookCard from "@/components/BookCard";
 import ProgressBar from "@/components/ProgressBar";
 import { FORMAT_ICON, FORMAT_VERB, FormatIcon, Icon, UI_ICON } from "@/components/FormatIcon";
 import type { Collection } from "@/lib/types";
-import { Badge, btnCta, btnLink, btnSecondary, card, LoadError, muted, Skeleton } from "@/components/ui";
+import { BackLink, Badge, btnCta, btnSecondary, card, LoadError, muted, Skeleton } from "@/components/ui";
 import { BookGridSkeleton } from "@/components/Skeletons";
 
 /* eslint-disable @next/next/no-img-element */
@@ -74,9 +74,7 @@ export default function CollectionClient({
     return (
       <Container className="space-y-4">
         <LoadError message={error} onRetry={reload} />
-        <Link href="/collections" className={btnSecondary}>
-          ← All collections
-        </Link>
+        <BackLink href="/collections">All collections</BackLink>
       </Container>
     );
   if (loading || !collection)
@@ -130,9 +128,9 @@ export default function CollectionClient({
 
   return (
     <Container className="space-y-6">
-      <Link href="/collections" className={`${btnLink} anim-fade-up -ml-2 !text-zinc-500 dark:!text-zinc-400`}>
-        ← All collections
-      </Link>
+      <BackLink href="/collections" className="anim-fade-up -ml-1">
+        All collections
+      </BackLink>
 
       {/* Header */}
       <header className={`${card} anim-fade-up overflow-hidden`} style={{ animationDelay: "60ms" }}>

@@ -492,7 +492,19 @@ REFUND_REVOKES_ACCESS = _env_bool("REFUND_REVOKES_ACCESS", True)
 # Without DJANGO_EMAIL_HOST we use the console backend, which PRINTS the message
 # instead of sending it — fine for local dev, and it means the OTP flows work
 # out of the box. In production set the SMTP vars or the codes go nowhere.
-if os.environ.get("DJANGO_EMAIL_HOST", "").strip():
+#
+# DJANGO_BREVO_API_KEY takes precedence over SMTP: it sends through Brevo's HTTPS
+# API (store/brevo_backend.py), which works on hosts that block outbound SMTP
+# ports - Render's free plan does. The From address (DJANGO_DEFAULT_FROM_EMAIL)
+# must be a sender verified in Brevo.
+BREVO_API_KEY = os.environ.get("DJANGO_BREVO_API_KEY", "").strip()
+EMAIL_FROM_NAME = os.environ.get("DJANGO_EMAIL_FROM_NAME", "Vaasi").strip() or "Vaasi"
+# Brevo can't embed the logo inline, so emails link to this hosted copy instead.
+# Blank = {SITE_URL}/email/vaasi-logo.png (frontend/public/email/vaasi-logo.png).
+EMAIL_LOGO_URL = os.environ.get("DJANGO_EMAIL_LOGO_URL", "").strip()
+if BREVO_API_KEY:
+    EMAIL_BACKEND = "store.brevo_backend.BrevoEmailBackend"
+elif os.environ.get("DJANGO_EMAIL_HOST", "").strip():
     EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
     EMAIL_HOST = os.environ["DJANGO_EMAIL_HOST"].strip()
     EMAIL_PORT = int(os.environ.get("DJANGO_EMAIL_PORT", "587"))
@@ -503,7 +515,7 @@ if os.environ.get("DJANGO_EMAIL_HOST", "").strip():
 else:
     EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
 
-# Deliver SMTP mail from a background thread so a slow mail server can't tie up a
+# Deliver SMTP / Brevo mail from a background thread so a slow mail server can't tie up a
 # web worker for the full EMAIL_TIMEOUT (see store/emails.py). Console/locmem
 # backends are always synchronous.
 EMAIL_SEND_ASYNC = _env_bool("DJANGO_EMAIL_SEND_ASYNC", True)

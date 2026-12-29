@@ -275,7 +275,7 @@ def _send_async() -> bool:
     visitor stares at a spinner. Only for real SMTP: the console/locmem backends
     are instant, and tests need the message in the outbox immediately."""
     backend = str(getattr(settings, "EMAIL_BACKEND", ""))
-    return backend.endswith("smtp.EmailBackend") and bool(
+    return backend.endswith(("smtp.EmailBackend", "BrevoEmailBackend")) and bool(
         getattr(settings, "EMAIL_SEND_ASYNC", True)
     )
 

@@ -9,7 +9,7 @@ import CollectionForm from "@/components/admin/CollectionForm";
 import { PageHeader } from "@/components/PageKit";
 import { toast } from "@/lib/toast";
 import { BookStatusBadge } from "@/components/publisher/StatusBadge";
-import { Alert, btnSecondary, card, PageLoader } from "@/components/ui";
+import { Alert, BackLink, btnSecondary, card, PageLoader } from "@/components/ui";
 
 function EditCollectionInner() {
   const params = useParams<{ slug: string }>();
@@ -53,12 +53,9 @@ function EditCollectionInner() {
 
   return (
     <div className="max-w-3xl">
-      <Link
-        href="/admin/collections"
-        className="anim-fade-up inline-block text-sm text-zinc-500 transition-colors hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
-      >
-        ← Back to collections
-      </Link>
+      <BackLink href="/admin/collections" className="anim-fade-up -ml-1">
+        Back to collections
+      </BackLink>
       <PageHeader
         title={
           <span className="flex flex-wrap items-center gap-2">

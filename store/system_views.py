@@ -20,7 +20,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import SimpleRateThrottle
 from rest_framework.views import APIView
 
-from . import email_layout, emails
+from . import brevo_backend, email_layout, emails
 
 logger = logging.getLogger("store.config")
 
@@ -45,6 +45,18 @@ def email_summary() -> dict:
     smtp = backend.endswith("smtp.EmailBackend")
     user = getattr(settings, "EMAIL_HOST_USER", "") if smtp else ""
     from_addr = getattr(settings, "DEFAULT_FROM_EMAIL", "")
+    if backend.endswith("BrevoEmailBackend"):
+        return {
+            "mode": "brevo",
+            "host": brevo_backend.API_HOST,
+            "port": 443,
+            "use_tls": True,
+            "use_ssl": True,
+            "user": "",
+            "has_password": bool(getattr(settings, "BREVO_API_KEY", "")),
+            "from_address": from_addr,
+            "async_send": bool(getattr(settings, "EMAIL_SEND_ASYNC", True)),
+        }
     return {
         "mode": "smtp" if smtp else "console",
         "host": getattr(settings, "EMAIL_HOST", "") if smtp else "",
@@ -70,7 +82,17 @@ def build_checks() -> list[dict]:
             "email", "Email delivery", WARN if settings.DEBUG else ERROR,
             "Emails are only printed in the server log, so verification and password-reset "
             "codes never reach anyone.",
-            "Set DJANGO_EMAIL_HOST, DJANGO_EMAIL_HOST_USER and DJANGO_EMAIL_HOST_PASSWORD, then restart.",
+            "Set DJANGO_BREVO_API_KEY (works on any host), or DJANGO_EMAIL_HOST, "
+            "DJANGO_EMAIL_HOST_USER and DJANGO_EMAIL_HOST_PASSWORD for SMTP, then restart.",
+        ))
+    elif mail["mode"] == "brevo":
+        placeholder = "you@" in from_addr or "example.com" in from_addr or from_addr.endswith(".local")
+        checks.append(_check(
+            "email", "Email delivery", WARN if placeholder else OK,
+            f"Sending through the Brevo API as {from_addr}. "
+            + ("The From address is still a placeholder." if placeholder
+               else "Use “Send test email” to prove it end to end."),
+            "Set DJANGO_DEFAULT_FROM_EMAIL to a sender verified in Brevo." if placeholder else "",
         ))
     elif not (raw_user and mail["has_password"]):
         checks.append(_check(
@@ -189,6 +211,19 @@ class TestEmailThrottle(SimpleRateThrottle):
 def explain_mail_error(exc: Exception) -> str:
     """A fix-oriented message for a failed send. Never echoes the raw exception text
     (server banners can include account hints)."""
+    if isinstance(exc, brevo_backend.BrevoError):
+        if exc.status == 401:
+            return "Brevo rejected the API key. Create a new one under SMTP & API → API keys and set DJANGO_BREVO_API_KEY."
+        if exc.status == 403 or "sender" in exc.message.lower():
+            return (
+                "Brevo refused the sender. Verify DJANGO_DEFAULT_FROM_EMAIL under Senders, Domains & "
+                "Dedicated IPs → Senders, and check the account is activated for transactional email."
+            )
+        if exc.status == 429:
+            return "Brevo's sending limit was reached (300 emails a day on the free plan). Try again later."
+        return f"Brevo refused the email (HTTP {exc.status}{', ' + exc.code if exc.code else ''}). Check the Brevo dashboard logs."
+    if str(getattr(settings, "EMAIL_BACKEND", "")).endswith("BrevoEmailBackend") and isinstance(exc, OSError):
+        return "Could not reach api.brevo.com. Check the server's outbound internet access."
     host = getattr(settings, "EMAIL_HOST", "") or "the mail server"
     port = getattr(settings, "EMAIL_PORT", "")
     if isinstance(exc, smtplib.SMTPAuthenticationError):
@@ -244,7 +279,7 @@ class AdminTestEmailView(APIView):
                 {
                     "ok": False,
                     "detail": "Email is not configured: messages are only printed in the server log. "
-                    "Set DJANGO_EMAIL_HOST and the login details first.",
+                    "Set DJANGO_BREVO_API_KEY (or DJANGO_EMAIL_HOST and the login details) first.",
                 },
                 status=status.HTTP_200_OK,
             )

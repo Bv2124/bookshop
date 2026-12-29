@@ -29,7 +29,7 @@ import BookCover, { thumbOf } from "@/components/BookCover";
 import PreviewPlayer from "@/components/media/PreviewPlayer";
 import PeekButton from "@/components/sample/PeekButton";
 import GuestBookmarkButton from "@/components/home/GuestBookmarkButton";
-import { Skeleton } from "@/components/ui";
+import { BackLink, Skeleton } from "@/components/ui";
 
 // The whole catalogue in one page (the API caps page_size at 50), best rated first.
 const POOL = { ordering: "-avg_rating", page_size: 50 } as const;
@@ -329,9 +329,9 @@ function QuestionCard({
           Step {step + 1} of {total} · <span className="text-violet-700">{s.kicker}</span>
         </span>
         {step > 0 && (
-          <button type="button" onClick={onBack} className="inline-flex min-h-11 items-center rounded-full px-3 hover:bg-zinc-100 sm:min-h-8">
-            ← Back
-          </button>
+          <BackLink onClick={onBack} tone="light">
+            Back
+          </BackLink>
         )}
       </div>
       <div
